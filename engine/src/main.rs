@@ -9,7 +9,11 @@ const USAGE: &str = "usage: helioma-engine [PROJECT.json] [--data-dir DIR] [--ht
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
+    use std::io::IsTerminal;
+    // No colour codes when the log goes to a file (dev.ps1, the desktop app).
+    tracing_subscriber::fmt()
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
 
     let mut project_path = None;
     let mut data_dir = state::default_data_dir();

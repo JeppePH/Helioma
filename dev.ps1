@@ -1,0 +1,159 @@
+<#
+.SYNOPSIS
+  Pull the latest Helioma, rebuild, and (re)start the engine and the UI. With -Watch, keeps doing that
+  whenever new commits land on the branch.
+
+.EXAMPLE
+  .\dev.cmd                 # pull, build, start engine + UI once (Ctrl+C stops both)
+  .\dev.cmd -Watch          # same, then check GitHub every 30 s and restart on new commits
+  .\dev.cmd -Branch main    # follow another branch
+
+  Use dev.cmd rather than dev.ps1: it bypasses the PowerShell execution policy for this script only.
+  The UI opens on http://localhost:5173 and reloads by itself when its files change.
+#>
+param(
+    [string]$Branch = "",
+    [switch]$Watch,
+    [int]$Interval = 30,
+    [string]$Project = "",
+    [switch]$NoPull
+)
+
+# Not "Stop": git and cargo write progress to stderr, which Windows PowerShell 5.1 would treat as an error.
+# Exit codes are checked instead.
+$ErrorActionPreference = "Continue"
+Set-Location $PSScriptRoot
+$logs = Join-Path $PSScriptRoot "logs"
+New-Item -ItemType Directory -Force $logs | Out-Null
+
+function Say($msg) { Write-Host "[dev $(Get-Date -Format HH:mm:ss)] $msg" -ForegroundColor Cyan }
+
+if (-not $Branch) { $Branch = (git rev-parse --abbrev-ref HEAD).Trim() }
+
+function Remote-Head {
+    git fetch --quiet origin $Branch 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return (git rev-parse "origin/$Branch").Trim()
+}
+
+function Pull {
+    if ($NoPull) { return }
+    $dirty = git status --porcelain --untracked-files=no
+    if ($dirty) {
+        Say "You have local changes, so I won't pull. Commit or stash them (git stash) to get updates."
+        return
+    }
+    $current = (git rev-parse --abbrev-ref HEAD).Trim()
+    if ($current -ne $Branch) { git checkout --quiet $Branch }
+    git fetch --quiet origin $Branch
+    git merge --ff-only --quiet "origin/$Branch"
+    if ($LASTEXITCODE -ne 0) {
+        Say "Could not fast-forward $Branch (it was probably rewritten). Resetting to origin/$Branch."
+        git reset --quiet --hard "origin/$Branch"
+    }
+    Say "On $Branch at $((git log -1 --format='%h %s').Trim())"
+}
+
+$script:engine = $null
+$script:ui = $null
+
+function Stop-Engine {
+    if ($script:engine -and -not $script:engine.HasExited) {
+        Say "Stopping engine"
+        Stop-Process -Id $script:engine.Id -Force -ErrorAction SilentlyContinue
+        $script:engine.WaitForExit(5000) | Out-Null
+    }
+    # An engine started some other way still holds the exe and port 8080.
+    Get-Process helioma-engine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+function Build {
+    Say "Building engine"
+    cargo build -p helioma-engine -p helioma-fake-node | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+}
+
+function Start-Engine {
+    $exe = Join-Path $PSScriptRoot "target\debug\helioma-engine.exe"
+    $opts = @{
+        FilePath               = $exe
+        PassThru               = $true
+        WindowStyle            = "Hidden"
+        RedirectStandardOutput = (Join-Path $logs "engine.log")
+        RedirectStandardError  = (Join-Path $logs "engine.err.log")
+    }
+    if ($Project) { $opts.ArgumentList = @("`"$Project`"") }
+    $script:engine = Start-Process @opts
+    Say "Engine started (pid $($script:engine.Id)); log in logs\engine.log, API on http://localhost:8080"
+}
+
+function Install-Ui {
+    Push-Location ui
+    try {
+        $stamp = Join-Path $logs "npm-lock.hash"
+        $hash = (Get-FileHash package-lock.json).Hash
+        if (-not (Test-Path node_modules) -or -not (Test-Path $stamp) -or (Get-Content $stamp) -ne $hash) {
+            Say "Installing UI packages"
+            npm.cmd ci | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+            Set-Content $stamp $hash
+            return $true
+        }
+        return $false
+    } finally { Pop-Location }
+}
+
+function Start-Ui {
+    if ($script:ui -and -not $script:ui.HasExited) { return }
+    $script:ui = Start-Process cmd.exe -ArgumentList "/k", "title Helioma UI && npm.cmd run dev" `
+        -WorkingDirectory (Join-Path $PSScriptRoot "ui") -PassThru
+    Say "UI starting in its own window: http://localhost:5173"
+}
+
+function Stop-Ui {
+    if ($script:ui -and -not $script:ui.HasExited) {
+        # cmd /k keeps node running as a child; taskkill /t ends the whole tree.
+        taskkill /pid $script:ui.Id /t /f | Out-Null
+    }
+}
+
+function Restart-All {
+    Stop-Engine
+    Pull
+    Build
+    Start-Engine
+    if (Install-Ui) { Stop-Ui }
+    Start-Ui
+}
+
+try {
+    Restart-All
+    if (-not $Watch) {
+        Say "Running. Press Ctrl+C to stop the engine (close the UI window to stop the UI)."
+        while (-not $script:engine.HasExited) { Start-Sleep 1 }
+        Say "Engine exited; see logs\engine.log and logs\engine.err.log"
+        return
+    }
+    $seen = (git rev-parse HEAD).Trim()
+    Say "Watching origin/$Branch every $Interval s. Ctrl+C stops."
+    while ($true) {
+        Start-Sleep $Interval
+        $head = Remote-Head
+        if ($head -and $head -ne $seen) {
+            Say "New commits on $Branch, updating"
+            try {
+                Restart-All
+                $seen = (git rev-parse HEAD).Trim()
+            } catch {
+                Say "Update failed: $_. Will try again on the next commit."
+                $seen = $head
+                if (-not $script:engine -or $script:engine.HasExited) { Start-Engine }
+            }
+        } elseif ($script:engine.HasExited) {
+            Say "Engine exited unexpectedly; restarting. See logs\engine.log"
+            Start-Engine
+        }
+    }
+} finally {
+    Stop-Engine
+}
