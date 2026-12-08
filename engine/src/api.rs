@@ -38,6 +38,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/discovery", get(discovery))
+        .route("/api/backups", get(list_backups))
+        .route("/api/backups/{name}", get(get_backup))
         .with_state(shared)
 }
 
@@ -79,12 +81,29 @@ async fn interfaces() -> Response {
 const MASK: &str = "********";
 
 /// Settings for the UI, with the MQTT password masked.
-fn settings_view(s: &Shared) -> crate::state::Settings {
-    let mut v = s.settings.lock().unwrap().clone();
-    if let Some(m) = &mut v.mqtt {
-        if m.password.as_deref().is_some_and(|p| !p.is_empty()) {
-            m.password = Some(MASK.into());
-        }
+/// Settings for the UI: passwords masked, never sent back.
+fn settings_view(s: &Shared) -> serde_json::Value {
+    let st = s.settings.lock().unwrap().clone();
+    let has_mqtt_password = st
+        .mqtt
+        .as_ref()
+        .and_then(|m| m.password.as_deref())
+        .is_some_and(|p| !p.is_empty());
+    let has_remote_password = st.remote_password.as_deref().is_some_and(|p| !p.is_empty());
+    let mut v = serde_json::json!({
+        "interface": st.interface,
+        "project_path": st.project_path,
+        "mqtt": st.mqtt.as_ref().map(|m| serde_json::json!({
+            "host": m.host,
+            "port": m.port,
+            "username": m.username,
+            "home_assistant": m.home_assistant,
+        })),
+        "remote": st.remote,
+        "has_remote_password": has_remote_password,
+    });
+    if has_mqtt_password {
+        v["mqtt"]["password"] = MASK.into();
     }
     v
 }
@@ -101,6 +120,12 @@ struct SettingsPatch {
     /// Present and null: no broker. Absent: unchanged. A masked password keeps the old one.
     #[serde(default, with = "double_option")]
     mqtt: Option<Option<crate::state::MqttSettings>>,
+    /// Who else on the network may use the UI and API.
+    #[serde(default)]
+    remote: Option<crate::state::RemoteAccess>,
+    /// New password for remote access. Absent: unchanged.
+    #[serde(default)]
+    remote_password: Option<String>,
 }
 
 mod double_option {
@@ -142,7 +167,142 @@ async fn put_settings(State(s): S, Json(p): Json<SettingsPatch>) -> Response {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         }
     }
+    if p.remote.is_some() || p.remote_password.is_some() {
+        {
+            let mut st = s.settings.lock().unwrap();
+            if let Some(pw) = p.remote_password {
+                st.remote_password = Some(pw).filter(|p| !p.is_empty());
+            }
+            if let Some(r) = p.remote {
+                if r == crate::state::RemoteAccess::Password && st.remote_password.is_none() {
+                    return err(StatusCode::BAD_REQUEST, "set a password first".to_string());
+                }
+                st.remote = r;
+            }
+        }
+        if let Err(e) = s.save_settings() {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+    }
     Json(settings_view(&s)).into_response()
+}
+
+/// Requests from other computers: allowed, asked for the password, or refused, as the settings
+/// say. This PC (the desktop window, scripts on the server) is always let in.
+pub async fn remote_guard(
+    State(s): S,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if peer.ip().is_loopback() {
+        return next.run(req).await;
+    }
+    let (mode, password) = {
+        let st = s.settings.lock().unwrap();
+        (st.remote, st.remote_password.clone())
+    };
+    match mode {
+        crate::state::RemoteAccess::Open => next.run(req).await,
+        crate::state::RemoteAccess::Off => (
+            StatusCode::FORBIDDEN,
+            "Helioma only accepts this PC. Allow other computers under Settings.",
+        )
+            .into_response(),
+        crate::state::RemoteAccess::Password => {
+            let given = req
+                .headers()
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok())
+                .and_then(basic_password);
+            match (given, password) {
+                (Some(g), Some(p)) if same_secret(&g, &p) => next.run(req).await,
+                _ => (
+                    StatusCode::UNAUTHORIZED,
+                    [(
+                        axum::http::header::WWW_AUTHENTICATE,
+                        "Basic realm=\"Helioma\"",
+                    )],
+                    "password needed",
+                )
+                    .into_response(),
+            }
+        }
+    }
+}
+
+/// The password of an HTTP basic auth header (`Basic base64(user:password)`).
+fn basic_password(header: &str) -> Option<String> {
+    let b64 = header.strip_prefix("Basic ")?.trim();
+    let raw = base64_decode(b64)?;
+    let text = String::from_utf8(raw).ok()?;
+    Some(
+        text.split_once(':')
+            .map(|x| x.1)
+            .unwrap_or(&text)
+            .to_string(),
+    )
+}
+
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let (mut buf, mut bits) = (0u32, 0);
+    for c in s.bytes().filter(|c| *c != b'=') {
+        let v = T.iter().position(|t| *t == c)? as u32;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Compare without stopping at the first difference.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// Copies of the project made before each Save, newest first.
+async fn list_backups(State(s): S) -> Response {
+    let dir = s.data_dir.join("backups");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|r| {
+            r.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.starts_with("project-") && n.ends_with(".json"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.reverse();
+    Json(names).into_response()
+}
+
+async fn get_backup(State(s): S, Path(name): Path<String>) -> Response {
+    let ok = name.starts_with("project-")
+        && name.ends_with(".json")
+        && !name.contains(['/', '\\'])
+        && !name.contains("..");
+    if !ok {
+        return err(StatusCode::BAD_REQUEST, "not a backup name".to_string());
+    }
+    match std::fs::read_to_string(s.data_dir.join("backups").join(&name)) {
+        Ok(text) => match serde_json::from_str::<crate::model::Project>(&text) {
+            Ok(mut p) => {
+                crate::signals::migrate_layer_bindings(&mut p);
+                Json(p).into_response()
+            }
+            Err(e) => err(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+        },
+        Err(e) => err(StatusCode::NOT_FOUND, e.to_string()),
+    }
 }
 
 async fn discovery(State(s): S) -> Response {
@@ -398,4 +558,17 @@ async fn node_rename(State(s): S, Path(ip): Path<Ipv4Addr>, Json(r): Json<Rename
         ip,
         &artnet::art_address(short, r.long_name.trim(), artnet::AC_NONE),
     )
+}
+
+#[cfg(test)]
+mod auth_tests {
+    #[test]
+    fn basic_auth_password() {
+        // "helioma:secret"
+        assert_eq!(
+            super::basic_password("Basic aGVsaW9tYTpzZWNyZXQ=").as_deref(),
+            Some("secret")
+        );
+        assert!(super::same_secret("abc", "abc") && !super::same_secret("abc", "abd"));
+    }
 }

@@ -66,8 +66,13 @@ async fn main() -> anyhow::Result<()> {
                 .fallback(tower_http::services::ServeFile::new(index)),
         );
     }
+    let router = router.layer(axum::middleware::from_fn_with_state(
+        shared.clone(),
+        api::remote_guard,
+    ));
     tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, router).await {
+        let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        if let Err(e) = axum::serve(listener, service).await {
             tracing::error!("API stopped: {e}");
         }
     });

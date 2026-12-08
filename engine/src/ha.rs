@@ -8,6 +8,8 @@
 //! - select "Mode": the modes, plus "No mode"
 //! - button "Resume schedule": hand control back to the mode
 //! - sensor "Running": what runs now and why
+//! - binary sensor "Problem": a node is offline, the frame rate is low or a node is power limited
+//! - sensors "Nodes online", "Frame rate" and "Current": engine health
 
 use crate::model::Project;
 use crate::schedule::ScheduleStatus;
@@ -30,13 +32,19 @@ pub const RESUME: &str = "helioma/resume";
 /// Topics to subscribe to while Home Assistant is on.
 pub const COMMANDS: [&str; 5] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, HA_STATUS];
 
-const ENTITIES: [(&str, &str); 5] = [
+const ENTITIES: [(&str, &str); 9] = [
     ("light", "light"),
     ("select", "scene"),
     ("select", "mode"),
     ("button", "resume"),
     ("sensor", "running"),
+    ("binary_sensor", "problem"),
+    ("sensor", "nodes_online"),
+    ("sensor", "fps"),
+    ("sensor", "current"),
 ];
+
+pub const HEALTH_STATE: &str = "helioma/health/state";
 
 fn config_topic(component: &str, object: &str) -> String {
     format!("{PREFIX}/{component}/{BASE}/{object}/config")
@@ -128,11 +136,68 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "icon": "mdi:information-outline",
         }),
     );
-    [light, scene, mode, resume, running]
-        .into_iter()
-        .zip(ENTITIES)
-        .map(|(v, (c, o))| (config_topic(c, o), v.to_string()))
-        .collect()
+    let health = |object: &str, extra: Value| {
+        merge(
+            merge(
+                common(object),
+                json!({ "state_topic": HEALTH_STATE, "entity_category": "diagnostic" }),
+            ),
+            extra,
+        )
+    };
+    let problem = health(
+        "problem",
+        json!({
+            "name": "Problem",
+            "device_class": "problem",
+            "value_template": "{{ value_json.problem }}",
+            "json_attributes_topic": HEALTH_STATE,
+        }),
+    );
+    let nodes_online = health(
+        "nodes_online",
+        json!({
+            "name": "Nodes online",
+            "value_template": "{{ value_json.nodes_online }}",
+            "unit_of_measurement": "nodes",
+            "icon": "mdi:lan-connect",
+        }),
+    );
+    let fps = health(
+        "fps",
+        json!({
+            "name": "Frame rate",
+            "value_template": "{{ value_json.fps }}",
+            "unit_of_measurement": "fps",
+            "state_class": "measurement",
+            "icon": "mdi:speedometer",
+        }),
+    );
+    let current = health(
+        "current",
+        json!({
+            "name": "Current",
+            "value_template": "{{ value_json.amps }}",
+            "unit_of_measurement": "A",
+            "device_class": "current",
+            "state_class": "measurement",
+        }),
+    );
+    [
+        light,
+        scene,
+        mode,
+        resume,
+        running,
+        problem,
+        nodes_online,
+        fps,
+        current,
+    ]
+    .into_iter()
+    .zip(ENTITIES)
+    .map(|(v, (c, o))| (config_topic(c, o), v.to_string()))
+    .collect()
 }
 
 /// Empty retained messages that remove the entities from Home Assistant.
@@ -201,6 +266,32 @@ fn running_text(
     };
     // Home Assistant sensor states are limited to 255 characters.
     s.chars().take(250).collect()
+}
+
+/// Retained health message: problem ON/OFF, nodes online, frame rate, current and which nodes
+/// are offline. Rounded so it changes only when something real changes.
+pub fn health(h: &crate::health::Health) -> (String, String) {
+    let offline: Vec<&str> = h
+        .nodes
+        .iter()
+        .filter(|n| n.online != Some(true))
+        .map(|n| n.name.as_str())
+        .collect();
+    let limited = h.nodes.iter().any(|n| n.power_limited);
+    let fps = h.window.fps.round();
+    let low = fps < h.fps_target as f64 * 0.9;
+    let amps: f32 = h.nodes.iter().map(|n| n.amps).sum();
+    let problem = !offline.is_empty() || low || limited || h.project_error.is_some();
+    let v = json!({
+        "problem": if problem { "ON" } else { "OFF" },
+        "nodes_online": h.nodes.len() - offline.len(),
+        "nodes": h.nodes.len(),
+        "offline": offline.join(", "),
+        "fps": fps,
+        "amps": (amps * 2.0).round() / 2.0,
+        "power_limited": limited,
+    });
+    (HEALTH_STATE.into(), v.to_string())
 }
 
 /// What a command message asks for. Unknown names give an error to log.
@@ -288,7 +379,7 @@ mod tests {
     #[test]
     fn discovery_lists_scenes_and_modes() {
         let d = discovery(&project());
-        assert_eq!(d.len(), 5);
+        assert_eq!(d.len(), 9);
         let light: Value = serde_json::from_str(&d[0].1).unwrap();
         assert_eq!(d[0].0, "homeassistant/light/helioma/light/config");
         assert_eq!(light["effect_list"], json!(["Sunset", "Cozy"]));

@@ -204,6 +204,9 @@ impl Shared {
                 std::fs::copy(&self.project_path, &bad).map_err(ProjectError::Save)?;
                 tracing::warn!("kept the unreadable project as {}", bad.display());
             }
+            if let Err(e) = state::backup(&self.project_path, &self.data_dir.join("backups"), 20) {
+                tracing::warn!("project backup: {e}");
+            }
             state::save_json(&self.project_path, &*project).map_err(ProjectError::Save)?;
             *self.project_error.lock().unwrap() = None;
             *self.saved.lock().unwrap() = project.clone();
