@@ -132,6 +132,9 @@ pub struct Health {
     pub pixels: usize,
     pub universes: usize,
     pub nodes: Vec<NodeHealth>,
+    /// Set when the project file could not be loaded; the engine runs an empty project meanwhile.
+    pub project_error: Option<String>,
+    pub project_path: String,
     pub network: NetworkHealth,
     pub warnings: Vec<String>,
 }

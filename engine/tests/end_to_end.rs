@@ -190,3 +190,23 @@ async fn live_edit_reaches_lights_and_save_or_revert_decides_disk() {
     assert!(shared.apply_project(bad, true).is_err());
     assert_eq!(shared.project.borrow().fixtures.len(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn broken_project_file_does_not_stop_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.json");
+    std::fs::write(&path, "{ \"name\": \"x\", \"nodes\": [ }").unwrap();
+    let shared = Shared::load(Options {
+        data_dir: dir.path().to_path_buf(),
+        project_path: Some(path.clone()),
+        artnet_port: 0,
+    })
+    .unwrap();
+    assert!(shared.project_error.lock().unwrap().is_some());
+    assert!(shared.project.borrow().nodes.is_empty());
+
+    // Saving keeps the broken file as project.json.bad and clears the error.
+    shared.apply_project(Project::empty(), true).unwrap();
+    assert!(dir.path().join("project.json.bad").exists());
+    assert!(shared.project_error.lock().unwrap().is_none());
+}

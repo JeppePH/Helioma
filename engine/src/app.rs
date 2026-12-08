@@ -34,6 +34,8 @@ pub struct Shared {
     pub project: watch::Sender<Arc<Project>>,
     /// The project as last saved to disk.
     pub saved: Mutex<Arc<Project>>,
+    /// Why the project file could not be loaded at start, until the next Save.
+    pub project_error: Mutex<Option<String>>,
     /// Light one fixture or every fixture on one node in white until the given time; everything
     /// else dark.
     pub identify: watch::Sender<Option<(IdentifyTarget, Instant)>>,
@@ -77,7 +79,15 @@ impl Shared {
             .project_path
             .clone()
             .unwrap_or_else(|| opts.data_dir.join("project.json"));
-        let project = load_project(&project_path)?;
+        // A broken project file must not stop the engine (it would never come back after a reboot).
+        // Start empty, show the error, and keep the file untouched until the next Save backs it up.
+        let (project, project_error) = match load_project(&project_path) {
+            Ok(p) => (p, None),
+            Err(e) => {
+                tracing::error!("{e:#}; starting with an empty project");
+                (Project::empty(), Some(format!("{e:#}")))
+            }
+        };
         tracing::info!(
             "project '{}' from {}: {} fixtures on {} nodes",
             project.name,
@@ -98,6 +108,7 @@ impl Shared {
             data_dir: opts.data_dir,
             project_path,
             saved: Mutex::new(project.clone()),
+            project_error: Mutex::new(project_error),
             identify: watch::Sender::new(None),
             project: watch::Sender::new(project),
             light: watch::Sender::new(light),
@@ -126,7 +137,14 @@ impl Shared {
         project.validate().map_err(ProjectError::Invalid)?;
         let project = Arc::new(project);
         if save {
+            if self.project_error.lock().unwrap().is_some() && self.project_path.exists() {
+                // Keep the file that failed to load instead of overwriting it.
+                let bad = self.project_path.with_extension("json.bad");
+                std::fs::copy(&self.project_path, &bad).map_err(ProjectError::Save)?;
+                tracing::warn!("kept the unreadable project as {}", bad.display());
+            }
             state::save_json(&self.project_path, &*project).map_err(ProjectError::Save)?;
+            *self.project_error.lock().unwrap() = None;
             *self.saved.lock().unwrap() = project.clone();
         }
         self.project.send_replace(project);
@@ -365,6 +383,8 @@ fn publish_health(
         pixels: frame.pixel_count(),
         universes: frame.slots.len(),
         nodes,
+        project_error: shared.project_error.lock().unwrap().clone(),
+        project_path: shared.project_path.display().to_string(),
         network: NetworkHealth {
             interface: net.interface,
             local: net.local.to_string(),

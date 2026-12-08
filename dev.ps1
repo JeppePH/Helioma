@@ -67,6 +67,18 @@ function Stop-Engine {
     Get-Process helioma-engine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
+# Show why the engine stopped: exit code and the end of its logs.
+function Report-Exit {
+    $code = $script:engine.ExitCode
+    Say "Engine exited with code $code. Last log lines:"
+    foreach ($f in @("engine.err.log", "engine.log")) {
+        $path = Join-Path $logs $f
+        if ((Test-Path $path) -and (Get-Item $path).Length -gt 0) {
+            Get-Content $path -Tail 8 | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }
+        }
+    }
+}
+
 function Build {
     Say "Building engine"
     cargo build -p helioma-engine -p helioma-fake-node | Out-Host
@@ -84,6 +96,13 @@ function Start-Engine {
     }
     if ($Project) { $opts.ArgumentList = @("`"$Project`"") }
     $script:engine = Start-Process @opts
+    # Without touching Handle first, Windows PowerShell may never fill in ExitCode.
+    $null = $script:engine.Handle
+    Start-Sleep -Milliseconds 1500
+    if ($script:engine.HasExited) {
+        Report-Exit
+        return
+    }
     Say "Engine started (pid $($script:engine.Id)); log in logs\engine.log, API on http://localhost:8080"
 }
 
@@ -131,7 +150,7 @@ try {
     if (-not $Watch) {
         Say "Running. Press Ctrl+C to stop the engine (close the UI window to stop the UI)."
         while (-not $script:engine.HasExited) { Start-Sleep 1 }
-        Say "Engine exited; see logs\engine.log and logs\engine.err.log"
+        Report-Exit
         return
     }
     $seen = (git rev-parse HEAD).Trim()
@@ -150,7 +169,8 @@ try {
                 if (-not $script:engine -or $script:engine.HasExited) { Start-Engine }
             }
         } elseif ($script:engine.HasExited) {
-            Say "Engine exited unexpectedly; restarting. See logs\engine.log"
+            Report-Exit
+            Say "Restarting the engine"
             Start-Engine
         }
     }

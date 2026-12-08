@@ -170,6 +170,12 @@ export function App() {
           <button onClick={() => setAskLeave(false)}>Stay in live edit</button>
         </div>
       )}
+      {health.data?.project_error && (
+        <div style={{ ...bar, borderColor: "#e44" }}>
+          Could not load the project file: {health.data.project_error}. Helioma is running an empty project until you fix
+          the file and restart, or build a new project here and Save (the broken file is then kept as .json.bad).
+        </div>
+      )}
       {(error || check.errors.length > 0) && (
         <div style={{ ...bar, borderColor: "#e44" }}>
           {error && <div>{error}</div>}

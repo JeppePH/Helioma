@@ -91,6 +91,8 @@ export interface Health {
   pixels: number;
   universes: number;
   nodes: NodeHealth[];
+  project_error: string | null;
+  project_path: string;
   network: { interface: string | null; local: string; poll_broadcast: string; warning: string | null };
   warnings: string[];
 }
