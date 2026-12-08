@@ -23,6 +23,27 @@ pub fn event_utc_minutes(date: NaiveDate, lat: f64, lon: f64, event: SunEvent) -
     // Julian century at noon UTC of the date, corrected for longitude.
     let jd = date.num_days_from_ce() as f64 + 1_721_424.5 + 0.5 - lon / 360.0;
     let t = (jd - 2_451_545.0) / 36_525.0;
+    let (decl, eq_time) = decl_eq_time(t);
+    let noon = 720.0 - 4.0 * lon - eq_time;
+    let zenith: f64 = match event {
+        SunEvent::Noon => return Some(noon),
+        SunEvent::Sunrise | SunEvent::Sunset => 90.833,
+        SunEvent::Dawn | SunEvent::Dusk => 96.0,
+    };
+    let latr = lat.to_radians();
+    let cos_ha = zenith.to_radians().cos() / (latr.cos() * decl.cos()) - latr.tan() * decl.tan();
+    if !(-1.0..=1.0).contains(&cos_ha) {
+        return None;
+    }
+    let ha = cos_ha.acos().to_degrees();
+    Some(match event {
+        SunEvent::Dawn | SunEvent::Sunrise => noon - 4.0 * ha,
+        _ => noon + 4.0 * ha,
+    })
+}
+
+/// Solar declination (radians) and the equation of time (minutes) at Julian century `t`.
+fn decl_eq_time(t: f64) -> (f64, f64) {
     let l0 = (280.46646 + t * (36_000.76983 + t * 0.0003032)).rem_euclid(360.0);
     let m = 357.52911 + t * (35_999.05029 - 0.0001537 * t);
     let e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t);
@@ -43,22 +64,19 @@ pub fn event_utc_minutes(date: NaiveDate, lat: f64, lon: f64, event: SunEvent) -
             - 0.5 * y * y * (4.0 * l0r).sin()
             - 1.25 * e * e * (2.0 * mr).sin())
         .to_degrees();
-    let noon = 720.0 - 4.0 * lon - eq_time;
-    let zenith: f64 = match event {
-        SunEvent::Noon => return Some(noon),
-        SunEvent::Sunrise | SunEvent::Sunset => 90.833,
-        SunEvent::Dawn | SunEvent::Dusk => 96.0,
-    };
+    (decl, eq_time)
+}
+
+/// Height of the sun above the horizon in degrees at `utc` (negative below it).
+pub fn elevation(utc: chrono::DateTime<chrono::Utc>, lat: f64, lon: f64) -> f64 {
+    let jd = utc.timestamp() as f64 / 86_400.0 + 2_440_587.5;
+    let (decl, eq_time) = decl_eq_time((jd - 2_451_545.0) / 36_525.0);
+    let minutes = (utc.timestamp().rem_euclid(86_400)) as f64 / 60.0;
+    let true_solar = (minutes + eq_time + 4.0 * lon).rem_euclid(1440.0);
+    let ha = (true_solar / 4.0 - 180.0).to_radians();
     let latr = lat.to_radians();
-    let cos_ha = zenith.to_radians().cos() / (latr.cos() * decl.cos()) - latr.tan() * decl.tan();
-    if !(-1.0..=1.0).contains(&cos_ha) {
-        return None;
-    }
-    let ha = cos_ha.acos().to_degrees();
-    Some(match event {
-        SunEvent::Dawn | SunEvent::Sunrise => noon - 4.0 * ha,
-        _ => noon + 4.0 * ha,
-    })
+    let cos_zenith = latr.sin() * decl.sin() + latr.cos() * decl.cos() * ha.cos();
+    90.0 - cos_zenith.clamp(-1.0, 1.0).acos().to_degrees()
 }
 
 #[cfg(test)]
@@ -86,6 +104,21 @@ mod tests {
             (sh * 60 + sm - (19 * 60 + 57)).abs() <= 3,
             "sunset {sh}:{sm}"
         );
+    }
+
+    #[test]
+    fn elevation_at_noon_and_night() {
+        use chrono::TimeZone;
+        // Copenhagen at solar noon on midsummer: about 57.8 degrees; at midnight below the horizon.
+        let noon = chrono::Utc
+            .with_ymd_and_hms(2026, 6, 21, 11, 10, 0)
+            .unwrap();
+        let e = elevation(noon, 55.676, 12.568);
+        assert!((e - 57.8).abs() < 0.6, "{e}");
+        let night = chrono::Utc
+            .with_ymd_and_hms(2026, 6, 21, 23, 10, 0)
+            .unwrap();
+        assert!(elevation(night, 55.676, 12.568) < 0.0);
     }
 
     #[test]

@@ -84,6 +84,9 @@ pub struct Shared {
     pub health: Mutex<Option<Health>>,
     pub preview: Mutex<Preview>,
     pub schedule: Mutex<crate::schedule::ScheduleStatus>,
+    /// Live numbers from weather, the sun and sensors.
+    pub signals: watch::Sender<crate::signals::Signals>,
+    pub inputs: Mutex<crate::weather::InputsStatus>,
     pub started: Instant,
     /// Art-Net port used for binding and polling; 6454 except in tests.
     pub artnet_port: u16,
@@ -158,6 +161,8 @@ impl Shared {
             health: Mutex::new(None),
             preview: Mutex::new(Preview::default()),
             schedule: Mutex::new(Default::default()),
+            signals: watch::Sender::new(Default::default()),
+            inputs: Mutex::new(Default::default()),
             started: Instant::now(),
             artnet_port: opts.artnet_port,
         }))
@@ -268,8 +273,15 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut frame_no = 0u32;
     let mut project = project_rx.borrow_and_update().clone();
     let mut light_rx = shared.light.subscribe();
-    // The scene on the lights, and the one it is fading from.
-    let mut shown: Arc<Scene> = Arc::new(light_rx.borrow_and_update().resolve(&project).clone());
+    let mut signals_rx = shared.signals.subscribe();
+    // The scene on the lights (with bindings applied), and the one it is fading from.
+    let mut shown: Arc<Scene> = Arc::new(shown_scene(
+        &light_rx.borrow_and_update(),
+        &project,
+        &signals_rx.borrow_and_update(),
+    ));
+    // Brightness factor from bindings, eased so sensor jumps don't flicker.
+    let mut bound_gain = 1.0f32;
     let mut fading: Option<(Arc<Scene>, Instant, f32)> = None;
     let mut shown_id: Option<String> = light_rx.borrow().scene_id.clone();
     let mut frame = OutputFrame::new(&project);
@@ -288,18 +300,19 @@ pub async fn run_output(shared: Arc<Shared>) {
         let now = Instant::now();
 
         let project_changed = project_rx.has_changed().unwrap_or(false);
-        if project_changed || light_rx.has_changed().unwrap_or(false) {
+        let signals_changed = signals_rx.has_changed().unwrap_or(false);
+        if project_changed || light_rx.has_changed().unwrap_or(false) || signals_changed {
             let next_project = if project_changed {
                 project_rx.borrow().clone()
             } else {
                 project.clone()
             };
             let light = light_rx.borrow_and_update();
-            let next = light.resolve(&next_project);
-            if *next != *shown {
+            let next = shown_scene(&light, &next_project, &signals_rx.borrow_and_update());
+            if next != *shown {
                 // Edits of the scene on the lights apply at once; another scene crossfades in.
                 let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
-                let prev = std::mem::replace(&mut shown, Arc::new(next.clone()));
+                let prev = std::mem::replace(&mut shown, Arc::new(next));
                 if other_scene && light.fade > 0.0 {
                     fading = Some((prev, now, light.fade));
                 }
@@ -338,7 +351,13 @@ pub async fn run_output(shared: Arc<Shared>) {
             _ => None,
         };
         let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
-        let gain = shared.light.borrow().gain() * fade;
+        let target = crate::signals::brightness_factor(
+            &project.bindings,
+            &shared.signals.borrow(),
+            chrono::Utc::now().timestamp(),
+        );
+        bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);
+        let gain = shared.light.borrow().gain() * fade * bound_gain;
         let t = start.elapsed().as_secs_f32();
         match &fading {
             Some((from, since, dur)) if since.elapsed().as_secs_f32() < *dur => {
@@ -486,6 +505,23 @@ fn publish_health(
 
 /// Sends ArtPoll every few seconds (broadcast on the chosen card, plus unicast to every project node)
 /// and collects the replies.
+/// The scene to show: the light state's scene with the project's layer bindings applied.
+pub fn shown_scene(
+    light: &LightState,
+    project: &Project,
+    signals: &crate::signals::Signals,
+) -> Scene {
+    let base = light.resolve(project);
+    crate::signals::bound_scene(
+        base,
+        light.scene_id.as_deref(),
+        &project.bindings,
+        signals,
+        chrono::Utc::now().timestamp(),
+    )
+    .unwrap_or_else(|| base.clone())
+}
+
 /// Scheduler: once a second (and whenever the state or project changes), end an expired manual
 /// hold and, when a mode runs, show the scene of its current slot.
 pub async fn run_scheduler(shared: Arc<Shared>) {
@@ -553,18 +589,26 @@ pub fn schedule_tick<Tz: chrono::TimeZone>(
                 }
                 Some(a) => {
                     let slot = &mode.slots[a.slot];
+                    let (scene_now, instead) =
+                        slot.scene_now(&shared.signals.borrow(), now.timestamp());
+                    let scene_now = if project.scene(scene_now).is_some() {
+                        scene_now.to_string()
+                    } else {
+                        slot.scene.clone()
+                    };
                     st.slot = Some(a.slot);
-                    st.scene = Some(slot.scene.clone());
+                    st.scene = Some(scene_now.clone());
+                    st.instead = instead;
                     st.since = Some(a.since.format("%Y-%m-%d %H:%M").to_string());
                     st.next_slot = a.next.map(|(i, _)| i);
                     st.next_at = a.next.map(|(_, t)| t.format("%Y-%m-%d %H:%M").to_string());
                     let held = st.override_until.is_some();
                     let key = (mode.id.clone(), a.slot, a.since);
                     let new_slot = applied.as_ref() != Some(&key);
-                    let wrong_scene = light.scene_id.as_deref() != Some(slot.scene.as_str());
-                    if !held && (new_slot || wrong_scene) && project.scene(&slot.scene).is_some() {
+                    let wrong_scene = light.scene_id.as_deref() != Some(scene_now.as_str());
+                    if !held && (new_slot || wrong_scene) && project.scene(&scene_now).is_some() {
                         shared.light.send_modify(|l| {
-                            l.scene_id = Some(slot.scene.clone());
+                            l.scene_id = Some(scene_now.clone());
                             l.fade = slot.fade.clamp(0.0, 600.0);
                             if new_slot {
                                 if let Some(b) = slot.brightness {

@@ -42,6 +42,23 @@ pub struct Slot {
     /// Crossfade into the slot's scene, in seconds.
     #[serde(default = "default_fade")]
     pub fade: f32,
+    /// Show another scene while a signal is above or below a value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead: Option<crate::signals::Instead>,
+}
+
+impl Slot {
+    /// The scene to show now: the other scene while its condition holds.
+    pub fn scene_now<'a>(
+        &'a self,
+        signals: &crate::signals::Signals,
+        now_unix: i64,
+    ) -> (&'a str, bool) {
+        match &self.instead {
+            Some(i) if i.holds(signals, now_unix) => (i.scene.as_str(), true),
+            _ => (self.scene.as_str(), false),
+        }
+    }
 }
 
 fn default_fade() -> f32 {
@@ -155,6 +172,8 @@ pub struct ScheduleStatus {
     /// Unix seconds; `i64::MAX` means until resumed.
     pub override_until: Option<i64>,
     pub sun: Option<SunToday>,
+    /// The slot shows its other scene because of a signal.
+    pub instead: bool,
     /// Why the mode cannot run (no slots, sun slots without a location).
     pub problem: Option<String>,
 }
@@ -170,6 +189,7 @@ mod tests {
             scene: scene.into(),
             brightness: None,
             fade: 30.0,
+            instead: None,
         };
         Mode {
             id: "home".into(),

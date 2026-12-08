@@ -1,5 +1,6 @@
 //! Project model: stage, fixtures (LED strips) and their patch to nodes; saved scenes and modes.
 use crate::schedule::{Mode, SavedScene, Site, Start};
+use crate::signals::{Binding, SensorInput};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -29,6 +30,15 @@ pub struct Project {
     /// How long a manual scene change holds before the mode takes over again. 0: until resumed.
     #[serde(default = "default_override_minutes")]
     pub override_minutes: u32,
+    /// Fetch the weather for the site (Open-Meteo) as `weather.*` signals.
+    #[serde(default)]
+    pub weather: bool,
+    /// Sensors read from MQTT as `sensor.<id>` signals.
+    #[serde(default)]
+    pub sensors: Vec<SensorInput>,
+    /// Signals steering brightness and layers.
+    #[serde(default)]
+    pub bindings: Vec<Binding>,
 }
 
 fn default_override_minutes() -> u32 {
@@ -139,6 +149,16 @@ impl Project {
                         sl.scene
                     ));
                 }
+                if let Some(alt) = &sl.instead {
+                    if !sids.contains(alt.scene.as_str()) {
+                        errors.push(format!(
+                            "mode {}, slot {}: other scene '{}' is not in the library",
+                            m.name,
+                            i + 1,
+                            alt.scene
+                        ));
+                    }
+                }
                 match sl.start {
                     Start::Clock { minute } if minute >= 24 * 60 => {
                         errors.push(format!("mode {}, slot {}: time past 23:59", m.name, i + 1))
@@ -150,6 +170,35 @@ impl Project {
                     )),
                     _ => {}
                 }
+            }
+        }
+        let mut sens = std::collections::HashSet::new();
+        for se in &self.sensors {
+            let ok = !se.id.is_empty()
+                && se
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if !ok || !sens.insert(se.id.as_str()) {
+                errors.push(format!(
+                    "sensor id '{}' must be unique and use only letters, digits, - and _",
+                    se.id
+                ));
+            }
+            if se.topic.trim().is_empty() {
+                errors.push(format!("sensor {}: needs an MQTT topic", se.name));
+            }
+        }
+        let mut bids = std::collections::HashSet::new();
+        for b in &self.bindings {
+            if b.id.is_empty() || !bids.insert(b.id.as_str()) {
+                errors.push(format!("binding id '{}' is empty or used twice", b.id));
+            }
+            if ![b.in_min, b.in_max, b.out_min, b.out_max]
+                .iter()
+                .all(|v| v.is_finite())
+            {
+                errors.push(format!("binding {}: ranges must be numbers", b.id));
             }
         }
         if let Some(site) = self.site {
@@ -186,6 +235,9 @@ impl Project {
             modes: vec![],
             site: None,
             override_minutes: default_override_minutes(),
+            weather: false,
+            sensors: vec![],
+            bindings: vec![],
         }
     }
 }

@@ -30,6 +30,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/preview", get(preview))
         .route("/api/content", post(content))
         .route("/api/schedule", get(schedule))
+        .route("/api/signals", get(signals))
+        .route("/api/signals/{name}", axum::routing::put(put_signal))
         .route("/api/node-tools/{ip}/locate", post(node_locate))
         .route("/api/node-tools/{ip}/rename", post(node_rename))
         .route("/api/state", get(get_state).put(put_state))
@@ -81,8 +83,21 @@ async fn interfaces() -> Response {
     Json(crate::net::interfaces()).into_response()
 }
 
+const MASK: &str = "********";
+
+/// Settings for the UI, with the MQTT password masked.
+fn settings_view(s: &Shared) -> crate::state::Settings {
+    let mut v = s.settings.lock().unwrap().clone();
+    if let Some(m) = &mut v.mqtt {
+        if m.password.as_deref().is_some_and(|p| !p.is_empty()) {
+            m.password = Some(MASK.into());
+        }
+    }
+    v
+}
+
 async fn get_settings(State(s): S) -> Response {
-    Json(s.settings.lock().unwrap().clone()).into_response()
+    Json(settings_view(&s)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -90,6 +105,9 @@ struct SettingsPatch {
     /// Present and null: all cards. Absent: unchanged.
     #[serde(default, with = "double_option")]
     interface: Option<Option<Ipv4Addr>>,
+    /// Present and null: no broker. Absent: unchanged. A masked password keeps the old one.
+    #[serde(default, with = "double_option")]
+    mqtt: Option<Option<crate::state::MqttSettings>>,
 }
 
 mod double_option {
@@ -117,7 +135,21 @@ async fn put_settings(State(s): S, Json(p): Json<SettingsPatch>) -> Response {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
     }
-    Json(s.settings.lock().unwrap().clone()).into_response()
+    if let Some(mut mqtt) = p.mqtt {
+        {
+            let mut st = s.settings.lock().unwrap();
+            if let Some(m) = &mut mqtt {
+                if m.password.as_deref() == Some(MASK) {
+                    m.password = st.mqtt.as_ref().and_then(|o| o.password.clone());
+                }
+            }
+            st.mqtt = mqtt;
+        }
+        if let Err(e) = s.save_settings() {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+    }
+    Json(settings_view(&s)).into_response()
 }
 
 async fn discovery(State(s): S) -> Response {
@@ -207,6 +239,48 @@ async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
         body,
     )
         .into_response()
+}
+
+#[derive(Serialize)]
+struct SignalsView {
+    signals: crate::signals::Signals,
+    inputs: crate::weather::InputsStatus,
+    now: i64,
+}
+
+async fn signals(State(s): S) -> Response {
+    Json(SignalsView {
+        signals: s.signals.borrow().clone(),
+        inputs: s.inputs.lock().unwrap().clone(),
+        now: chrono::Utc::now().timestamp(),
+    })
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct SignalPush {
+    value: f64,
+    unit: Option<String>,
+}
+
+/// Push a sensor value over HTTP (from a script or a Home Assistant automation).
+async fn put_signal(State(s): S, Path(name): Path<String>, Json(p): Json<SignalPush>) -> Response {
+    let ok_name = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !ok_name || name.starts_with("weather.") || name.starts_with("sun.") {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "use a name like sensor.living_lux (letters, digits, . _ -; not weather.* or sun.*)",
+        );
+    }
+    if !p.value.is_finite() {
+        return err(StatusCode::BAD_REQUEST, "value must be a number");
+    }
+    crate::weather::set_signal(&s, &name, p.value, "http", p.unit.as_deref());
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn schedule(State(s): S) -> Response {

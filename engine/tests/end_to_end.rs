@@ -237,6 +237,7 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
         scene: scene.into(),
         brightness,
         fade: 10.0,
+        instead: None,
     };
     let mut project = Project::empty();
     project.scenes = vec![saved("day"), saved("night"), saved("party")];
@@ -282,6 +283,41 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
     app::schedule_tick(&shared, noon + chrono::Duration::minutes(121), &mut applied);
     assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("day"));
     assert_eq!(shared.light.borrow().override_until, None);
+
+    // A cloudy day shows the slot's other scene, and goes back when the clouds clear.
+    shared.light.send_modify(|l| {
+        l.mode = Some("home".into());
+        l.override_until = None;
+    });
+    let mut p2 = (**shared.project.borrow()).clone();
+    p2.modes[0].slots[0].instead = Some(helioma_engine::signals::Instead {
+        signal: "weather.cloud_cover".into(),
+        above: true,
+        value: 80.0,
+        scene: "party".into(),
+    });
+    shared.apply_project(p2, false).unwrap();
+    let t = noon + chrono::Duration::minutes(130);
+    let set_clouds = |v: f64| {
+        shared.signals.send_modify(|s| {
+            s.insert(
+                "weather.cloud_cover".into(),
+                helioma_engine::signals::Signal {
+                    value: v,
+                    updated: t.timestamp(),
+                    source: "weather".into(),
+                    unit: None,
+                },
+            );
+        })
+    };
+    set_clouds(95.0);
+    app::schedule_tick(&shared, t, &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("party"));
+    assert!(shared.schedule.lock().unwrap().instead);
+    set_clouds(20.0);
+    app::schedule_tick(&shared, t, &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("day"));
 
     // At 22:00 the night slot takes over with its brightness.
     let late = tz.with_ymd_and_hms(2026, 12, 8, 22, 0, 30).unwrap();

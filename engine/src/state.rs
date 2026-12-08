@@ -156,6 +156,23 @@ pub struct Settings {
     pub interface: Option<Ipv4Addr>,
     /// Project file to load at start.
     pub project_path: Option<PathBuf>,
+    /// MQTT broker for sensors (and later Home Assistant).
+    pub mqtt: Option<MqttSettings>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MqttSettings {
+    pub host: String,
+    #[serde(default = "mqtt_port")]
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+fn mqtt_port() -> u16 {
+    1883
 }
 
 /// Read JSON from `path`, or the default if the file is missing.
