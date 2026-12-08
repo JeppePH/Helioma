@@ -72,6 +72,8 @@ pub struct Shared {
     pub project: watch::Sender<Arc<Project>>,
     /// The project as last saved to disk.
     pub saved: Mutex<Arc<Project>>,
+    /// When the project file was last copied to the backups folder.
+    pub last_backup: Mutex<Option<std::time::Instant>>,
     /// Why the project file could not be loaded at start, until the next Save.
     pub project_error: Mutex<Option<String>>,
     /// Light one fixture or every fixture on one node in white until the given time; everything
@@ -151,6 +153,7 @@ impl Shared {
             data_dir: opts.data_dir,
             project_path,
             saved: Mutex::new(project.clone()),
+            last_backup: Mutex::new(None),
             project_error: Mutex::new(project_error),
             identify: watch::Sender::new(None),
             project: watch::Sender::new(project),
@@ -195,6 +198,17 @@ impl Shared {
     /// Validate `project` and send it to the lights. With `save`, also write it to disk
     /// (Save); without, it is a live-edit change that Revert can undo.
     pub fn apply_project(&self, project: Project, save: bool) -> Result<(), ProjectError> {
+        self.apply_project_with(project, save, true)
+    }
+
+    /// Like `apply_project`. `backup`: copy the old file to the backups first (a Save). Without
+    /// it (scenes and modes saving on their own) a copy is still made every 30 minutes.
+    pub fn apply_project_with(
+        &self,
+        project: Project,
+        save: bool,
+        backup: bool,
+    ) -> Result<(), ProjectError> {
         project.validate().map_err(ProjectError::Invalid)?;
         let project = Arc::new(project);
         if save {
@@ -204,8 +218,15 @@ impl Shared {
                 std::fs::copy(&self.project_path, &bad).map_err(ProjectError::Save)?;
                 tracing::warn!("kept the unreadable project as {}", bad.display());
             }
-            if let Err(e) = state::backup(&self.project_path, &self.data_dir.join("backups"), 20) {
-                tracing::warn!("project backup: {e}");
+            let due = {
+                let last = self.last_backup.lock().unwrap();
+                backup || last.is_none_or(|t| t.elapsed() > Duration::from_secs(30 * 60))
+            };
+            if due {
+                match state::backup(&self.project_path, &self.data_dir.join("backups"), 20) {
+                    Ok(_) => *self.last_backup.lock().unwrap() = Some(std::time::Instant::now()),
+                    Err(e) => tracing::warn!("project backup: {e}"),
+                }
             }
             state::save_json(&self.project_path, &*project).map_err(ProjectError::Save)?;
             *self.project_error.lock().unwrap() = None;

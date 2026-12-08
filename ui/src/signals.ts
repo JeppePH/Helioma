@@ -13,7 +13,19 @@ export const KNOWN_SIGNALS: { name: string; label: string; unit: string }[] = [
   { name: "weather.code", label: "Weather code (WMO)", unit: "" },
   { name: "weather.is_day", label: "Daytime (1/0)", unit: "" },
   { name: "sun.elevation", label: "Sun height", unit: "°" },
+  { name: "time.hour", label: "Time of day", unit: "h" },
 ];
+
+/** Sensible input range to start a follow with, per signal. */
+export function defaultInRange(name: string): [number, number] {
+  if (name === "sun.elevation") return [-6, 30];
+  if (name === "time.hour") return [6, 22];
+  if (name === "weather.temperature") return [-5, 25];
+  if (name === "weather.cloud_cover" || name === "weather.humidity") return [0, 100];
+  if (name === "weather.wind_speed") return [0, 50];
+  if (name === "weather.is_day") return [0, 1];
+  return [0, 100];
+}
 
 export function signalLabel(name: string): string {
   const k = KNOWN_SIGNALS.find((s) => s.name === name);
@@ -36,7 +48,7 @@ export function fresh(view: SignalsView | null, name: string): number | null {
 }
 
 /** Same mapping as Binding::map in engine/src/signals.rs. */
-export function mapBinding(b: Binding, v: number): number {
+export function mapBinding(b: Pick<Binding, "in_min" | "in_max" | "out_min" | "out_max">, v: number): number {
   const span = b.in_max - b.in_min;
   const k = Math.abs(span) < 1e-12 ? (v >= b.in_max ? 1 : 0) : Math.min(1, Math.max(0, (v - b.in_min) / span));
   return b.out_min + (b.out_max - b.out_min) * k;

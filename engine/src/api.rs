@@ -361,6 +361,10 @@ struct SaveQuery {
     /// false: live-edit change, shown on the lights but not written to disk.
     #[serde(default = "yes")]
     save: bool,
+    /// false: scenes and modes saving on their own; the old file is backed up at most every 30
+    /// minutes instead of on every save.
+    #[serde(default = "yes")]
+    backup: bool,
 }
 
 fn yes() -> bool {
@@ -384,7 +388,7 @@ fn status(s: &Shared) -> ProjectStatus {
 }
 
 async fn put_project(State(s): S, Query(q): Query<SaveQuery>, Json(p): Json<Project>) -> Response {
-    match s.apply_project(p, q.save) {
+    match s.apply_project_with(p, q.save, q.backup) {
         Ok(()) => Json(status(&s)).into_response(),
         Err(ProjectError::Invalid(errors)) => (
             StatusCode::BAD_REQUEST,

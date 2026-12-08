@@ -11,8 +11,10 @@ import type {
   LightState,
   Project,
   Scene,
+  SignalsView,
 } from "../types";
 import { NumberInput, Slider } from "../ui";
+import { FollowEditor } from "./FollowEditor";
 import { GeneratorEditor, swatch } from "./GeneratorEditor";
 import { GENERATORS, labelOf, PRESETS } from "./generators";
 import { LOOKS } from "./looks";
@@ -32,8 +34,9 @@ interface Props {
   savedProject: Project;
   onLight: (patch: Partial<LightState>) => void;
   preview: PreviewMap | null;
-  live: boolean;
-  onGoLive: () => void;
+  signals: SignalsView | null;
+  showWhileEditing: boolean;
+  setShowWhileEditing: (on: boolean) => void;
 }
 
 /** The scene library: pick a scene to edit, make new ones, show one on the lights. */
@@ -140,11 +143,9 @@ export function CreateWorkspace(props: Props) {
           <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
             <button
               className={onLights ? "ghost small" : "small"}
-              disabled={onLights || (!savedHasIt && !props.live)}
+              disabled={onLights || !savedHasIt}
               title={
-                !savedHasIt && !props.live
-                  ? "Save first (or turn on Live)"
-                  : "Show this scene on the lights now"
+                !savedHasIt ? "Saving…" : "Show this scene on the lights now"
               }
               onClick={() => onLight({ scene_id: cur.id })}
             >
@@ -220,8 +221,9 @@ export function CreateWorkspace(props: Props) {
         )
       }
       preview={props.preview}
-      live={props.live}
-      onGoLive={props.onGoLive}
+      signals={props.signals}
+      showWhileEditing={props.showWhileEditing}
+      setShowWhileEditing={props.setShowWhileEditing}
     />
   );
 }
@@ -232,8 +234,9 @@ interface EditorProps {
   scene: Scene;
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
   preview: PreviewMap | null;
-  live: boolean;
-  onGoLive: () => void;
+  signals: SignalsView | null;
+  showWhileEditing: boolean;
+  setShowWhileEditing: (on: boolean) => void;
 }
 
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
@@ -245,8 +248,9 @@ function SceneEditor({
   scene,
   setScene,
   preview,
-  live,
-  onGoLive,
+  signals,
+  showWhileEditing,
+  setShowWhileEditing,
 }: EditorProps) {
   const [open, setOpen] = useState<string | null>(
     scene.layers[scene.layers.length - 1]?.id ?? null,
@@ -434,6 +438,18 @@ function SceneEditor({
                     g={l.generator}
                     onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)}
                   />
+                  <FollowEditor
+                    layer={l}
+                    signals={signals}
+                    sensorIds={(project.sensors ?? []).map((x) => x.id)}
+                    onChange={(follow, key) =>
+                      update(
+                        l.id,
+                        { follow },
+                        key ? `${key}-${l.id}` : undefined,
+                      )
+                    }
+                  />
                   <div className="row" style={{ marginTop: 8 }}>
                     <span className="small muted grow">
                       {labelOf(l.generator.kind)}
@@ -456,13 +472,22 @@ function SceneEditor({
         </div>
       </aside>
       <div className="center">
-        {!live && (
-          <div className="banner warn">
-            The picture shows this scene; the LEDs show what the lights show
-            now. Edits reach the lights when you Save, or at once with Live on.
-            <button onClick={onGoLive}>Turn on Live</button>
-          </div>
-        )}
+        <div className="toolbar">
+          <label
+            className="switch small"
+            title="Edits save on their own; with this on, the scene you edit is put on the lights (a running mode pauses for the hold time)"
+          >
+            <input
+              type="checkbox"
+              checked={showWhileEditing}
+              onChange={(e) => setShowWhileEditing(e.target.checked)}
+            />
+            Show on the lights while editing
+          </label>
+          <span className="small muted">
+            Edits save on their own. Ctrl+Z undoes.
+          </span>
+        </div>
         <MapCanvas
           project={project}
           preview={preview}

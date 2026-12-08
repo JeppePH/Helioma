@@ -6,12 +6,21 @@ import { useHistory } from "./history";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
 import { usePreview } from "./preview";
-import { InputsWorkspace } from "./inputs/InputsWorkspace";
+import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
 type Workspace = "map" | "create" | "schedule" | "inputs" | "live";
+
+/** Parts of the project that only change on Save (or with Preview on lights): the layout. */
+const LAYOUT_KEYS = ["name", "stage", "fps", "nodes", "fixtures", "zones", "floorplan"] as const;
+/** The draft's scenes, modes and settings on top of `base`'s layout. */
+function withLayoutOf(base: Project, draft: Project): Project {
+  const out: Record<string, unknown> = { ...draft };
+  for (const k of LAYOUT_KEYS) out[k] = base[k];
+  return out as unknown as Project;
+}
 interface Check {
   errors: string[];
   warnings: string[];
@@ -19,7 +28,14 @@ interface Check {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const EMPTY: Project = { version: 1, name: "", stage: { width: 500, height: 300 }, fps: 40, nodes: [], fixtures: [] };
+const EMPTY: Project = {
+  version: 1,
+  name: "",
+  stage: { width: 500, height: 300 },
+  fps: 40,
+  nodes: [],
+  fixtures: [],
+};
 
 export function App() {
   const project = useHistory<Project>(EMPTY);
@@ -30,7 +46,9 @@ export function App() {
   const signals = usePoll<SignalsView>("/api/signals", 3000);
   // The scene open in Create (and drawn under the LEDs on the map).
   const [editing, setEditing] = useState<string | null>(() => localStorage.getItem("editingScene"));
+  // "Preview on lights": map edits go to the lights at once, before Save.
   const [live, setLive] = useState(() => localStorage.getItem("liveEdit") === "1");
+  const [libError, setLibError] = useState<string | null>(null);
   const [ws, setWs] = useState<Workspace>(() => (localStorage.getItem("workspace") as Workspace) || "map");
   const [check, setCheck] = useState<Check>({ errors: [], warnings: [] });
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +73,10 @@ export function App() {
   }, []);
 
   const projectDirty = saved !== null && !same(project.value, saved.project);
-  const dirty = projectDirty;
+  // Scenes, modes and settings save on their own; only the layout waits for Save.
+  const libraryNow = saved ? withLayoutOf(saved.project, project.value) : null;
+  const libraryDirty = saved !== null && libraryNow !== null && !same(libraryNow, saved.project);
+  const dirty = saved !== null && !same(withLayoutOf(project.value, saved.project), saved.project);
   const scenes = project.value.scenes ?? [];
   const editingScene = scenes.find((s) => s.id === editing) ?? null;
   // Under the LEDs: the scene open in Create, else what the lights show.
@@ -76,28 +97,54 @@ export function App() {
     if (!saved) return;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      api.post<Check>("/api/project/check", project.value).then(setCheck).catch(() => undefined);
+      api
+        .post<Check>("/api/project/check", project.value)
+        .then(setCheck)
+        .catch(() => undefined);
       if (live && projectDirty) api.put("/api/project?save=false", project.value).catch((e: unknown) => setError(message(e)));
     }, 80);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.value, live]);
 
-  // In Live mode, editing a scene shows it on the lights (as a manual change).
+  // Scenes, modes and settings save on their own, shortly after the last change.
+  useEffect(() => {
+    if (!saved || !libraryDirty || !libraryNow) return;
+    const t = window.setTimeout(() => {
+      api
+        .put("/api/project?backup=false", libraryNow)
+        .then(() => {
+          setSaved({ project: libraryNow });
+          setLibError(null);
+          // With Preview on lights, the lights keep showing the unsaved layout.
+          if (live && dirty) return api.put("/api/project?save=false", project.value);
+        })
+        .catch((e: unknown) => setLibError(message(e)));
+    }, 500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.value, saved, libraryDirty]);
+
+  // Editing a scene shows it on the lights, once the edit is saved (a manual change: a running
+  // mode pauses for the hold time). Can be switched off in the scene editor.
+  const [showWhileEditing, setShowWhileEditing] = useState(() => localStorage.getItem("showWhileEditing") !== "0");
+  useEffect(() => localStorage.setItem("showWhileEditing", showWhileEditing ? "1" : "0"), [showWhileEditing]);
   const lastEdited = useRef<string>("");
   useEffect(() => {
     const json = JSON.stringify(editingScene);
-    const changed = lastEdited.current !== "" && lastEdited.current !== json;
+    const changed = lastEdited.current !== "" && lastEdited.current !== json && ws === "create";
     lastEdited.current = json;
-    if (!live || !changed || !editingScene || light?.scene_id === editingScene.id) return;
-    const t = window.setTimeout(() => setLightNow({ scene_id: editingScene.id }), 150);
-    return () => window.clearTimeout(t);
+    if (!showWhileEditing || !changed || !editingScene || light?.scene_id === editingScene.id) return;
+    const savedIt = (saved?.project.scenes ?? []).find((s) => s.id === editingScene.id);
+    if (!savedIt || !same(savedIt, editingScene)) return;
+    setLightNow({ scene_id: editingScene.id, on: true, fade: 0.5 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingScene, live]);
+  }, [editingScene, saved, showWhileEditing]);
 
   const save = useCallback(async () => {
     if (!saved) return;
     try {
       if (projectDirty || live) await api.put("/api/project", project.value);
+      setLibError(null);
       setSaved({ project: project.value });
       setError(null);
       setAskLeave(false);
@@ -106,9 +153,10 @@ export function App() {
     }
   }, [saved, projectDirty, live, project.value]);
 
+  /** Drop unsaved map changes; scenes and modes are kept (they are saved already). */
   const revert = async () => {
     if (!saved) return;
-    project.reset(saved.project);
+    project.set(withLayoutOf(saved.project, project.value));
     setAskLeave(false);
     await api.post("/api/project/revert", {}).catch(() => undefined);
   };
@@ -137,10 +185,22 @@ export function App() {
         e.preventDefault();
         void save();
       }
+      // The map has its own undo keys; elsewhere undo here (not while typing in a field).
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select");
+      if (ws !== "map" && !typing && (e.ctrlKey || e.metaKey)) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) {
+          e.preventDefault();
+          project.undo();
+        } else if (k === "y" || (k === "z" && e.shiftKey)) {
+          e.preventDefault();
+          project.redo();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [save]);
+  }, [save, ws, project.undo, project.redo]);
 
   const h = health.data;
   const offline = health.error !== null && h === null;
@@ -152,25 +212,56 @@ export function App() {
       <header className="topbar">
         <span className="brand">Helioma</span>
         <div className="tabs">
-          {(["map", "create", "schedule", "inputs", "live"] as const).map((w) => (
+          {(["live", "map", "create", "schedule", "inputs"] as const).map((w) => (
             <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
-              {{ map: "Map", create: "Scenes", schedule: "Modes", inputs: "Inputs", live: "Live" }[w]}
+              {
+                {
+                  map: "Map",
+                  create: "Scenes",
+                  schedule: "Modes",
+                  inputs: "Settings",
+                  live: "Live",
+                }[w]
+              }
             </button>
           ))}
         </div>
-        {ws !== "live" && (
+        {ws === "map" ? (
           <>
             <button className="primary" onClick={() => void save()} disabled={!dirty} title="Ctrl+S">
               Save
             </button>
-            <button onClick={() => void revert()} disabled={!dirty}>
+            <button onClick={() => void revert()} disabled={!dirty} title="Drop the map changes since the last Save">
               Revert
             </button>
-            <label className="switch" title="Send every change to the lights as you make it">
+            <label className="switch" title="Send map changes to the lights as you make them, before Save">
               <input type="checkbox" checked={live} onChange={toggleLive} />
-              Live
+              Preview on lights
             </label>
-            {dirty && <span className="small warn">{live ? "Unsaved, on the lights" : "Unsaved changes"}</span>}
+            {dirty && <span className="small warn">{live ? "Map not saved, on the lights" : "Map not saved"}</span>}
+          </>
+        ) : (
+          <>
+            {dirty && (
+              <button className="small warn" onClick={() => setWs("map")} title="The map has changes that are not saved">
+                Map not saved
+              </button>
+            )}
+            {ws !== "live" && (
+              <span className="small muted" title="Scenes, modes and settings save on their own. Ctrl+Z undoes.">
+                {libraryDirty ? "Saving…" : "Saved"}
+              </span>
+            )}
+            {ws !== "live" && (
+              <>
+                <button className="ghost small" onClick={project.undo} disabled={!project.canUndo} title="Undo (Ctrl+Z)">
+                  ↶
+                </button>
+                <button className="ghost small" onClick={project.redo} disabled={!project.canRedo} title="Redo (Ctrl+Y)">
+                  ↷
+                </button>
+              </>
+            )}
           </>
         )}
         <span className="grow" />
@@ -190,13 +281,13 @@ export function App() {
 
       {askLeave && (
         <div className="banner warn">
-          Turn off Live with unsaved changes?
+          Stop previewing with unsaved map changes?
           <button className="primary" onClick={() => void save().then(() => setLive(false))}>
             Save
           </button>
           <button onClick={() => void revert().then(() => setLive(false))}>Revert</button>
           <button className="ghost" onClick={() => setAskLeave(false)}>
-            Keep Live on
+            Keep previewing
           </button>
         </div>
       )}
@@ -209,6 +300,14 @@ export function App() {
         <div className="banner bad">
           {error}
           <button className="ghost" onClick={() => setError(null)}>
+            ✕
+          </button>
+        </div>
+      )}
+      {libError && (
+        <div className="banner bad">
+          Could not save scenes and modes: {libError}
+          <button className="ghost" onClick={() => setLibError(null)}>
             ✕
           </button>
         </div>
@@ -242,14 +341,42 @@ export function App() {
             savedProject={saved.project}
             onLight={setLightNow}
             preview={preview}
-            live={live}
-            onGoLive={() => setLive(true)}
+            signals={signals.data}
+            showWhileEditing={showWhileEditing}
+            setShowWhileEditing={setShowWhileEditing}
           />
         )}
         {saved && light && ws === "schedule" && (
-          <ScheduleWorkspace project={project.value} setProject={project.set} savedProject={saved.project} light={light} schedule={schedule.data} onLight={setLightNow} dirty={dirty} signals={signals.data} />
+          <ScheduleWorkspace
+            project={project.value}
+            setProject={project.set}
+            savedProject={saved.project}
+            light={light}
+            schedule={schedule.data}
+            onLight={setLightNow}
+            dirty={libraryDirty}
+            signals={signals.data}
+          />
         )}
-        {saved && light && ws === "inputs" && <InputsWorkspace project={project.value} setProject={project.set} signals={signals.data} dirty={dirty} onError={setError} />}
+        {saved && light && ws === "inputs" && (
+          <SettingsWorkspace
+            project={project.value}
+            setProject={project.set}
+            signals={signals.data}
+            onError={setError}
+            health={h}
+            onRestore={(p) =>
+              void api
+                .put("/api/project", p)
+                .then(() => {
+                  project.reset(p);
+                  setSaved({ project: p });
+                  setError(null);
+                })
+                .catch((e: unknown) => setError(message(e)))
+            }
+          />
+        )}
         {saved && light && ws === "live" && (
           <LiveWorkspace project={saved.project} light={light} onLight={setLightNow} preview={preview} health={h} schedule={schedule.data} />
         )}
