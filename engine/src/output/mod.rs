@@ -149,6 +149,7 @@ impl OutputFrame {
                         index: i as u32,
                         cx: p[0],
                         cy: p[1],
+                        aspect: sw / sh,
                     },
                 });
             }
