@@ -87,16 +87,29 @@ Off by default for every node: the LightNode runs in timed mode and shows the la
 
 ## Workspaces
 
-The UI has five workspaces, picked at the top: **Map**, **Scenes**, **Modes**, **Inputs** and **Live**. The map always shows the real
-colours the engine sends (polled from `/api/preview`).
+The UI has five workspaces, picked at the top: **Live**, **Map**, **Scenes**, **Modes** and **Settings**. The map always shows the
+real colours the engine sends (polled from `/api/preview`).
+
+**Saving.** Map changes (nodes, strips, zones, floor plan) wait for **Save** (Ctrl+S); **Preview on lights** sends them to the
+lights at once before you save, and **Revert** drops them. Scenes, modes and settings save on their own half a second after a
+change; Ctrl+Z / Ctrl+Y undo and redo everywhere. While you edit a scene it is shown on the lights (switch off **Show on the
+lights while editing** to only see it on the map); like any scene picked by hand, that pauses a running mode for the hold time.
 
 ### Map: nodes, outputs and fixtures
 
-- **Left: outputs tree.** **+ Node** lists the nodes that answered ArtPoll (one click adds one with its own universe
+- **Floor plan** (toolbar): upload a drawing or photo of the room (PNG, JPEG, SVG, WebP; stored in the data folder, its
+  place in the project). **Measure** a wall or door whose length you know and type its real length to scale the plan;
+  **Stage to plan size** makes the stage cover it.
+- **Walk the strips** (toolbar): each strip in turn (by zone, then wiring) lights white on the real LEDs for up to two
+  minutes. Click where its data enters and along it to its end; the strip takes that shape, keeps its LED count and patch,
+  and the next one lights. Back, Skip and Done in the bar.
+- **Left: Rooms and zones** first (one zone per room or area), **Wiring** second.
+- **Wiring: outputs tree.** **+ Node** lists the nodes that answered ArtPoll (one click adds one with its own universe
   settings) or adds one by IP. Each node lists its 8 outputs with a fill bar (pixels used of the output's
   capacity) and the fixtures on it. Click an output to make new fixtures go there.
 - **Draw tools** (toolbar or keys): **S** strip (click points, snaps to 5 cm and to other strips' ends, Shift for 45
-  degrees, double-click or Enter to finish), **M** matrix, **O** ring, **V** select. The tool options bar sets LEDs/m
+  degrees, double-click or Enter to finish), **M** matrix (under ⋯), **V** select. Rings in older projects still load and
+  can be edited, but are no longer drawn new. The tool options bar sets LEDs/m
   and matrix/ring sizes. A new fixture is patched to the active output and continues after the last pixel on it.
   The draw label turns red when the strip has more pixels than the output has room for.
 - **Select** a fixture to drag it, pull a corner handle to resize it (the LED count stays, the spacing changes), turn
@@ -137,37 +150,60 @@ Scenes are saved in the project. **+ Scene** starts one empty, from what the lig
 
 ### Modes: scenes through the day
 
-A mode is a list of slots. Each slot starts at a clock time or a sun event (dawn, sunrise, solar noon, sunset, dusk,
+A mode is a list of slots. A slot can start on some days only (every day, Mon–Fri, Sat–Sun or picked days), for example a
+later morning at weekends. The day bar shows one weekday at a time (today first); drag the edge where a slot starts to move
+it (a sun slot moves its offset). Clock slots and sun times use the site's **time zone** (set under Location; empty: the
+engine PC's zone). Each slot starts at a clock time or a sun event (dawn, sunrise, solar noon, sunset, dusk,
 plus or minus minutes) and shows a scene until the next slot starts, with an optional brightness and a crossfade
 time. The day bar shows the whole day with a marker for now. Set the location (latitude, longitude) for sun times.
 **Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or Home Assistant)
 pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). Priority: off > manual > mode.
 
-### Inputs: weather and sensors
+### Settings: weather, sensors, Home Assistant, power, access, backups
 
 Signals are live numbers the light can follow:
-- **Weather** (switch on in Inputs; needs the location and internet): `weather.cloud_cover`, `temperature`,
+- **Weather** (switch on in Settings; needs the location and internet): `weather.cloud_cover`, `temperature`,
   `precipitation`, `wind_speed`, `humidity`, `code` (WMO), `is_day`, from Open-Meteo every 10 minutes.
 - **Sun height**: `sun.elevation` in degrees, every minute.
-- **Sensors over MQTT**: set the broker in Inputs (stored in settings.json, not the project), then add sensors:
+- **Time of day**: `time.hour` (7.5 = 07:30, site time), every minute.
+- **Sensors over MQTT**: set the broker in Settings (stored in settings.json, not the project), then add sensors:
   topic (wildcards `+` and `#`), optional JSON field (`illuminance`, `battery.level`), unit. Each becomes
   `sensor.<id>`. Payloads can be a number, ON/OFF/true/false, or JSON.
 - **HTTP**: `PUT /api/signals/sensor.name` with `{"value": 12}` from any script or Home Assistant automation.
 
-A signal older than 3 hours is ignored. **Bindings** map a signal's range onto the master brightness (eased over
-about 1.5 s), a layer's opacity or a white layer's colour temperature, for example "more daylight in the room,
-dimmer LEDs". A mode slot can also show **another scene while a signal is above or below a value** ("if cloud cover
-is above 80 %, show Cozy").
+A signal older than 3 hours is ignored. Signals steer the light in three places:
+
+- **Follow…** under a layer in Scenes: any number of the layer (opacity, colour temperature, speed, density, size…) follows
+  a signal's range, for example "temperature from 2400 K at sunset to 5000 K with the sun high". Old layer bindings move
+  onto their layer when a project loads.
+- **Master brightness follows** in Settings: a signal's range onto the master brightness (eased over about 1.5 s), for
+  example "more daylight in the room, dimmer LEDs".
+- A mode slot can show **another scene while a signal is above or below a value** ("if cloud cover is above 80 %, show
+  Cozy").
+
+**Power and output** (Settings): LED current per colour (WS2812B about 20 mA), and dithering. Each node can have a power
+supply limit in amps (Map, on the node); a frame that would draw more is dimmed on that node only, and health shows the
+current per node. Brightness is perceptual (50 % looks half as bright, about a fifth of the light), and temporal dithering
+gives levels between the 256 steps so dim scenes and slow fades don't step.
+
+**Other computers** (Settings): anyone on the network (default), with a password (HTTP basic auth, any user name, so
+scripts can send it), or only this PC. This PC is always let in. On Windows the remote password and the MQTT password
+are stored encrypted for the Windows user (DPAPI).
+
+**Backups** (Settings): a copy of the project from before every map Save, and every 30 minutes while scenes and modes
+change, in `%APPDATA%\Helioma\backups` (the last 20). **Restore…** puts one back on the lights and in the editor.
 
 ### Home Assistant
 
-Turn on **Home Assistant** under the MQTT broker in Inputs (use the broker Home Assistant uses, with its MQTT
+Turn on **Home Assistant** under the MQTT broker in Settings (use the broker Home Assistant uses, with its MQTT
 integration set up). Helioma announces itself with MQTT discovery and appears as the device **Helioma** with:
 
 - a light (`light.helioma_light`): on/off, brightness, the saved scenes as effects; `transition` sets the crossfade
 - `select.helioma_scene` and `select.helioma_mode` ("No mode" stops the schedule)
 - `button.helioma_resume`: hand control back to the mode
 - `sensor.helioma_running`: what shows now and why, for example "Sunset (Home, until 23:00)"
+- health (diagnostic): `binary_sensor.helioma_problem` (a node offline, frame rate low, a node power limited; the
+  offline nodes as an attribute), `sensor.helioma_nodes_online`, `sensor.helioma_fps`, `sensor.helioma_current` (A)
 
 Home Assistant only sets state (decision 0002). A scene picked there pauses the mode for the hold time, like one
 picked in Helioma. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/resume`,
@@ -199,13 +235,7 @@ Projects saved with the old generators (rainbow, clouds, fire, breathe) still lo
 
 ### Live
 
-On/off, brightness, what runs now and why (with Resume), the mode, the saved scenes, quick looks and the engine's
-health.
-
-### Save and live edit
-
-Map and scene edits stay in a draft until **Save** (Ctrl+S). With **Live** on, every change goes to the lights at
-once; turning it off with unsaved changes asks to save or revert. ArtSync is per node and off by default.
+On/off, brightness, what runs now and why (with Resume), the mode, the saved scenes and the engine's health.
 
 ## HTTP API
 
@@ -228,6 +258,11 @@ once; turning it off with unsaved changes asks to save or revert. ArtSync is per
 | `GET /api/interfaces` | IPv4 network cards |
 | `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards; `{"mqtt": {"host", "port", "username", "password"}}` or `null` (password masked in GET) |
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
+| `GET/PUT /api/floorplan` | The floor plan picture (PUT the file with its content type) |
+| `GET /api/backups`, `GET /api/backups/{name}` | Project backups, newest first, and one of them |
+
+`PUT /api/project?backup=false` saves without a backup (scenes and modes saving on their own; a backup is still made every
+30 minutes). `PUT /api/settings` also takes `{"remote": "open" | "password" | "off"}` and `{"remote_password": "…"}`.
 
 ## Tests
 

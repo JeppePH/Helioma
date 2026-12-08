@@ -502,6 +502,9 @@ function HomeAssistant({ saved, onToggle }: { saved: MqttSettings | null; onTogg
         <li>
           a <b>Running</b> sensor: what shows now and why
         </li>
+        <li>
+          health: a <b>Problem</b> sensor (a node offline, low frame rate or a power limit), <b>Nodes online</b>, <b>Frame rate</b> and <b>Current</b>
+        </li>
       </ul>
       <div className="small muted">
         A scene picked in Home Assistant pauses the mode for the hold time, like a scene picked here. Topics start with <code>helioma/</code>.
