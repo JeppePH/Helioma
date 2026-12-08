@@ -14,6 +14,6 @@ sends ArtSync after the frame and the node must be in Sync mode (DIP setting).
 **Guidance.** In timed mode, set Helioma's frame rate and the node's update speed to the same value (or the node to
 a multiple), so slow fades don't judder from frames being shown twice.
 
-**Open.** Firmware work (temporal dithering for low-level dimming) in scope or not.
+**Out of scope.** No LightNode firmware changes in this project (Jay). Firmware ideas are collected separately: https://claude.ai/artifact/JczsW1nfycU6hNudjpBQAY
 
 **Note.** The v0 scaffold always sends ArtSync; make it follow the per-node setting in milestone 1.
