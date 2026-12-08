@@ -1,17 +1,18 @@
 import { useState } from "react";
 import { api, usePoll } from "./api";
 import { addNode, removeNode, updateNode } from "./edit";
-import type { DiscoveredNode, NetInterface, Node, Project, Settings } from "./types";
+import type { DiscoveredNode, Health, NetInterface, Node, Project, Settings } from "./types";
 
 interface Props {
   draft: Project;
   onDraft: (p: Project) => void;
+  health: Health | null;
 }
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
 /** Network card, nodes found by ArtPoll, adding nodes by IP, and editing the project's nodes. */
-export function NodesPanel({ draft, onDraft }: Props) {
+export function NodesPanel({ draft, onDraft, health }: Props) {
   const interfaces = usePoll<NetInterface[]>("/api/interfaces", 10000);
   const settings = usePoll<Settings>("/api/settings", 10000);
   const found = usePoll<DiscoveredNode[]>("/api/discovery", 2000);
@@ -129,6 +130,16 @@ export function NodesPanel({ draft, onDraft }: Props) {
             </label>
           </div>
           {!IPV4.test(n.ip) && <div style={{ ...small, color: "#fc6" }}>Not a valid IPv4 address</div>}
+          <NodeStatus
+            node={n}
+            found={found.data?.find((d) => d.ip === n.ip) ?? null}
+            health={health?.nodes.find((h) => h.id === n.id) ?? null}
+            onUse={(d) =>
+              set(n, { universes_per_output: d.suggested_universes_per_output, first_universe: d.suggested_first_universe })
+            }
+            onRenamed={found.reload}
+            onError={setError}
+          />
         </div>
       ))}
 
@@ -166,6 +177,99 @@ export function NodesPanel({ draft, onDraft }: Props) {
       <p style={hint}>Pick the card on the same network as the nodes, so ArtPoll goes out there. Applies at once.</p>
       {error && <p style={{ color: "#f77" }}>{error}</p>}
     </section>
+  );
+}
+
+const range = (u: number[]) => (u.length === 0 ? "none" : u.length === 1 ? `${u[0]}` : `${u[0]}-${u[u.length - 1]}`);
+
+/** What the node itself reports (ArtPollReply), plus tools that talk to it over Art-Net. */
+function NodeStatus({
+  node,
+  found,
+  health,
+  onUse,
+  onRenamed,
+  onError,
+}: {
+  node: Node;
+  found: DiscoveredNode | null;
+  health: Health["nodes"][number] | null;
+  onUse: (d: DiscoveredNode) => void;
+  onRenamed: () => void;
+  onError: (e: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [locating, setLocating] = useState(false);
+  const call = (p: Promise<unknown>) => p.then(() => onError(null)).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+  const online = found ? found.online : (health?.online ?? null);
+
+  return (
+    <div style={{ marginTop: 6, ...small }}>
+      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <Dot ok={online} />
+        <span style={{ flex: 1 }}>
+          {found
+            ? `${online ? "Online" : "No reply"} as "${found.short_name}"${found.node_report ? ` · ${found.node_report}` : ""}`
+            : "Not found by ArtPoll yet"}
+        </span>
+        <button onClick={() => setOpen(!open)}>{open ? "Less" : "Node tools"}</button>
+      </div>
+      {found && found.universes_match === false && (
+        <div style={{ color: "#fc6", marginTop: 4 }}>
+          The node reports universes {range(found.universes)}, but Helioma sends {range(found.expected_universes)}.{" "}
+          <button onClick={() => onUse(found)}>
+            Use the node's settings ({found.suggested_universes_per_output}/output, first {found.suggested_first_universe})
+          </button>
+        </div>
+      )}
+      {health && health.errors > 0 && <div style={{ color: "#f77" }}>{health.errors} send errors: {health.last_error}</div>}
+      {open && (
+        <div style={{ marginTop: 6, display: "grid", gap: 6 }}>
+          {found && (
+            <div style={hint}>
+              {found.long_name} · firmware {found.firmware} · MAC {found.mac} · reports {found.universes.length} universes (
+              {range(found.universes)})
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <a href={`http://${node.ip}/`} target="_blank" rel="noreferrer" style={{ color: "#8bf" }}>
+              Open the node's web page
+            </a>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button
+              title="Light every fixture on this node white for 10 s, everything else dark"
+              onClick={() => call(api.post("/api/identify", { node: node.id, seconds: 10 }))}
+            >
+              Light its fixtures
+            </button>
+            <button
+              title="Ask the node to flash its status LED (ArtAddress locate)"
+              onClick={() => {
+                call(api.post(`/api/node-tools/${node.ip}/locate`, { on: !locating }));
+                setLocating(!locating);
+              }}
+            >
+              {locating ? "Stop locate" : "Locate (flash its LED)"}
+            </button>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input placeholder="New name on the node" maxLength={17} value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
+            <button
+              disabled={name.trim() === ""}
+              title="Writes the name into the node with ArtAddress. Universes and other settings are not changed."
+              onClick={() => {
+                call(api.post(`/api/node-tools/${node.ip}/rename`, { short_name: name.trim() }).then(onRenamed));
+                setName("");
+              }}
+            >
+              Rename node
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

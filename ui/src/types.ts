@@ -10,12 +10,33 @@ export interface Node {
   port?: number;
 }
 
+export type Corner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
+export type ColorOrder = "RGB" | "RBG" | "GRB" | "GBR" | "BRG" | "BGR";
+
+export type Shape =
+  | { kind: "polyline" }
+  | {
+      kind: "matrix";
+      cols: number;
+      rows: number;
+      spacing: [number, number];
+      serpentine: boolean;
+      vertical: boolean;
+      start: Corner;
+      rotation: number;
+    }
+  | { kind: "ring"; radius: number; start_angle: number; clockwise: boolean };
+
 export interface Fixture {
   id: string;
   name: string;
+  /** Polyline points (cm). Matrix: points[0] is the top-left corner. Ring: points[0] is the centre. */
   points: [number, number][];
   pixel_count: number;
   patch: { node: string; output: number; start_pixel?: number };
+  shape?: Shape;
+  color_order?: ColorOrder;
+  led_type?: string;
 }
 
 export interface Project {
@@ -91,12 +112,15 @@ export interface DiscoveredNode {
   ip: string;
   short_name: string;
   long_name: string;
+  node_report: string;
   mac: string;
   firmware: number;
   universes: number[];
   online: boolean;
   seconds_since_reply: number;
   project_node: string | null;
+  universes_match: boolean | null;
+  expected_universes: number[];
   suggested_first_universe: number;
   suggested_universes_per_output: number;
 }

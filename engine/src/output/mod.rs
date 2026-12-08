@@ -32,6 +32,8 @@ struct MappedPixel {
     slot: u32,
     offset: u16,
     fixture: u32,
+    /// Wire byte k carries colour channel order[k].
+    order: [u8; 3],
     ctx: PixelCtx,
 }
 
@@ -75,6 +77,7 @@ impl OutputFrame {
             universe: u16,
             offset: u16,
             fixture: u32,
+            order: [u8; 3],
             ctx: PixelCtx,
         }
         let mut pending = Vec::new();
@@ -111,6 +114,7 @@ impl OutputFrame {
                     universe: node.first_universe + (f.patch.output - 1) * upo + uni_in_output,
                     offset: ((pixel % PIXELS_PER_UNIVERSE) * 3) as u16,
                     fixture: fi as u32,
+                    order: f.color_order.wire(),
                     ctx: PixelCtx {
                         x: p[0] / sw,
                         y: p[1] / sh,
@@ -178,6 +182,7 @@ impl OutputFrame {
                 slot: keys[&(p.node, p.universe)] as u32,
                 offset: p.offset,
                 fixture: p.fixture,
+                order: p.order,
                 ctx: p.ctx,
             })
             .collect();
@@ -203,19 +208,20 @@ impl OutputFrame {
     }
 
     /// Fill every universe from `pattern` at time `t`, scaled by `gain` (0..1).
-    /// With `identify` set to a fixture index, only that fixture lights, in white, and the rest is dark.
-    pub fn render(&mut self, pattern: &Pattern, t: f32, gain: f32, identify: Option<usize>) {
+    /// With `identify` (one flag per fixture, in project order), only the flagged fixtures light,
+    /// in white, and the rest is dark.
+    pub fn render(&mut self, pattern: &Pattern, t: f32, gain: f32, identify: Option<&[bool]>) {
         for p in &self.pixels {
             let c = match identify {
-                Some(fi) if fi == p.fixture as usize => IDENTIFY_COLOR,
+                Some(mask) if mask.get(p.fixture as usize) == Some(&true) => IDENTIFY_COLOR,
                 Some(_) => [0.0; 3],
                 None => pattern.sample(&p.ctx, t),
             };
             let gain = if identify.is_some() { 1.0 } else { gain };
             let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
-            d[0] = to_u8(c[0] * gain);
-            d[1] = to_u8(c[1] * gain);
-            d[2] = to_u8(c[2] * gain);
+            for k in 0..3 {
+                d[k] = to_u8(c[p.order[k] as usize] * gain);
+            }
         }
     }
 
@@ -328,6 +334,7 @@ mod tests {
                 output,
                 start_pixel: start,
             },
+            ..Default::default()
         }
     }
 
@@ -406,12 +413,29 @@ mod tests {
             },
             0.0,
             0.1,
-            Some(1),
+            Some(&[false, true]),
         );
         assert_eq!(
             &f.slots[0].data[0..12],
             &[0, 0, 0, 0, 0, 0, 128, 128, 128, 128, 128, 128]
         );
+    }
+
+    #[test]
+    fn color_order_reorders_bytes() {
+        let mut fx = strip("s", "a", 1, 0, 1);
+        fx.color_order = crate::model::ColorOrder::Grb;
+        let p = project(vec![node("a", 1, 0, false)], vec![fx]);
+        let mut f = OutputFrame::new(&p);
+        f.render(
+            &Pattern::Solid {
+                color: [1.0, 0.0, 0.0],
+            },
+            0.0,
+            1.0,
+            None,
+        );
+        assert_eq!(&f.slots[0].data[0..3], &[0, 255, 0]);
     }
 
     #[test]

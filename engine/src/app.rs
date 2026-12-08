@@ -34,8 +34,9 @@ pub struct Shared {
     pub project: watch::Sender<Arc<Project>>,
     /// The project as last saved to disk.
     pub saved: Mutex<Arc<Project>>,
-    /// Light one fixture (by id) in white until the given time; everything else dark.
-    pub identify: watch::Sender<Option<(String, Instant)>>,
+    /// Light one fixture or every fixture on one node in white until the given time; everything
+    /// else dark.
+    pub identify: watch::Sender<Option<(IdentifyTarget, Instant)>>,
     pub light: watch::Sender<LightState>,
     pub settings: Mutex<Settings>,
     pub net: watch::Sender<NetState>,
@@ -44,6 +45,13 @@ pub struct Shared {
     pub started: Instant,
     /// Art-Net port used for binding and polling; 6454 except in tests.
     pub artnet_port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentifyTarget {
+    Fixture(String),
+    Node(String),
 }
 
 pub struct Options {
@@ -193,6 +201,10 @@ fn bind_net(interface: Option<Ipv4Addr>, port: u16) -> anyhow::Result<NetState> 
 /// Frame loop: render the current pattern at every pixel, send all universes, keep health stats.
 pub async fn run_output(shared: Arc<Shared>) {
     let mut project_rx = shared.project.subscribe();
+    let mut identify_rx = shared.identify.subscribe();
+    let mut identify: Option<(IdentifyTarget, Instant)> = None;
+    let mut id_mask: Option<Vec<bool>> = None;
+    let mut id_mask_stale = false;
     let mut project = project_rx.borrow_and_update().clone();
     let mut frame = OutputFrame::new(&project);
     log_warnings(&frame);
@@ -221,6 +233,7 @@ pub async fn run_output(shared: Arc<Shared>) {
                 }
             }
             log_warnings(&frame);
+            id_mask_stale = true;
             if period_of(&project) != period {
                 period = period_of(&project);
                 ticker = new_ticker(period);
@@ -233,8 +246,14 @@ pub async fn run_output(shared: Arc<Shared>) {
             let l = shared.light.borrow();
             (l.pattern.clone(), l.gain())
         };
-        let identify = match &*shared.identify.borrow() {
-            Some((id, until)) if now < *until => frame.fixture_ids.iter().position(|f| f == id),
+        // Recompute which fixtures to light only when the target or the project changes.
+        if identify_rx.has_changed().unwrap_or(false) || id_mask_stale {
+            identify = identify_rx.borrow_and_update().clone();
+            id_mask = identify.as_ref().map(|(t, _)| identify_mask(&project, t));
+            id_mask_stale = false;
+        }
+        let identify_now = match (&identify, &id_mask) {
+            (Some((_, until)), Some(mask)) if now < *until => Some(mask.as_slice()),
             _ => None,
         };
         let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
@@ -242,7 +261,7 @@ pub async fn run_output(shared: Arc<Shared>) {
             &pattern,
             start.elapsed().as_secs_f32(),
             gain * fade,
-            identify,
+            identify_now,
         );
         let report = frame.send(&socket);
         stats.record(
@@ -261,6 +280,18 @@ pub async fn run_output(shared: Arc<Shared>) {
             publish_health(&shared, &project, &frame, w, late_total, errors_total);
         }
     }
+}
+
+/// Per fixture (in project order): light it while identifying?
+fn identify_mask(project: &Project, target: &IdentifyTarget) -> Vec<bool> {
+    project
+        .fixtures
+        .iter()
+        .map(|f| match target {
+            IdentifyTarget::Fixture(id) => f.id == *id,
+            IdentifyTarget::Node(id) => f.patch.node == *id,
+        })
+        .collect()
 }
 
 fn period_of(p: &Project) -> Duration {

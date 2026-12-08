@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Fixture, Project } from "./types";
-
-type Pt = [number, number];
+import { pixelPositions, type Pt } from "./geometry";
+import type { Project } from "./types";
 
 export interface DrawRequest {
   /** Called with the start and end point (stage cm) once two clicks are made. */
@@ -75,22 +74,34 @@ export function StageView({ project, selected, onSelect, onMove, draw }: Props) 
 
     for (const f of project.fixtures) {
       const sel = f.id === selected;
+      const pixels = pixelPositions(f);
+      const polyline = (f.shape?.kind ?? "polyline") === "polyline";
       if (sel) {
         ctx.strokeStyle = "rgba(90,160,255,0.5)";
-        ctx.lineWidth = 8;
-        ctx.beginPath();
-        f.points.forEach((p, i) => (i === 0 ? ctx.moveTo(...toPx(p)) : ctx.lineTo(...toPx(p))));
-        ctx.stroke();
+        ctx.fillStyle = "rgba(90,160,255,0.35)";
+        if (polyline) {
+          ctx.lineWidth = 8;
+          ctx.beginPath();
+          f.points.forEach((p, i) => (i === 0 ? ctx.moveTo(...toPx(p)) : ctx.lineTo(...toPx(p))));
+          ctx.stroke();
+        } else {
+          for (const p of pixels) {
+            const [x, y] = toPx(p);
+            ctx.beginPath();
+            ctx.arc(x, y, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
       ctx.fillStyle = sel ? "#bcd8ff" : "#ffd27a";
       const r = Math.max(1, Math.min(2.5, scale * 0.4));
-      for (const p of pixelPositions(f)) {
+      for (const p of pixels) {
         const [x, y] = toPx(p);
         ctx.fillRect(x - r / 2, y - r / 2, r, r);
       }
-      // Start marker shows the data direction.
-      if (f.points.length > 0) {
-        const [sx, sy] = toPx(f.points[0]);
+      // Pixel 0 marker shows the data direction.
+      if (pixels.length > 0) {
+        const [sx, sy] = toPx(pixels[0]);
         ctx.fillStyle = sel ? "#5aa0ff" : "#4c4";
         ctx.beginPath();
         ctx.arc(sx, sy, 4, 0, Math.PI * 2);
@@ -117,6 +128,13 @@ export function StageView({ project, selected, onSelect, onMove, draw }: Props) 
     const tol = 8 / scale;
     let best: { id: string; d: number } | null = null;
     for (const f of project.fixtures) {
+      if ((f.shape?.kind ?? "polyline") !== "polyline") {
+        for (const q of pixelPositions(f)) {
+          const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+          if (d < tol && (!best || d < best.d)) best = { id: f.id, d };
+        }
+        continue;
+      }
       for (let i = 0; i < f.points.length; i++) {
         const a = f.points[i];
         const b = f.points[Math.min(i + 1, f.points.length - 1)];
@@ -206,26 +224,3 @@ function distToSegment(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
-/** Same rule as the engine: pixels spread evenly along the polyline. */
-export function pixelPositions(f: Fixture): Pt[] {
-  const n = f.pixel_count;
-  const pts = f.points;
-  if (n === 0 || pts.length === 0) return [];
-  if (pts.length === 1 || n === 1) return Array<Pt>(n).fill(pts[0]);
-  const segs = pts.slice(1).map((b, i) => Math.hypot(b[0] - pts[i][0], b[1] - pts[i][1]));
-  const total = segs.reduce((a, b) => a + b, 0);
-  const out: Pt[] = [];
-  for (let i = 0; i < n; i++) {
-    let d = (total * i) / (n - 1);
-    for (let k = 0; k < segs.length; k++) {
-      if (d <= segs[k] || k === segs.length - 1) {
-        const t = segs[k] > 0 ? Math.min(d / segs[k], 1) : 0;
-        const [a, b] = [pts[k], pts[k + 1]];
-        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        break;
-      }
-      d -= segs[k];
-    }
-  }
-  return out;
-}

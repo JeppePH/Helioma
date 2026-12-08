@@ -5,10 +5,11 @@ import { type DrawRequest, StageView } from "./StageView";
 import { OutputPanel } from "./OutputPanel";
 import { NodesPanel, Dot } from "./NodesPanel";
 import { HealthPanel } from "./HealthPanel";
-import { StripsPanel } from "./StripsPanel";
+import { FixturesPanel } from "./FixturesPanel";
 import { addFixture, moveFixture, pixelsForLength, polylineLength, removeFixture } from "./edit";
+import type { ColorOrder } from "./types";
 
-type Tab = "strips" | "nodes" | "output" | "health";
+type Tab = "fixtures" | "nodes" | "output" | "health";
 interface Check {
   errors: string[];
   warnings: string[];
@@ -25,7 +26,7 @@ export function App() {
   const [check, setCheck] = useState<Check>({ errors: [], warnings: [] });
   const [light, setLight] = useState<LightState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("strips");
+  const [tab, setTab] = useState<Tab>("fixtures");
   const [selected, setSelected] = useState<string | null>(null);
   const [draw, setDraw] = useState<DrawRequest | null>(null);
   const health = usePoll<Health>("/api/health", 1000);
@@ -91,7 +92,21 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [save, selected, draft]);
 
-  const startDraw = (node: string, output: number, ledsPerM: number) =>
+  const startDraw = ({
+    node,
+    output,
+    ledsPerM,
+    name,
+    ledType,
+    colorOrder,
+  }: {
+    node: string;
+    output: number;
+    ledsPerM: number;
+    name: string;
+    ledType: string;
+    colorOrder: ColorOrder;
+  }) =>
     setDraw({
       label: `New strip on ${draft?.nodes.find((n) => n.id === node)?.name ?? node} output ${output}`,
       onCancel: () => setDraw(null),
@@ -100,6 +115,9 @@ export function App() {
         setDraft((d) => {
           if (!d) return d;
           const { project, id } = addFixture(d, {
+            name,
+            led_type: ledType,
+            color_order: colorOrder,
             node,
             output,
             pixel_count: pixelsForLength(polylineLength(points), ledsPerM),
@@ -167,7 +185,7 @@ export function App() {
             selected={selected}
             onSelect={(id) => {
               setSelected(id);
-              if (id) setTab("strips");
+              if (id) setTab("fixtures");
             }}
             onMove={(id, dx, dy) => setDraft((d) => (d ? moveFixture(d, id, dx, dy) : d))}
             draw={draw}
@@ -176,16 +194,16 @@ export function App() {
         {draft && light && (
           <aside style={{ width: 400, borderLeft: "1px solid #333", padding: 16, overflow: "auto" }}>
             <nav style={{ display: "flex", gap: 4, marginBottom: 12 }}>
-              {(["strips", "nodes", "output", "health"] as const).map((t) => (
+              {(["fixtures", "nodes", "output", "health"] as const).map((t) => (
                 <button key={t} onClick={() => setTab(t)} style={{ flex: 1, fontWeight: tab === t ? 700 : 400, textTransform: "capitalize" }}>
                   {t}
                 </button>
               ))}
             </nav>
-            {tab === "strips" && (
-              <StripsPanel draft={draft} onDraft={setDraft} selected={selected} onSelect={setSelected} onDraw={startDraw} onIdentify={identify} />
+            {tab === "fixtures" && (
+              <FixturesPanel draft={draft} onDraft={setDraft} selected={selected} onSelect={setSelected} onDraw={startDraw} onIdentify={identify} />
             )}
-            {tab === "nodes" && <NodesPanel draft={draft} onDraft={setDraft} />}
+            {tab === "nodes" && <NodesPanel draft={draft} onDraft={setDraft} health={health.data} />}
             {tab === "output" && <OutputPanel state={light} onChange={setLight} />}
             {tab === "health" && <HealthPanel health={health.data} />}
             {check.warnings.length > 0 && (

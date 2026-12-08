@@ -13,6 +13,14 @@ pub const OP_POLL: u16 = 0x2000;
 pub const OP_POLL_REPLY: u16 = 0x2100;
 pub const OP_DMX: u16 = 0x5000;
 pub const OP_SYNC: u16 = 0x5200;
+pub const OP_ADDRESS: u16 = 0x6000;
+
+/// ArtAddress commands Helioma uses.
+pub const AC_NONE: u8 = 0x00;
+pub const AC_LED_NORMAL: u8 = 0x02;
+pub const AC_LED_LOCATE: u8 = 0x04;
+/// "No change" for NetSwitch, SubSwitch, SwIn and SwOut.
+const NO_CHANGE: u8 = 0x7f;
 
 /// Size of a full Art-Net 4 ArtPollReply.
 pub const POLL_REPLY_LEN: usize = 239;
@@ -98,6 +106,46 @@ pub fn art_poll() -> Vec<u8> {
     buf
 }
 
+/// Build an ArtAddress packet. Empty names and `AC_NONE` change nothing; universes are never changed.
+pub fn art_address(short_name: &str, long_name: &str, command: u8) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(107);
+    header(OP_ADDRESS, &mut buf);
+    buf.push(NO_CHANGE); // NetSwitch
+    buf.push(1); // BindIndex: the root device
+    buf.resize(107, 0);
+    let short = short_name.as_bytes();
+    let n = short.len().min(17);
+    buf[14..14 + n].copy_from_slice(&short[..n]);
+    let long = long_name.as_bytes();
+    let n = long.len().min(63);
+    buf[32..32 + n].copy_from_slice(&long[..n]);
+    buf[96..100].fill(NO_CHANGE); // SwIn
+    buf[100..104].fill(NO_CHANGE); // SwOut
+    buf[104] = NO_CHANGE; // SubSwitch
+    buf[105] = 0xff; // AcnPriority: no change
+    buf[106] = command;
+    buf
+}
+
+/// Parsed ArtAddress (only the parts the fake node acts on).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Address {
+    pub short_name: String,
+    pub long_name: String,
+    pub command: u8,
+}
+
+pub fn parse_art_address(packet: &[u8]) -> Option<Address> {
+    if opcode(packet)? != OP_ADDRESS || packet.len() < 107 {
+        return None;
+    }
+    Some(Address {
+        short_name: read_str(&packet[14..32]),
+        long_name: read_str(&packet[32..96]),
+        command: packet[106],
+    })
+}
+
 /// The fields of an ArtPollReply that Helioma uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PollReply {
@@ -105,6 +153,8 @@ pub struct PollReply {
     pub firmware: u16,
     pub short_name: String,
     pub long_name: String,
+    /// The node's status text, e.g. "#0001 [0042] OK".
+    pub node_report: String,
     pub mac: [u8; 6],
     /// 1-based index when a node sends one reply per group of ports (LightNode: one per universe).
     pub bind_index: u8,
@@ -136,6 +186,7 @@ pub fn parse_poll_reply(packet: &[u8]) -> Option<PollReply> {
         firmware: u16::from_be_bytes([p[16], p[17]]),
         short_name: read_str(&p[26..44]),
         long_name: read_str(&p[44..108]),
+        node_report: read_str(&p[108..172]),
         mac,
         bind_index: p.get(211).copied().unwrap_or(1).max(1),
         output_universes,
@@ -164,6 +215,8 @@ pub fn poll_reply(
     buf[26..26 + short.len().min(17)].copy_from_slice(&short[..short.len().min(17)]);
     let long = long_name.as_bytes();
     buf[44..44 + long.len().min(63)].copy_from_slice(&long[..long.len().min(63)]);
+    let report = b"#0001 [0000] OK";
+    buf[108..108 + report.len()].copy_from_slice(report);
     buf[172..174].copy_from_slice(&1u16.to_be_bytes()); // NumPorts
     buf[174] = 0x80; // PortTypes[0]: output, DMX512
     buf[182] = 0x80; // GoodOutputA[0]: data being transmitted
@@ -230,6 +283,18 @@ mod tests {
         assert_eq!(r.long_name, "SkyLight LightNode ETH");
         assert_eq!(r.bind_index, 4);
         assert_eq!(r.output_universes, vec![0x0213]);
+    }
+
+    #[test]
+    fn address_round_trip_changes_no_universes() {
+        let p = art_address("Kitchen", "Kitchen ceiling node", AC_LED_LOCATE);
+        assert_eq!(p.len(), 107);
+        assert_eq!(p[12], 0x7f);
+        assert_eq!(&p[100..105], &[0x7f; 5]);
+        let a = parse_art_address(&p).unwrap();
+        assert_eq!(a.short_name, "Kitchen");
+        assert_eq!(a.long_name, "Kitchen ceiling node");
+        assert_eq!(a.command, AC_LED_LOCATE);
     }
 
     #[test]

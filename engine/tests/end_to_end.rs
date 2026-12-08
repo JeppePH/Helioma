@@ -33,6 +33,7 @@ fn strip(id: &str, node: &str, output: u16, pixels: u32) -> Fixture {
             output,
             start_pixel: 0,
         },
+        ..Default::default()
     }
 }
 

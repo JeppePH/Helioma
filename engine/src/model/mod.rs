@@ -75,6 +75,20 @@ impl Project {
                     f.name, f.pixel_count
                 ));
             }
+            if let Shape::Matrix { cols, rows, .. } = f.shape {
+                if cols == 0 || rows == 0 || f.pixel_count != f.shape_pixels() {
+                    errors.push(format!(
+                        "{}: a {cols} x {rows} matrix must have {} pixels",
+                        f.name,
+                        f.shape_pixels()
+                    ));
+                }
+            }
+            if let Shape::Ring { radius, .. } = f.shape {
+                if radius.is_nan() || radius <= 0.0 {
+                    errors.push(format!("{}: ring radius must be above 0", f.name));
+                }
+            }
             if !self.nodes.iter().any(|n| n.id == f.patch.node) {
                 errors.push(format!(
                     "{}: node '{}' is not in the project",
@@ -148,17 +162,103 @@ fn is_default_port(p: &u16) -> bool {
     *p == helioma_artnet::ARTNET_PORT
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Fixture {
     pub id: String,
     pub name: String,
-    /// Polyline points on the stage, in centimetres.
+    /// Polyline points on the stage, in centimetres. For a matrix, `points[0]` is its top-left
+    /// corner; for a ring, its centre.
     pub points: Vec<[f32; 2]>,
     pub pixel_count: u32,
     pub patch: Patch,
+    #[serde(default)]
+    pub shape: Shape,
+    /// Byte order the LEDs expect. RGB passes colours through unchanged, which is right when
+    /// the node does the reordering.
+    #[serde(default)]
+    pub color_order: ColorOrder,
+    /// Free-text LED type, e.g. "WS2812B 120/m". Informational for now; power data comes later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub led_type: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// How the pixels of a fixture are laid out.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Shape {
+    /// Pixels spread evenly along `points`: a straight strip or one with corners.
+    #[default]
+    Polyline,
+    /// A grid of `cols` x `rows` pixels, `spacing` cm apart, top-left corner at `points[0]`.
+    Matrix {
+        cols: u32,
+        rows: u32,
+        spacing: [f32; 2],
+        /// Wired in zig-zag (every other line runs back).
+        #[serde(default = "yes")]
+        serpentine: bool,
+        /// Wired column by column instead of row by row.
+        #[serde(default)]
+        vertical: bool,
+        /// Corner where pixel 0 is.
+        #[serde(default)]
+        start: Corner,
+        /// Clockwise rotation around the top-left corner, in degrees.
+        #[serde(default)]
+        rotation: f32,
+    },
+    /// Pixels evenly around a circle centred on `points[0]`.
+    Ring {
+        radius: f32,
+        /// Where pixel 0 is, in degrees clockwise from 12 o'clock.
+        #[serde(default)]
+        start_angle: f32,
+        #[serde(default = "yes")]
+        clockwise: bool,
+    },
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum ColorOrder {
+    #[default]
+    Rgb,
+    Rbg,
+    Grb,
+    Gbr,
+    Brg,
+    Bgr,
+}
+
+impl ColorOrder {
+    /// For each byte on the wire, which of r (0), g (1), b (2) goes there.
+    pub fn wire(self) -> [u8; 3] {
+        match self {
+            ColorOrder::Rgb => [0, 1, 2],
+            ColorOrder::Rbg => [0, 2, 1],
+            ColorOrder::Grb => [1, 0, 2],
+            ColorOrder::Gbr => [1, 2, 0],
+            ColorOrder::Brg => [2, 0, 1],
+            ColorOrder::Bgr => [2, 1, 0],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Patch {
     pub node: String,
     /// Output on the node, 1 to 8.
@@ -173,8 +273,73 @@ pub const PIXELS_PER_UNIVERSE: u32 = 170;
 pub const MAX_PIXELS_PER_FIXTURE: u32 = 4096;
 
 impl Fixture {
-    /// Stage position of each pixel, spread evenly along the polyline.
+    /// Number of pixels the shape defines (a matrix has exactly cols x rows).
+    pub fn shape_pixels(&self) -> u32 {
+        match self.shape {
+            Shape::Matrix { cols, rows, .. } => cols.saturating_mul(rows),
+            _ => self.pixel_count,
+        }
+    }
+
+    /// Stage position of each pixel, in wiring order (pixel 0 first).
     pub fn pixel_positions(&self) -> Vec<[f32; 2]> {
+        let Some(&origin) = self.points.first() else {
+            return vec![];
+        };
+        match &self.shape {
+            Shape::Polyline => self.polyline_positions(),
+            Shape::Matrix {
+                cols,
+                rows,
+                spacing,
+                serpentine,
+                vertical,
+                start,
+                rotation,
+            } => {
+                let (cols, rows) = (*cols, *rows);
+                let n = (self.pixel_count.min(cols.saturating_mul(rows))) as usize;
+                let (sin, cos) = rotation.to_radians().sin_cos();
+                (0..n as u32)
+                    .map(|i| {
+                        let line_len = if *vertical { rows } else { cols };
+                        let line = i / line_len;
+                        let mut pos = i % line_len;
+                        if *serpentine && line % 2 == 1 {
+                            pos = line_len - 1 - pos;
+                        }
+                        let (mut col, mut row) = if *vertical { (line, pos) } else { (pos, line) };
+                        if matches!(start, Corner::TopRight | Corner::BottomRight) {
+                            col = cols - 1 - col;
+                        }
+                        if matches!(start, Corner::BottomLeft | Corner::BottomRight) {
+                            row = rows - 1 - row;
+                        }
+                        let (x, y) = (col as f32 * spacing[0], row as f32 * spacing[1]);
+                        [origin[0] + x * cos - y * sin, origin[1] + x * sin + y * cos]
+                    })
+                    .collect()
+            }
+            Shape::Ring {
+                radius,
+                start_angle,
+                clockwise,
+            } => {
+                let n = self.pixel_count as usize;
+                let dir = if *clockwise { 1.0 } else { -1.0 };
+                (0..n)
+                    .map(|i| {
+                        let a = start_angle.to_radians()
+                            + dir * std::f32::consts::TAU * i as f32 / n as f32;
+                        [origin[0] + radius * a.sin(), origin[1] - radius * a.cos()]
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// Pixels spread evenly along the polyline.
+    fn polyline_positions(&self) -> Vec<[f32; 2]> {
         let n = self.pixel_count as usize;
         if n == 0 || self.points.is_empty() {
             return vec![];
@@ -222,11 +387,97 @@ mod tests {
                 output: 1,
                 start_pixel: 0,
             },
+            ..Default::default()
         };
         let p = f.pixel_positions();
         assert_eq!(p[0], [0.0, 0.0]);
         assert_eq!(p[1], [10.0, 0.0]);
         assert_eq!(p[2], [10.0, 10.0]);
+    }
+
+    fn fixture(shape: Shape, count: u32) -> Fixture {
+        Fixture {
+            id: "f".into(),
+            name: "f".into(),
+            points: vec![[100.0, 100.0]],
+            pixel_count: count,
+            shape,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn serpentine_matrix_from_bottom_right() {
+        let m = Shape::Matrix {
+            cols: 3,
+            rows: 2,
+            spacing: [10.0, 5.0],
+            serpentine: true,
+            vertical: false,
+            start: Corner::BottomRight,
+            rotation: 0.0,
+        };
+        let p = fixture(m, 6).pixel_positions();
+        // Bottom row right to left, then the top row back left to right.
+        assert_eq!(
+            p,
+            vec![
+                [120.0, 105.0],
+                [110.0, 105.0],
+                [100.0, 105.0],
+                [100.0, 100.0],
+                [110.0, 100.0],
+                [120.0, 100.0]
+            ]
+        );
+    }
+
+    #[test]
+    fn vertical_progressive_matrix() {
+        let m = Shape::Matrix {
+            cols: 2,
+            rows: 2,
+            spacing: [1.0, 1.0],
+            serpentine: false,
+            vertical: true,
+            start: Corner::TopLeft,
+            rotation: 0.0,
+        };
+        let p = fixture(m, 4).pixel_positions();
+        assert_eq!(
+            p,
+            vec![
+                [100.0, 100.0],
+                [100.0, 101.0],
+                [101.0, 100.0],
+                [101.0, 101.0]
+            ]
+        );
+    }
+
+    #[test]
+    fn ring_starts_at_twelve_and_turns_clockwise() {
+        let r = Shape::Ring {
+            radius: 10.0,
+            start_angle: 0.0,
+            clockwise: true,
+        };
+        let p = fixture(r, 4).pixel_positions();
+        let close =
+            |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
+        assert!(close(p[0], [100.0, 90.0]));
+        assert!(close(p[1], [110.0, 100.0]));
+        assert!(close(p[2], [100.0, 110.0]));
+    }
+
+    #[test]
+    fn old_project_files_load_as_polylines() {
+        let f: Fixture = serde_json::from_str(
+            r#"{"id":"a","name":"a","points":[[0,0],[10,0]],"pixel_count":2,"patch":{"node":"n","output":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(f.shape, Shape::Polyline);
+        assert_eq!(f.color_order, ColorOrder::Rgb);
     }
 
     #[test]
@@ -250,6 +501,7 @@ mod tests {
                 output,
                 start_pixel: 0,
             },
+            ..Default::default()
         };
         let mut p = Project {
             nodes: vec![node.clone()],

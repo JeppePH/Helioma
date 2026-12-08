@@ -57,6 +57,10 @@ pub struct Stats {
     pub last_data: BTreeMap<u16, Vec<u8>>,
     /// Universes received that this node does not have.
     pub unknown_universe: u64,
+    /// Current name (changes with ArtAddress).
+    pub name: String,
+    /// Status LED in locate mode (ArtAddress AcLedLocate).
+    pub locating: bool,
 }
 
 pub struct FakeNode {
@@ -105,6 +109,14 @@ impl Drop for FakeNode {
 
 fn serve(socket: UdpSocket, cfg: Config, stats: Arc<Mutex<Stats>>, stop: Arc<AtomicBool>) {
     let universes: Vec<u16> = cfg.universes().collect();
+    let mut name = cfg.name.clone();
+    stats.lock().unwrap().name = name.clone();
+    let reply_all = |socket: &UdpSocket, name: &str, to: SocketAddr| {
+        for (i, u) in universes.iter().enumerate() {
+            let reply = artnet::poll_reply(cfg.ip, name, name, *u, (i + 1) as u8);
+            let _ = socket.send_to(&reply, to);
+        }
+    };
     let mut buf = [0u8; 1500];
     while !stop.load(Ordering::Relaxed) {
         let (len, from) = match socket.recv_from(&mut buf) {
@@ -115,9 +127,23 @@ fn serve(socket: UdpSocket, cfg: Config, stats: Arc<Mutex<Stats>>, stop: Arc<Ato
         match artnet::opcode(packet) {
             Some(artnet::OP_POLL) => {
                 stats.lock().unwrap().polls += 1;
-                for (i, u) in universes.iter().enumerate() {
-                    let reply = artnet::poll_reply(cfg.ip, &cfg.name, &cfg.name, *u, (i + 1) as u8);
-                    let _ = socket.send_to(&reply, from);
+                reply_all(&socket, &name, from);
+            }
+            Some(artnet::OP_ADDRESS) => {
+                if let Some(a) = artnet::parse_art_address(packet) {
+                    if !a.short_name.is_empty() {
+                        name = a.short_name;
+                    }
+                    let mut s = stats.lock().unwrap();
+                    s.name = name.clone();
+                    match a.command {
+                        artnet::AC_LED_LOCATE => s.locating = true,
+                        artnet::AC_LED_NORMAL => s.locating = false,
+                        _ => {}
+                    }
+                    drop(s);
+                    // Art-Net: a node answers ArtAddress with ArtPollReply.
+                    reply_all(&socket, &name, from);
                 }
             }
             Some(artnet::OP_DMX) => {
@@ -164,6 +190,31 @@ mod tests {
             );
         }
         assert_eq!(got, (0..16).collect::<Vec<u16>>());
+    }
+
+    #[test]
+    fn art_address_renames_and_locates() {
+        let node = FakeNode::start(Config {
+            port: 0,
+            ..Config::default()
+        })
+        .unwrap();
+        let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        s.send_to(
+            &artnet::art_address("Kitchen", "", artnet::AC_LED_LOCATE),
+            node.local,
+        )
+        .unwrap();
+        let mut buf = [0u8; 600];
+        let (len, _) = s.recv_from(&mut buf).unwrap();
+        assert_eq!(
+            artnet::parse_poll_reply(&buf[..len]).unwrap().short_name,
+            "Kitchen"
+        );
+        let st = node.stats();
+        assert_eq!(st.name, "Kitchen");
+        assert!(st.locating);
     }
 
     #[test]

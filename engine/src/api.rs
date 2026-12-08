@@ -1,17 +1,19 @@
 //! HTTP API for the UI. The engine is the single source of truth; every change is saved at once.
 
-use crate::app::{ProjectError, Shared};
+use crate::app::{IdentifyTarget, ProjectError, Shared};
 use crate::model::Project;
 use crate::output::OutputFrame;
 use crate::state::LightStatePatch;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use helioma_artnet as artnet;
 use serde::{Deserialize, Serialize};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 use std::time::Instant;
 
 type S = State<Arc<Shared>>;
@@ -25,6 +27,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/project/revert", post(revert_project))
         .route("/api/project/check", post(check_project))
         .route("/api/identify", post(identify))
+        .route("/api/node-tools/{ip}/locate", post(node_locate))
+        .route("/api/node-tools/{ip}/rename", post(node_rename))
         .route("/api/state", get(get_state).put(put_state))
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
@@ -187,7 +191,11 @@ async fn check_project(Json(p): Json<Project>) -> Response {
 #[derive(Deserialize)]
 struct Identify {
     /// Fixture id to light, or null to stop.
+    #[serde(default)]
     fixture: Option<String>,
+    /// Or: light every fixture on this node.
+    #[serde(default)]
+    node: Option<String>,
     #[serde(default = "identify_seconds")]
     seconds: f32,
 }
@@ -197,7 +205,70 @@ fn identify_seconds() -> f32 {
 }
 
 async fn identify(State(s): S, Json(i): Json<Identify>) -> Response {
-    let until = Instant::now() + std::time::Duration::from_secs_f32(i.seconds.clamp(0.0, 600.0));
-    s.identify.send_replace(i.fixture.map(|f| (f, until)));
+    let until = Instant::now() + Duration::from_secs_f32(i.seconds.clamp(0.0, 600.0));
+    let target = match (i.fixture, i.node) {
+        (Some(f), _) => Some(IdentifyTarget::Fixture(f)),
+        (None, Some(n)) => Some(IdentifyTarget::Node(n)),
+        (None, None) => None,
+    };
+    s.identify.send_replace(target.map(|t| (t, until)));
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Send an ArtAddress to a node: its IP's port from the project, else 6454.
+fn send_address(s: &Shared, ip: Ipv4Addr, packet: &[u8]) -> Response {
+    let port = s
+        .project
+        .borrow()
+        .nodes
+        .iter()
+        .find(|n| n.ip == IpAddr::V4(ip))
+        .map(|n| n.port)
+        .unwrap_or(helioma_artnet::ARTNET_PORT);
+    let socket = s.net.borrow().socket.clone();
+    match socket.try_send_to(packet, SocketAddr::new(ip.into(), port)) {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => err(
+            StatusCode::BAD_GATEWAY,
+            format!("could not send to {ip}: {e}"),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct Locate {
+    on: bool,
+}
+
+/// Flash the node's own status LED (ArtAddress locate), or set it back to normal.
+async fn node_locate(State(s): S, Path(ip): Path<Ipv4Addr>, Json(l): Json<Locate>) -> Response {
+    let cmd = if l.on {
+        artnet::AC_LED_LOCATE
+    } else {
+        artnet::AC_LED_NORMAL
+    };
+    send_address(&s, ip, &artnet::art_address("", "", cmd))
+}
+
+#[derive(Deserialize)]
+struct Rename {
+    short_name: String,
+    #[serde(default)]
+    long_name: String,
+}
+
+/// Rename the node itself (ArtAddress). Universes and other settings are never changed.
+async fn node_rename(State(s): S, Path(ip): Path<Ipv4Addr>, Json(r): Json<Rename>) -> Response {
+    let short = r.short_name.trim();
+    if short.is_empty() || short.len() > 17 || r.long_name.len() > 63 {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "short name must be 1 to 17 characters, long name up to 63",
+        );
+    }
+    send_address(
+        &s,
+        ip,
+        &artnet::art_address(short, r.long_name.trim(), artnet::AC_NONE),
+    )
 }

@@ -17,7 +17,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
     throw new Error(msg);
   }
-  return (await r.json()) as T;
+  const text = await r.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 export const api = {

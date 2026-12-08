@@ -1,5 +1,6 @@
 // Pure edits on a draft project. The engine validates again on Save.
-import type { Fixture, Node, Project } from "./types";
+import { pixelPositions } from "./geometry";
+import type { ColorOrder, Fixture, Node, Project, Shape } from "./types";
 
 export const PIXELS_PER_UNIVERSE = 170;
 export const DEFAULT_LEDS_PER_M = 120;
@@ -54,29 +55,47 @@ export function polylineLength(points: [number, number][]): number {
   return len;
 }
 
+/** Top-left corner of a free spot below everything already on the stage. */
+export function freeSpot(p: Project): [number, number] {
+  const ys = p.fixtures.flatMap((f) => pixelPositions(f).map((q) => q[1]));
+  return [20, ys.length === 0 ? 20 : Math.ceil((Math.max(...ys) + 20) / 5) * 5];
+}
+
 /** A free spot for a new horizontal strip: below everything already on the stage. */
 export function freeRow(p: Project, lengthCm: number): [number, number][] {
-  const maxY = p.fixtures.flatMap((f) => f.points.map((q) => q[1])).reduce((m, y) => Math.max(m, y), 0);
-  const y = p.fixtures.length === 0 ? 20 : maxY + 20;
+  const [x, y] = freeSpot(p);
   return [
-    [20, y],
-    [20 + lengthCm, y],
+    [x, y],
+    [x + lengthCm, y],
   ];
 }
 
 export function addFixture(
   p: Project,
-  f: { name?: string; node: string; output: number; pixel_count: number; points: [number, number][] },
+  f: {
+    name?: string;
+    node: string;
+    output: number;
+    pixel_count: number;
+    points: [number, number][];
+    shape?: Shape;
+    color_order?: ColorOrder;
+    led_type?: string;
+  },
 ): { project: Project; id: string } {
   const id = uniqueId("strip", p.fixtures.map((x) => x.id));
   const start = nextStartPixel(p, f.node, f.output);
-  const name = f.name ?? `Out ${f.output} strip ${stripsOn(p, f.node, f.output).length + 1}`;
+  const kind = f.shape?.kind === "matrix" ? "matrix" : f.shape?.kind === "ring" ? "ring" : "strip";
+  const name = f.name || `Out ${f.output} ${kind} ${stripsOn(p, f.node, f.output).length + 1}`;
   const fixture: Fixture = {
     id,
     name,
     points: f.points,
     pixel_count: f.pixel_count,
     patch: { node: f.node, output: f.output, start_pixel: start },
+    shape: f.shape ?? { kind: "polyline" },
+    color_order: f.color_order ?? "RGB",
+    ...(f.led_type ? { led_type: f.led_type } : {}),
   };
   return { project: fitStage({ ...p, fixtures: [...p.fixtures, fixture] }), id };
 }
@@ -93,20 +112,28 @@ export function removeFixture(p: Project, id: string): Project {
   return { ...p, fixtures: p.fixtures.filter((f) => f.id !== id) };
 }
 
+export function updateShape(p: Project, id: string, shape: Shape): Project {
+  const f = p.fixtures.find((x) => x.id === id)!;
+  const pixel_count = shape.kind === "matrix" ? shape.cols * shape.rows : f.pixel_count;
+  return updateFixture(p, id, { shape, pixel_count });
+}
+
 export function moveFixture(p: Project, id: string, dx: number, dy: number): Project {
   return updateFixture(p, id, {
     points: p.fixtures.find((f) => f.id === id)!.points.map(([x, y]) => [x + dx, y + dy] as [number, number]),
   });
 }
 
-/** Swap start and end so pixel 0 is at the other end. */
+/** Pixel 0 at the other end (strip), or the other way round (ring). */
 export function reverseFixture(p: Project, id: string): Project {
-  return updateFixture(p, id, { points: [...p.fixtures.find((f) => f.id === id)!.points].reverse() });
+  const f = p.fixtures.find((x) => x.id === id)!;
+  if (f.shape?.kind === "ring") return updateFixture(p, id, { shape: { ...f.shape, clockwise: !f.shape.clockwise } });
+  return updateFixture(p, id, { points: [...f.points].reverse() });
 }
 
 /** Grow the stage so every strip fits, with a margin. Never shrinks. */
 export function fitStage(p: Project): Project {
-  const pts = p.fixtures.flatMap((f) => f.points);
+  const pts = p.fixtures.flatMap((f) => [...f.points.slice(0, 1), ...pixelPositions(f)]);
   const w = Math.max(p.stage.width, ...pts.map((q) => q[0] + 20));
   const h = Math.max(p.stage.height, ...pts.map((q) => q[1] + 20));
   return w === p.stage.width && h === p.stage.height ? p : { ...p, stage: { width: w, height: h } };
