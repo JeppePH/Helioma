@@ -6,10 +6,11 @@ import { useHistory } from "./history";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
 import { usePreview } from "./preview";
-import type { Health, LightState, Project, Scene } from "./types";
+import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
+import type { Health, LightState, Project, ScheduleStatus } from "./types";
 import { Dot } from "./ui";
 
-type Workspace = "map" | "create" | "live";
+type Workspace = "map" | "create" | "schedule" | "live";
 interface Check {
   errors: string[];
   warnings: string[];
@@ -21,9 +22,12 @@ const EMPTY: Project = { version: 1, name: "", stage: { width: 500, height: 300 
 
 export function App() {
   const project = useHistory<Project>(EMPTY);
-  const scene = useHistory<Scene>({ layers: [] });
-  const [saved, setSaved] = useState<{ project: Project; scene: Scene } | null>(null);
-  const [light, setLight] = useState<LightState | null>(null);
+  const [saved, setSaved] = useState<{ project: Project } | null>(null);
+  const lightPoll = usePoll<LightState>("/api/state", 2000);
+  const light = lightPoll.data;
+  const schedule = usePoll<ScheduleStatus>("/api/schedule", 2000);
+  // The scene open in Create (and drawn under the LEDs on the map).
+  const [editing, setEditing] = useState<string | null>(() => localStorage.getItem("editingScene"));
   const [live, setLive] = useState(() => localStorage.getItem("liveEdit") === "1");
   const [ws, setWs] = useState<Workspace>(() => (localStorage.getItem("workspace") as Workspace) || "map");
   const [check, setCheck] = useState<Check>({ errors: [], warnings: [] });
@@ -35,22 +39,25 @@ export function App() {
 
   useEffect(() => localStorage.setItem("liveEdit", live ? "1" : "0"), [live]);
   useEffect(() => localStorage.setItem("workspace", ws), [ws]);
+  useEffect(() => localStorage.setItem("editingScene", editing ?? ""), [editing]);
 
   useEffect(() => {
-    Promise.all([api.get<Project>("/api/project/saved"), api.get<LightState>("/api/state")])
-      .then(([p, s]) => {
+    api
+      .get<Project>("/api/project/saved")
+      .then((p) => {
         project.reset(p);
-        scene.reset(s.scene);
-        setSaved({ project: p, scene: s.scene });
-        setLight(s);
+        setSaved({ project: p });
       })
       .catch((e: unknown) => setError(`Engine not reachable: ${message(e)}`));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const projectDirty = saved !== null && !same(project.value, saved.project);
-  const sceneDirty = saved !== null && !same(scene.value, saved.scene);
-  const dirty = projectDirty || sceneDirty;
+  const dirty = projectDirty;
+  const scenes = project.value.scenes ?? [];
+  const editingScene = scenes.find((s) => s.id === editing) ?? null;
+  // Under the LEDs: the scene open in Create, else what the lights show.
+  const shownScene = editingScene ?? (light ? ((saved?.project.scenes ?? []).find((s) => s.id === light.scene_id) ?? light.scene) : { layers: [] });
 
   // What the lights run now: the draft in live mode, else the saved project.
   const onLights = live ? project.value : saved?.project;
@@ -68,34 +75,40 @@ export function App() {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       api.post<Check>("/api/project/check", project.value).then(setCheck).catch(() => undefined);
-      if (live) {
-        if (projectDirty) api.put("/api/project?save=false", project.value).catch((e: unknown) => setError(message(e)));
-        api.put("/api/state", { scene: scene.value }).catch((e: unknown) => setError(message(e)));
-      }
+      if (live && projectDirty) api.put("/api/project?save=false", project.value).catch((e: unknown) => setError(message(e)));
     }, 80);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.value, scene.value, live]);
+  }, [project.value, live]);
+
+  // In Live mode, editing a scene shows it on the lights (as a manual change).
+  const lastEdited = useRef<string>("");
+  useEffect(() => {
+    const json = JSON.stringify(editingScene);
+    const changed = lastEdited.current !== "" && lastEdited.current !== json;
+    lastEdited.current = json;
+    if (!live || !changed || !editingScene || light?.scene_id === editingScene.id) return;
+    const t = window.setTimeout(() => setLightNow({ scene_id: editingScene.id }), 150);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingScene, live]);
 
   const save = useCallback(async () => {
     if (!saved) return;
     try {
       if (projectDirty || live) await api.put("/api/project", project.value);
-      if (sceneDirty) await api.put("/api/state", { scene: scene.value });
-      setSaved({ project: project.value, scene: scene.value });
+      setSaved({ project: project.value });
       setError(null);
       setAskLeave(false);
     } catch (e) {
       setError(message(e));
     }
-  }, [saved, projectDirty, sceneDirty, live, project.value, scene.value]);
+  }, [saved, projectDirty, live, project.value]);
 
   const revert = async () => {
     if (!saved) return;
     project.reset(saved.project);
-    scene.reset(saved.scene);
     setAskLeave(false);
     await api.post("/api/project/revert", {}).catch(() => undefined);
-    if (sceneDirty) await api.put("/api/state", { scene: saved.scene }).catch(() => undefined);
   };
 
   const toggleLive = () => {
@@ -103,20 +116,18 @@ export function App() {
     else setLive(!live);
   };
 
-  const setLightNow = (patch: Partial<LightState>) => {
-    if (!light) return;
-    setLight({ ...light, ...patch });
+  /** Change the lights now (on/off, brightness, scene, mode, resume). */
+  function setLightNow(patch: Partial<LightState> & { resume?: boolean; fade?: number }) {
+    if (light) lightPoll.setData({ ...light, ...patch });
     api
       .put<LightState>("/api/state", patch)
       .then((s) => {
-        setLight(s);
-        if (patch.scene) {
-          scene.reset(s.scene);
-          setSaved((v) => (v ? { ...v, scene: s.scene } : v));
-        }
+        lightPoll.setData(s);
+        schedule.reload();
+        window.setTimeout(schedule.reload, 1200);
       })
       .catch((e: unknown) => setError(message(e)));
-  };
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -139,9 +150,9 @@ export function App() {
       <header className="topbar">
         <span className="brand">Helioma</span>
         <div className="tabs">
-          {(["map", "create", "live"] as const).map((w) => (
+          {(["map", "create", "schedule", "live"] as const).map((w) => (
             <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
-              {w === "map" ? "Map" : w === "create" ? "Create" : "Live"}
+              {{ map: "Map", create: "Scenes", schedule: "Modes", live: "Live" }[w]}
             </button>
           ))}
         </div>
@@ -216,13 +227,29 @@ export function App() {
             pending={pending}
             health={h}
             onError={setError}
-            scene={scene.value}
+            scene={shownScene}
           />
         )}
         {saved && light && ws === "create" && (
-          <CreateWorkspace project={project.value} scene={scene.value} setScene={scene.set} preview={preview} live={live} onGoLive={() => setLive(true)} />
+          <CreateWorkspace
+            project={project.value}
+            setProject={project.set}
+            editing={editingScene?.id ?? null}
+            setEditing={setEditing}
+            light={light}
+            savedProject={saved.project}
+            onLight={setLightNow}
+            preview={preview}
+            live={live}
+            onGoLive={() => setLive(true)}
+          />
         )}
-        {saved && light && ws === "live" && <LiveWorkspace project={saved.project} light={light} onLight={setLightNow} preview={preview} health={h} />}
+        {saved && light && ws === "schedule" && (
+          <ScheduleWorkspace project={project.value} setProject={project.set} savedProject={saved.project} light={light} schedule={schedule.data} onLight={setLightNow} dirty={dirty} />
+        )}
+        {saved && light && ws === "live" && (
+          <LiveWorkspace project={saved.project} light={light} onLight={setLightNow} preview={preview} health={h} schedule={schedule.data} />
+        )}
         {showHealth && (
           <div className="drawer">
             <div className="section row">

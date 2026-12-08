@@ -67,7 +67,7 @@ Off by default for every node: the LightNode runs in timed mode and shows the la
 
 ## Workspaces
 
-The UI has three workspaces, picked at the top: **Map**, **Create** and **Live**. The map always shows the real
+The UI has four workspaces, picked at the top: **Map**, **Scenes**, **Modes** and **Live**. The map always shows the real
 colours the engine sends (polled from `/api/preview`).
 
 ### Map: nodes, outputs and fixtures
@@ -89,7 +89,21 @@ colours the engine sends (polled from `/api/preview`).
   fixtures, flash its LED, rename it, open its web page.
 - Undo/redo (Ctrl+Z / Ctrl+Y) for every edit. Fixtures not yet on the lights are drawn grey.
 
-### Create: layers and generators (pixel mapping)
+### Scenes: the library
+
+Scenes are saved in the project. **+ Scene** starts one empty, from what the lights show now, or from a ready look
+(warm white, daylight, candle, clouds, fire, rainbow, sunset, night light). Pick a scene to edit its layers;
+**Show on lights** puts it on the lights now. A scene used by a mode can't be deleted.
+
+### Modes: scenes through the day
+
+A mode is a list of slots. Each slot starts at a clock time or a sun event (dawn, sunrise, solar noon, sunset, dusk,
+plus or minus minutes) and shows a scene until the next slot starts, with an optional brightness and a crossfade
+time. The day bar shows the whole day with a marker for now. Set the location (latitude, longitude) for sun times.
+**Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or later Home Assistant)
+pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). Priority: off > manual > mode.
+
+### Layers and generators (pixel mapping)
 
 Every layer draws onto the 2D stage, and every LED takes the colour at the spot where it sits: moving a strip on
 the map changes what it shows. A layer covers the whole stage, or a box you place on the stage: drag it to move,
@@ -103,8 +117,8 @@ sparkle, fire and breathe. Gradients, noise and chase can run along each fixture
 
 ### Live
 
-On/off, brightness, and one-click looks (warm white, daylight, candle, clouds, fire, rainbow, sunset), plus the
-engine's health.
+On/off, brightness, what runs now and why (with Resume), the mode, the saved scenes, quick looks and the engine's
+health.
 
 ### Save and live edit
 
@@ -123,7 +137,8 @@ once; turning it off with unsaved changes asks to save or revert. ArtSync is per
 | `POST /api/identify` | `{"fixture": "strip1"}` or `{"node": "node1"}`, optional `"seconds"`: light it white, everything else dark |
 | `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
-| `GET/PUT /api/state` | On/off, brightness (0-1), scene (layers); PUT takes any subset and saves at once |
+| `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `resume`, `fade` (s); PUT takes any subset and saves at once |
+| `GET /api/schedule` | The running mode, its current and next slot, a manual hold, today's sun times |
 | `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |
 | `POST /api/content` | `{"scene": …, "cols": 200}`: binary image of the stage content (the scene on the lights when `scene` is left out) |
 | `GET /api/interfaces` | IPv4 network cards |
@@ -145,6 +160,7 @@ cd ui && npm test && npm run build
 - [~] Milestone 2: nodes by IP with node tools, fixtures (strip, matrix, ring) per output, draw/move/reshape on the
   map with snapping, identify, undo, Save and live edit, live colours on the map
   (next: arrays, floorplan image, walk pixels)
-- [~] Layers and generators with blend modes and opacity (next: saved scenes, modes and scheduler)
+- [x] Layers and generators with blend modes, opacity and areas on the stage; saved scenes with crossfades
+- [~] Modes: clock and sun slots, manual hold and resume (next: weather, sensors and MQTT inputs)
 - [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
 - [ ] Later: scenes library, colour pipeline and power budget, inputs and modes, Home Assistant

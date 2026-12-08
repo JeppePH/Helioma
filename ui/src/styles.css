@@ -104,3 +104,15 @@ input[type="color"] { padding: 0 2px; height: 26px; width: 36px; }
 .card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 .empty { padding: 24px; text-align: center; color: var(--muted); }
 .drawer { position: absolute; right: 0; top: 0; bottom: 0; width: 360px; background: var(--panel); border-left: 1px solid var(--line); z-index: 5; overflow: auto; box-shadow: -10px 0 30px rgba(0,0,0,0.4); }
+
+/* Scene library and modes */
+.dot.ok { background: var(--ok); margin-right: 6px; }
+.scene-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.scene-chip { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 99px; }
+.scene-chip.sel { border-color: var(--accent-2); background: rgba(90, 160, 255, 0.15); }
+.daybar { position: relative; height: 34px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); display: flex; }
+.daybar .seg { height: 100%; display: flex; align-items: center; padding: 0 6px; font-size: 11px; white-space: nowrap; overflow: hidden; color: #fff; text-shadow: 0 0 3px #000; border-right: 1px solid rgba(0,0,0,0.4); }
+.daybar .now { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 4px #000; }
+.dayticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 2px; }
+.slot-row { display: grid; grid-template-columns: 210px 1fr 110px 90px 28px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.status-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--panel-2); }

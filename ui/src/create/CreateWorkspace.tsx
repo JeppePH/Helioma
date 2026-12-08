@@ -1,12 +1,145 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { addScene, modesUsing, removeScene, updateScene } from "../library";
 import { MapCanvas } from "../map/MapCanvas";
 import { useContent, type PreviewMap } from "../preview";
 import { areaAround, stageArea } from "../transform";
-import type { Area, Blend, Generator, Layer, Project, Rgb, Scene, Space } from "../types";
+import type { Area, Blend, Generator, Layer, LightState, Project, Rgb, Scene, Space } from "../types";
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
 import { GENERATORS, labelOf } from "./generators";
+import { LOOKS } from "./looks";
+
+type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
 interface Props {
+  project: Project;
+  setProject: SetProject;
+  /** Scene open for editing. */
+  editing: string | null;
+  setEditing: (id: string | null) => void;
+  light: LightState;
+  savedProject: Project;
+  onLight: (patch: Partial<LightState>) => void;
+  preview: PreviewMap | null;
+  live: boolean;
+  onGoLive: () => void;
+}
+
+/** The scene library: pick a scene to edit, make new ones, show one on the lights. */
+export function CreateWorkspace(props: Props) {
+  const { project, setProject, editing, setEditing, light, savedProject, onLight } = props;
+  const scenes = project.scenes ?? [];
+  const cur = scenes.find((s) => s.id === editing) ?? null;
+  const [menu, setMenu] = useState(false);
+
+  const create = (name: string, scene: Scene) => {
+    const r = addScene(project, name, scene);
+    setProject(r.project);
+    setEditing(r.id);
+    setMenu(false);
+  };
+  const usedBy = cur ? modesUsing(project, cur.id) : [];
+  const savedHasIt = cur ? (savedProject.scenes ?? []).some((s) => s.id === cur.id) : false;
+  const onLights = cur !== null && light.scene_id === cur.id;
+
+  const header = (
+    <div className="section">
+      <div className="row">
+        <h3 className="grow" style={{ margin: 0 }}>
+          Scene
+        </h3>
+        <button className="primary" onClick={() => setMenu(!menu)}>
+          {menu ? "Close" : "+ Scene"}
+        </button>
+      </div>
+      {menu && (
+        <div style={{ display: "grid", gap: 4, marginTop: 8 }}>
+          <button style={{ textAlign: "left" }} onClick={() => create("Scene", { layers: [] })}>
+            <b>Empty</b> <span className="small muted">start from nothing</span>
+          </button>
+          <button style={{ textAlign: "left" }} onClick={() => create("Current look", (savedProject.scenes ?? []).find((s) => s.id === light.scene_id) ?? light.scene)}>
+            <b>What the lights show now</b> <span className="small muted">copy it</span>
+          </button>
+          {LOOKS.map((l) => (
+            <button key={l.name} style={{ textAlign: "left" }} onClick={() => create(l.name, l.scene)}>
+              {l.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {scenes.length > 0 && (
+        <div className="scene-list">
+          {scenes.map((s) => (
+            <button key={s.id} className={`scene-chip ${s.id === cur?.id ? "sel" : ""}`} onClick={() => setEditing(s.id)} title={light.scene_id === s.id ? "On the lights now" : undefined}>
+              {light.scene_id === s.id && <span className="dot ok" />}
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {cur && (
+        <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
+          <input value={cur.name} onChange={(e) => setProject((p) => updateScene(p, cur.id, (s) => ({ ...s, name: e.target.value })), `scene-name-${cur.id}`)} style={{ fontWeight: 600 }} />
+          <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
+            <button
+              className={onLights ? "ghost small" : "small"}
+              disabled={onLights || (!savedHasIt && !props.live)}
+              title={!savedHasIt && !props.live ? "Save first (or turn on Live)" : "Show this scene on the lights now"}
+              onClick={() => onLight({ scene_id: cur.id })}
+            >
+              {onLights ? "On the lights" : "▶ Show on lights"}
+            </button>
+            <button className="ghost small" onClick={() => create(`${cur.name} copy`, cur)}>
+              Duplicate
+            </button>
+            <button
+              className="ghost small danger"
+              disabled={usedBy.length > 0}
+              title={usedBy.length ? `Used by ${usedBy.map((m) => m.name).join(", ")}` : "Delete this scene"}
+              onClick={() => {
+                setProject((p) => removeScene(p, cur.id));
+                setEditing(scenes.find((s) => s.id !== cur.id)?.id ?? null);
+              }}
+            >
+              Delete
+            </button>
+          </div>
+          {usedBy.length > 0 && <div className="small muted">Used by mode {usedBy.map((m) => m.name).join(", ")}.</div>}
+        </div>
+      )}
+    </div>
+  );
+
+  if (!cur) {
+    return (
+      <div className="workspace">
+        <aside className="side" style={{ width: 340 }}>
+          {header}
+          <div className="empty" style={{ padding: 16 }}>
+            {scenes.length === 0 ? "No saved scenes yet. Make one with + Scene, for example from what the lights show now." : "Pick a scene above to edit it."}
+          </div>
+        </aside>
+        <div className="center">
+          <MapCanvas project={project} preview={props.preview} selected={null} />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <SceneEditor
+      key={cur.id}
+      header={header}
+      project={project}
+      scene={cur}
+      setScene={(f, key) => setProject((p) => updateScene(p, cur.id, (s) => ({ ...s, ...(typeof f === "function" ? f(s) : f) })), key)}
+      preview={props.preview}
+      live={props.live}
+      onGoLive={props.onGoLive}
+    />
+  );
+}
+
+interface EditorProps {
+  header: ReactNode;
   project: Project;
   scene: Scene;
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
@@ -18,7 +151,7 @@ interface Props {
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-export function CreateWorkspace({ project, scene, setScene, preview, live, onGoLive }: Props) {
+function SceneEditor({ header, project, scene, setScene, preview, live, onGoLive }: EditorProps) {
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Shown top-down like an image editor: last layer on top.
@@ -49,6 +182,7 @@ export function CreateWorkspace({ project, scene, setScene, preview, live, onGoL
   return (
     <div className="workspace">
       <aside className="side" style={{ width: 340 }}>
+        {header}
         <div className="section">
           <div className="row">
             <h3 className="grow" style={{ margin: 0 }}>
@@ -117,7 +251,7 @@ export function CreateWorkspace({ project, scene, setScene, preview, live, onGoL
       <div className="center">
         {!live && (
           <div className="banner warn">
-            The picture shows your layers; the LEDs show what the lights show now. Changes reach the lights when you Save, or at once with Live on.
+            The picture shows this scene; the LEDs show what the lights show now. Edits reach the lights when you Save, or at once with Live on.
             <button onClick={onGoLive}>Turn on Live</button>
           </div>
         )}
@@ -201,7 +335,7 @@ function AreaEditor({ layer, project, onChange }: { layer: Layer; project: Proje
   );
 }
 
-function swatch(g: Generator): string {
+export function swatch(g: Generator): string {
   switch (g.kind) {
     case "solid":
     case "chase":

@@ -46,6 +46,50 @@ export interface Project {
   fps: number;
   nodes: Node[];
   fixtures: Fixture[];
+  scenes?: SavedScene[];
+  modes?: Mode[];
+  site?: Site;
+  override_minutes?: number;
+}
+
+export interface SavedScene {
+  id: string;
+  name: string;
+  layers: Layer[];
+}
+
+export interface Site {
+  latitude: number;
+  longitude: number;
+}
+
+export type SunEvent = "dawn" | "sunrise" | "noon" | "sunset" | "dusk";
+export type Start = { kind: "clock"; minute: number } | { kind: "sun"; event: SunEvent; offset: number };
+
+export interface Slot {
+  start: Start;
+  scene: string;
+  brightness?: number;
+  fade: number;
+}
+
+export interface Mode {
+  id: string;
+  name: string;
+  slots: Slot[];
+}
+
+export interface ScheduleStatus {
+  now: string;
+  mode: string | null;
+  slot: number | null;
+  scene: string | null;
+  since: string | null;
+  next_slot: number | null;
+  next_at: string | null;
+  override_until: number | null;
+  sun: Record<SunEvent, string | null> | null;
+  problem: string | null;
 }
 
 export type Rgb = [number, number, number];
@@ -89,7 +133,13 @@ export interface Scene {
 export interface LightState {
   on: boolean;
   brightness: number;
+  /** The free look, shown when no saved scene is picked. */
   scene: Scene;
+  scene_id: string | null;
+  mode: string | null;
+  /** Unix seconds; a huge number means until resumed. */
+  override_until: number | null;
+  fade: number;
 }
 
 export interface NodeHealth {
