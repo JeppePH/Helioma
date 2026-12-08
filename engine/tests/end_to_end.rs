@@ -93,8 +93,16 @@ async fn sends_to_fake_nodes_with_sync_only_where_enabled() {
     assert_eq!(sa.syncs, 0, "ArtSync is off by default");
     assert!(sb.syncs > 20, "node b has sync on, got {}", sb.syncs);
     assert_eq!(sa.unknown_universe + sb.unknown_universe, 0);
-    // The default pattern is visible after the fade-in.
+    // The default scene is visible after the fade-in, and the preview shows the same pixels.
     assert!(sa.last_data[&0].iter().any(|&v| v > 0));
+    {
+        let pv = shared.preview.lock().unwrap();
+        assert_eq!(pv.ids, vec!["s1", "s2"]);
+        assert_eq!(pv.counts, vec![240, 100]);
+        assert_eq!(pv.rgb.len(), 340 * 3);
+        assert!(pv.rgb.iter().any(|&v| v > 0));
+        assert_eq!(pv.encode().len(), 4 + (1 + 2 + 4) * 2 + 340 * 3);
+    }
 
     // Discovery found both nodes through unicast ArtPoll.
     let health = shared

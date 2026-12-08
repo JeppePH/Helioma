@@ -27,6 +27,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/project/revert", post(revert_project))
         .route("/api/project/check", post(check_project))
         .route("/api/identify", post(identify))
+        .route("/api/preview", get(preview))
         .route("/api/node-tools/{ip}/locate", post(node_locate))
         .route("/api/node-tools/{ip}/rename", post(node_rename))
         .route("/api/state", get(get_state).put(put_state))
@@ -156,6 +157,16 @@ async fn put_project(State(s): S, Query(q): Query<SaveQuery>, Json(p): Json<Proj
             err(StatusCode::INTERNAL_SERVER_ERROR, format!("not saved: {e}"))
         }
     }
+}
+
+/// What the lights show now, per fixture (see `Preview::encode`), for the map.
+async fn preview(State(s): S) -> Response {
+    let body = s.preview.lock().unwrap().encode();
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+        body,
+    )
+        .into_response()
 }
 
 async fn project_status(State(s): S) -> Response {

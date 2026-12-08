@@ -2,7 +2,7 @@
 //! without allocating.
 
 use crate::model::{Project, PIXELS_PER_UNIVERSE};
-use crate::render::{to_u8, Pattern, PixelCtx};
+use crate::render::{to_u8, PixelCtx, Scene};
 use helioma_artnet as artnet;
 use std::collections::BTreeMap;
 use std::io;
@@ -34,6 +34,8 @@ struct MappedPixel {
     fixture: u32,
     /// Wire byte k carries colour channel order[k].
     order: [u8; 3],
+    /// Byte offset of this pixel in the preview buffer.
+    preview: u32,
     ctx: PixelCtx,
 }
 
@@ -51,8 +53,12 @@ pub struct OutputFrame {
     pub nodes: Vec<NodeTarget>,
     pub slots: Vec<Slot>,
     pixels: Vec<MappedPixel>,
-    /// Fixture ids in project order, for identify.
+    /// Fixture ids in project order, for identify and preview.
     pub fixture_ids: Vec<String>,
+    /// Pixels per fixture in the preview (every pixel of its shape, sent or not).
+    pub preview_counts: Vec<u32>,
+    /// RGB of every fixture's pixels in project and wiring order, as sent (after brightness).
+    pub preview: Vec<u8>,
     pub counters: Vec<NodeCounters>,
     /// Problems found while patching, e.g. a fixture on an unknown node.
     pub warnings: Vec<String>,
@@ -78,10 +84,23 @@ impl OutputFrame {
             offset: u16,
             fixture: u32,
             order: [u8; 3],
+            preview: u32,
             ctx: PixelCtx,
         }
         let mut pending = Vec::new();
         let (sw, sh) = (project.stage.width.max(1.0), project.stage.height.max(1.0));
+        let longest = sw.max(sh);
+        let preview_counts: Vec<u32> = project
+            .fixtures
+            .iter()
+            .map(|f| f.pixel_positions().len() as u32)
+            .collect();
+        let mut preview_offsets = Vec::with_capacity(preview_counts.len());
+        let mut total = 0u32;
+        for c in &preview_counts {
+            preview_offsets.push(total);
+            total += c;
+        }
         for (fi, f) in project.fixtures.iter().enumerate() {
             let Some(&ni) = node_index.get(f.patch.node.as_str()) else {
                 warnings.push(format!(
@@ -115,9 +134,13 @@ impl OutputFrame {
                     offset: ((pixel % PIXELS_PER_UNIVERSE) * 3) as u16,
                     fixture: fi as u32,
                     order: f.color_order.wire(),
+                    preview: (preview_offsets[fi] + i as u32) * 3,
                     ctx: PixelCtx {
                         x: p[0] / sw,
                         y: p[1] / sh,
+                        sx: p[0] / longest,
+                        sy: p[1] / longest,
+                        seed: preview_offsets[fi] + i as u32,
                         u: if n > 1 {
                             i as f32 / (n - 1) as f32
                         } else {
@@ -183,11 +206,14 @@ impl OutputFrame {
                 offset: p.offset,
                 fixture: p.fixture,
                 order: p.order,
+                preview: p.preview,
                 ctx: p.ctx,
             })
             .collect();
         Self {
             fixture_ids: project.fixtures.iter().map(|f| f.id.clone()).collect(),
+            preview: vec![0; total as usize * 3],
+            preview_counts,
             counters: vec![NodeCounters::default(); nodes.len()],
             nodes,
             slots,
@@ -207,21 +233,24 @@ impl OutputFrame {
         self.pixels.len()
     }
 
-    /// Fill every universe from `pattern` at time `t`, scaled by `gain` (0..1).
+    /// Fill every universe from `scene` at time `t`, scaled by `gain` (0..1).
     /// With `identify` (one flag per fixture, in project order), only the flagged fixtures light,
     /// in white, and the rest is dark.
-    pub fn render(&mut self, pattern: &Pattern, t: f32, gain: f32, identify: Option<&[bool]>) {
+    pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
         for p in &self.pixels {
             let c = match identify {
                 Some(mask) if mask.get(p.fixture as usize) == Some(&true) => IDENTIFY_COLOR,
                 Some(_) => [0.0; 3],
-                None => pattern.sample(&p.ctx, t),
+                None => scene.sample(&p.ctx, t),
             };
             let gain = if identify.is_some() { 1.0 } else { gain };
             let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
+            let rgb = [to_u8(c[0] * gain), to_u8(c[1] * gain), to_u8(c[2] * gain)];
             for k in 0..3 {
-                d[k] = to_u8(c[p.order[k] as usize] * gain);
+                d[k] = rgb[p.order[k] as usize];
             }
+            let o = p.preview as usize;
+            self.preview[o..o + 3].copy_from_slice(&rgb);
         }
     }
 
@@ -338,6 +367,15 @@ mod tests {
         }
     }
 
+    fn solid(color: [f32; 3]) -> Scene {
+        Scene {
+            layers: vec![crate::render::Layer {
+                generator: crate::render::Generator::Solid { color },
+                ..Default::default()
+            }],
+        }
+    }
+
     fn project(nodes: Vec<Node>, fixtures: Vec<Fixture>) -> Project {
         Project {
             stage: Stage {
@@ -387,14 +425,7 @@ mod tests {
     fn render_writes_rgb_at_offsets_and_applies_gain() {
         let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 2, 2)]);
         let mut f = OutputFrame::new(&p);
-        f.render(
-            &Pattern::Solid {
-                color: [1.0, 0.5, 0.0],
-            },
-            0.0,
-            0.5,
-            None,
-        );
+        f.render(&solid([1.0, 0.5, 0.0]), 0.0, 0.5, None);
         let d = &f.slots[0].data;
         assert_eq!(&d[0..6], &[0; 6]); // pixels 0 and 1 are not mapped
         assert_eq!(&d[6..12], &[128, 64, 0, 128, 64, 0]);
@@ -407,14 +438,7 @@ mod tests {
             vec![strip("s1", "a", 1, 0, 2), strip("s2", "a", 1, 2, 2)],
         );
         let mut f = OutputFrame::new(&p);
-        f.render(
-            &Pattern::Solid {
-                color: [1.0, 0.0, 0.0],
-            },
-            0.0,
-            0.1,
-            Some(&[false, true]),
-        );
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 0.1, Some(&[false, true]));
         assert_eq!(
             &f.slots[0].data[0..12],
             &[0, 0, 0, 0, 0, 0, 128, 128, 128, 128, 128, 128]
@@ -427,14 +451,7 @@ mod tests {
         fx.color_order = crate::model::ColorOrder::Grb;
         let p = project(vec![node("a", 1, 0, false)], vec![fx]);
         let mut f = OutputFrame::new(&p);
-        f.render(
-            &Pattern::Solid {
-                color: [1.0, 0.0, 0.0],
-            },
-            0.0,
-            1.0,
-            None,
-        );
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
         assert_eq!(&f.slots[0].data[0..3], &[0, 255, 0]);
     }
 

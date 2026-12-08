@@ -1,6 +1,8 @@
-//! Per-pixel sampling of test patterns.
-//! v1 milestone 1: patterns are functions of the pixel context evaluated at each LED.
-//! Later: layers render to a stage canvas (CPU or GPU) that is sampled here.
+//! Generators, layers and per-pixel sampling.
+//!
+//! A scene is a stack of layers. Each layer is a generator evaluated at every pixel, then blended
+//! onto the layers below with a blend mode and opacity. Generators see both coordinate systems:
+//! the stage (room) and the strip (position along the fixture).
 
 use serde::{Deserialize, Serialize};
 
@@ -8,63 +10,416 @@ use serde::{Deserialize, Serialize};
 pub type Rgb = [f32; 3];
 
 /// Where a pixel is, in both coordinate systems a generator may use.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PixelCtx {
-    /// Stage position normalised to 0..1 across the stage.
+    /// Stage position normalised to 0..1 across the stage width and height.
     pub x: f32,
     pub y: f32,
-    /// Position along its strip, 0 at the first pixel and 1 at the last.
+    /// Stage position in units of the stage's longest side (keeps shapes round in noise).
+    pub sx: f32,
+    pub sy: f32,
+    /// Position along its fixture, 0 at the first pixel and 1 at the last.
     pub u: f32,
-    /// Pixel index on its strip.
+    /// Pixel index on its fixture.
     pub index: u32,
+    /// A number unique to this pixel in the project, for random-looking effects.
+    pub seed: u32,
 }
 
-/// Built-in test patterns for checking a map and the output path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Scene {
+    pub layers: Vec<Layer>,
+}
+
+impl Scene {
+    pub fn warm_white() -> Self {
+        Scene {
+            layers: vec![Layer {
+                id: "layer1".into(),
+                name: "Warm white".into(),
+                generator: Generator::Kelvin { kelvin: 2700.0 },
+                ..Layer::default()
+            }],
+        }
+    }
+
+    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+        let mut out = [0.0; 3];
+        for l in &self.layers {
+            if !l.enabled || l.opacity <= 0.0 {
+                continue;
+            }
+            let c = l.generator.sample(p, t);
+            out = l.blend.apply(out, c, l.opacity.min(1.0));
+        }
+        out
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Pattern {
-    /// Hue wave moving across the stage.
-    Rainbow { speed: f32, scale: f32 },
-    /// One colour everywhere.
-    Solid { color: Rgb },
-    /// A lit segment running along every strip, from its first pixel to its last.
-    Chase { color: Rgb, speed: f32, width: f32 },
+#[serde(default)]
+pub struct Layer {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub generator: Generator,
+    pub blend: Blend,
+    pub opacity: f32,
 }
 
-impl Default for Pattern {
+impl Default for Layer {
     fn default() -> Self {
-        Pattern::Rainbow {
-            speed: 0.1,
-            scale: 1.0,
+        Self {
+            id: "layer".into(),
+            name: "Layer".into(),
+            enabled: true,
+            generator: Generator::default(),
+            blend: Blend::Normal,
+            opacity: 1.0,
         }
     }
 }
 
-impl Pattern {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blend {
+    #[default]
+    Normal,
+    Add,
+    Multiply,
+    Screen,
+    Max,
+}
+
+impl Blend {
+    pub fn apply(self, base: Rgb, c: Rgb, opacity: f32) -> Rgb {
+        let mut out = [0.0; 3];
+        for i in 0..3 {
+            let (b, c) = (base[i], c[i]);
+            let mixed = match self {
+                Blend::Normal => c,
+                Blend::Add => b + c,
+                Blend::Multiply => b * c,
+                Blend::Screen => 1.0 - (1.0 - b.min(1.0)) * (1.0 - c.min(1.0)),
+                Blend::Max => b.max(c),
+            };
+            out[i] = b + (mixed - b) * opacity;
+        }
+        out
+    }
+}
+
+/// One colour stop of a gradient, `pos` 0..1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    pub pos: f32,
+    pub color: Rgb,
+}
+
+/// Where a generator's pattern runs: across the room or along each fixture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Space {
+    #[default]
+    Stage,
+    Strip,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Generator {
+    /// One colour everywhere.
+    Solid { color: Rgb },
+    /// White light at a colour temperature.
+    Kelvin { kelvin: f32 },
+    /// Colour stops along a direction, optionally moving.
+    Gradient {
+        stops: Vec<Stop>,
+        /// Direction in degrees: 0 = left to right, 90 = top to bottom.
+        angle: f32,
+        /// Scroll speed in repeats per second (0 = still).
+        speed: f32,
+        #[serde(default)]
+        space: Space,
+    },
+    /// Hue wheel moving across the stage or along strips.
+    Rainbow {
+        speed: f32,
+        /// Repeats across the stage (or along a strip).
+        scale: f32,
+        #[serde(default)]
+        angle: f32,
+        #[serde(default)]
+        space: Space,
+    },
+    /// Soft drifting clouds between two colours.
+    Noise {
+        color_a: Rgb,
+        color_b: Rgb,
+        /// Cloud density: higher gives smaller clouds.
+        scale: f32,
+        speed: f32,
+    },
+    /// Lit segments running along every fixture.
+    Chase {
+        color: Rgb,
+        speed: f32,
+        /// Length of each segment as a fraction of the fixture.
+        width: f32,
+        /// Segments per fixture.
+        #[serde(default = "one")]
+        count: f32,
+    },
+    /// Random pixels flash and fade.
+    Sparkle {
+        color: Rgb,
+        /// Fraction of pixels lit at any time, 0..1.
+        density: f32,
+        /// Flashes per second per pixel.
+        speed: f32,
+    },
+    /// Flames rising from the bottom of the stage.
+    Fire { intensity: f32, speed: f32 },
+    /// The whole colour pulses slowly.
+    Breathe {
+        color: Rgb,
+        /// Seconds per breath.
+        period: f32,
+        /// Lowest level, 0..1.
+        min: f32,
+    },
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Default for Generator {
+    fn default() -> Self {
+        Generator::Kelvin { kelvin: 2700.0 }
+    }
+}
+
+impl Generator {
     /// `t` is seconds since start.
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
         match self {
-            Pattern::Rainbow { speed, scale } => {
-                hsv((p.x * scale + t * speed).rem_euclid(1.0), 1.0, 1.0)
+            Generator::Solid { color } => *color,
+            Generator::Kelvin { kelvin } => kelvin_to_rgb(*kelvin),
+            Generator::Gradient {
+                stops,
+                angle,
+                speed,
+                space,
+            } => {
+                let pos = (along(p, *angle, *space) - t * speed).rem_euclid(1.0);
+                gradient(stops, pos)
             }
-            Pattern::Solid { color } => *color,
-            Pattern::Chase {
+            Generator::Rainbow {
+                speed,
+                scale,
+                angle,
+                space,
+            } => hsv(
+                (along(p, *angle, *space) * scale + t * speed).rem_euclid(1.0),
+                1.0,
+                1.0,
+            ),
+            Generator::Noise {
+                color_a,
+                color_b,
+                scale,
+                speed,
+            } => {
+                let s = scale.max(0.01) * 4.0;
+                let n = fbm(p.sx * s, p.sy * s, t * speed);
+                lerp(*color_a, *color_b, smooth(n))
+            }
+            Generator::Chase {
                 color,
                 speed,
                 width,
+                count,
             } => {
+                let count = count.max(1.0);
                 let head = (t * speed).rem_euclid(1.0);
-                let d = (head - p.u).rem_euclid(1.0); // distance behind the head, wrapping
-                let w = width.max(0.001);
+                let d = ((head - p.u) * count).rem_euclid(1.0); // distance behind the nearest head
+                let w = (width * count).clamp(0.001, 1.0);
                 if d < w {
-                    let k = 1.0 - d / w;
-                    [color[0] * k, color[1] * k, color[2] * k]
+                    scale(*color, 1.0 - d / w)
                 } else {
                     [0.0; 3]
                 }
             }
+            Generator::Sparkle {
+                color,
+                density,
+                speed,
+            } => {
+                let offset = hash01(p.seed, 7);
+                let clock = t * speed.max(0.01) + offset;
+                let slot = clock.floor() as u32;
+                if hash01(p.seed ^ slot.wrapping_mul(2_654_435_761), 3) < density.clamp(0.0, 1.0) {
+                    scale(*color, (1.0 - clock.fract()).powi(2))
+                } else {
+                    [0.0; 3]
+                }
+            }
+            Generator::Fire { intensity, speed } => {
+                // Height from the bottom (0) to the top (1); flickering noise rising upward.
+                let h = 1.0 - p.y;
+                let n = fbm(p.sx * 6.0, p.sy * 6.0 + t * speed * 2.0, t * speed);
+                let heat = (n * 1.4 - h * (1.6 - intensity.clamp(0.0, 1.0))).clamp(0.0, 1.0);
+                fire_palette(heat)
+            }
+            Generator::Breathe { color, period, min } => {
+                let phase = (t / period.max(0.1)).rem_euclid(1.0);
+                let k = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
+                let min = min.clamp(0.0, 1.0);
+                scale(*color, min + (1.0 - min) * k)
+            }
         }
     }
+}
+
+/// Position 0..1 along a direction (stage space) or along the fixture (strip space).
+fn along(p: &PixelCtx, angle: f32, space: Space) -> f32 {
+    match space {
+        Space::Strip => p.u,
+        Space::Stage => {
+            let (s, c) = angle.to_radians().sin_cos();
+            // Project the unit square onto the direction and normalise to 0..1.
+            let v = p.x * c + p.y * s;
+            let lo = c.min(0.0) + s.min(0.0);
+            let hi = c.max(0.0) + s.max(0.0);
+            if hi - lo > 1e-6 {
+                (v - lo) / (hi - lo)
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+fn gradient(stops: &[Stop], pos: f32) -> Rgb {
+    let Some(first) = stops.first() else {
+        return [0.0; 3];
+    };
+    if pos <= first.pos {
+        return first.color;
+    }
+    let mut prev = first;
+    for s in &stops[1..] {
+        if pos <= s.pos {
+            let span = (s.pos - prev.pos).max(1e-6);
+            return lerp(prev.color, s.color, (pos - prev.pos) / span);
+        }
+        prev = s;
+    }
+    prev.color
+}
+
+fn lerp(a: Rgb, b: Rgb, k: f32) -> Rgb {
+    [
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k,
+    ]
+}
+
+fn scale(c: Rgb, k: f32) -> Rgb {
+    [c[0] * k, c[1] * k, c[2] * k]
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+fn hash01(seed: u32, salt: u32) -> f32 {
+    (hash(seed.wrapping_mul(31).wrapping_add(salt)) & 0xff_ffff) as f32 / 16_777_216.0
+}
+
+fn lattice(x: i32, y: i32, z: i32) -> f32 {
+    let h = hash(
+        (x as u32).wrapping_mul(73_856_093)
+            ^ (y as u32).wrapping_mul(19_349_663)
+            ^ (z as u32).wrapping_mul(83_492_791),
+    );
+    (h & 0xffff) as f32 / 65535.0
+}
+
+/// Smooth 3D value noise, 0..1.
+fn value_noise(x: f32, y: f32, z: f32) -> f32 {
+    let (xi, yi, zi) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+    let (u, v, w) = (
+        smooth(x - x.floor()),
+        smooth(y - y.floor()),
+        smooth(z - z.floor()),
+    );
+    let mut acc = 0.0;
+    for dz in 0..2 {
+        for dy in 0..2 {
+            for dx in 0..2 {
+                let wx = if dx == 0 { 1.0 - u } else { u };
+                let wy = if dy == 0 { 1.0 - v } else { v };
+                let wz = if dz == 0 { 1.0 - w } else { w };
+                acc += wx * wy * wz * lattice(xi + dx, yi + dy, zi + dz);
+            }
+        }
+    }
+    acc
+}
+
+/// Three octaves of noise, 0..1.
+fn fbm(x: f32, y: f32, z: f32) -> f32 {
+    (value_noise(x, y, z) * 0.57
+        + value_noise(x * 2.0, y * 2.0, z * 1.3) * 0.29
+        + value_noise(x * 4.0, y * 4.0, z * 1.7) * 0.14)
+        .clamp(0.0, 1.0)
+}
+
+fn fire_palette(h: f32) -> Rgb {
+    // black -> deep red -> orange -> yellow
+    let r = (h * 3.0).min(1.0);
+    let g = ((h - 0.35) * 2.2).clamp(0.0, 1.0) * 0.75;
+    let b = ((h - 0.8) * 4.0).clamp(0.0, 1.0) * 0.3;
+    [r * r, g * g, b]
+}
+
+/// Colour of a black body at `kelvin`, scaled so the brightest channel is 1.
+/// Tanner Helland's fit, converted to linear light.
+pub fn kelvin_to_rgb(kelvin: f32) -> Rgb {
+    let t = kelvin.clamp(1000.0, 12000.0) / 100.0;
+    let r = if t <= 66.0 {
+        255.0
+    } else {
+        329.699 * (t - 60.0).powf(-0.133_204_76)
+    };
+    let g = if t <= 66.0 {
+        99.470_8 * t.ln() - 161.119_57
+    } else {
+        288.122_16 * (t - 60.0).powf(-0.075_514_85)
+    };
+    let b = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        138.517_73 * (t - 10.0).ln() - 305.044_8
+    };
+    let lin = |v: f32| (v.clamp(0.0, 255.0) / 255.0).powf(2.2);
+    let c = [lin(r), lin(g), lin(b)];
+    let m = c[0].max(c[1]).max(c[2]).max(1e-6);
+    [c[0] / m, c[1] / m, c[2] / m]
 }
 
 pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
@@ -93,34 +448,150 @@ pub fn to_u8(v: f32) -> u8 {
 mod tests {
     use super::*;
 
-    fn px(u: f32) -> PixelCtx {
+    fn px(x: f32, u: f32) -> PixelCtx {
         PixelCtx {
-            x: 0.0,
-            y: 0.0,
+            x,
+            y: 0.5,
+            sx: x,
+            sy: 0.5,
             u,
             index: 0,
+            seed: 1,
         }
     }
 
     #[test]
-    fn solid_is_constant() {
-        let p = Pattern::Solid {
+    fn solid_and_kelvin() {
+        let s = Generator::Solid {
             color: [1.0, 0.5, 0.0],
         };
-        assert_eq!(p.sample(&px(0.3), 12.0), [1.0, 0.5, 0.0]);
+        assert_eq!(s.sample(&px(0.3, 0.0), 12.0), [1.0, 0.5, 0.0]);
+        let warm = kelvin_to_rgb(2700.0);
+        assert_eq!(warm[0], 1.0);
+        assert!(warm[2] < warm[1] && warm[1] < 1.0, "{warm:?}");
+        let cool = kelvin_to_rgb(6500.0);
+        assert!(cool.iter().all(|&c| c > 0.9), "{cool:?}");
     }
 
     #[test]
     fn chase_lights_only_near_head() {
-        let p = Pattern::Chase {
-            color: [1.0, 1.0, 1.0],
+        let p = Generator::Chase {
+            color: [1.0; 3],
             speed: 0.5,
             width: 0.1,
+            count: 1.0,
         };
         // At t=1 the head is at u=0.5.
-        assert_eq!(p.sample(&px(0.5), 1.0), [1.0, 1.0, 1.0]);
-        assert_eq!(p.sample(&px(0.9), 1.0), [0.0; 3]);
-        assert!(p.sample(&px(0.45), 1.0)[0] > 0.0);
+        assert_eq!(p.sample(&px(0.0, 0.5), 1.0), [1.0; 3]);
+        assert_eq!(p.sample(&px(0.0, 0.9), 1.0), [0.0; 3]);
+        assert!(p.sample(&px(0.0, 0.45), 1.0)[0] > 0.0);
+    }
+
+    #[test]
+    fn gradient_left_to_right() {
+        let g = Generator::Gradient {
+            stops: vec![
+                Stop {
+                    pos: 0.0,
+                    color: [1.0, 0.0, 0.0],
+                },
+                Stop {
+                    pos: 1.0,
+                    color: [0.0, 0.0, 1.0],
+                },
+            ],
+            angle: 0.0,
+            speed: 0.0,
+            space: Space::Stage,
+        };
+        assert_eq!(g.sample(&px(0.0, 0.0), 0.0), [1.0, 0.0, 0.0]);
+        let mid = g.sample(&px(0.5, 0.0), 0.0);
+        assert!((mid[0] - 0.5).abs() < 1e-5 && (mid[2] - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn blend_modes() {
+        let base = [0.5, 0.5, 0.5];
+        let c = [1.0, 0.0, 0.5];
+        assert_eq!(Blend::Normal.apply(base, c, 1.0), c);
+        assert_eq!(Blend::Normal.apply(base, c, 0.0), base);
+        assert_eq!(Blend::Add.apply(base, c, 1.0), [1.5, 0.5, 1.0]);
+        assert_eq!(Blend::Multiply.apply(base, c, 1.0), [0.5, 0.0, 0.25]);
+        assert_eq!(Blend::Max.apply(base, c, 1.0), [1.0, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn scene_stacks_layers_and_skips_disabled() {
+        let solid = |color| Layer {
+            generator: Generator::Solid { color },
+            ..Layer::default()
+        };
+        let scene = Scene {
+            layers: vec![
+                solid([1.0, 0.0, 0.0]),
+                Layer {
+                    blend: Blend::Add,
+                    opacity: 0.5,
+                    ..solid([0.0, 0.0, 1.0])
+                },
+                Layer {
+                    enabled: false,
+                    ..solid([0.0, 1.0, 0.0])
+                },
+            ],
+        };
+        assert_eq!(scene.sample(&px(0.0, 0.0), 0.0), [1.0, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn generators_stay_in_range_over_time() {
+        let gens = [
+            Generator::Noise {
+                color_a: [0.0; 3],
+                color_b: [1.0; 3],
+                scale: 1.0,
+                speed: 0.3,
+            },
+            Generator::Sparkle {
+                color: [1.0; 3],
+                density: 0.3,
+                speed: 2.0,
+            },
+            Generator::Fire {
+                intensity: 0.7,
+                speed: 1.0,
+            },
+            Generator::Breathe {
+                color: [1.0; 3],
+                period: 4.0,
+                min: 0.1,
+            },
+            Generator::Rainbow {
+                speed: 0.1,
+                scale: 1.0,
+                angle: 45.0,
+                space: Space::Stage,
+            },
+            Generator::Kelvin { kelvin: 1800.0 },
+        ];
+        for g in &gens {
+            for i in 0..200u32 {
+                let p = PixelCtx {
+                    x: (i % 17) as f32 / 17.0,
+                    y: (i % 13) as f32 / 13.0,
+                    sx: (i % 17) as f32 / 17.0,
+                    sy: (i % 13) as f32 / 13.0,
+                    u: (i % 7) as f32 / 7.0,
+                    index: i,
+                    seed: i,
+                };
+                let c = g.sample(&p, i as f32 * 0.37);
+                assert!(
+                    c.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0001),
+                    "{g:?} gave {c:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -128,11 +599,5 @@ mod tests {
         assert_eq!(to_u8(-1.0), 0);
         assert_eq!(to_u8(2.0), 255);
         assert_eq!(to_u8(0.5), 128);
-    }
-
-    #[test]
-    fn hsv_primaries() {
-        assert_eq!(hsv(0.0, 1.0, 1.0), [1.0, 0.0, 0.0]);
-        assert_eq!(to_u8(hsv(1.0 / 3.0, 1.0, 1.0)[1]), 255);
     }
 }

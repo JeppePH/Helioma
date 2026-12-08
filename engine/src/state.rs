@@ -1,9 +1,9 @@
 //! State that must survive a restart, saved to disk on every change.
 //!
-//! - `state.json`: what the lights are doing (on/off, brightness, pattern). Later: mode, scene, overrides.
+//! - `state.json`: what the lights are doing (on/off, brightness, the scene's layers). Later: mode, overrides.
 //! - `settings.json`: engine settings (network card, project file).
 
-use crate::render::Pattern;
+use crate::render::Scene;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,8 @@ pub struct LightState {
     pub on: bool,
     /// Master brightness, 0..1.
     pub brightness: f32,
-    pub pattern: Pattern,
+    /// The layer stack the lights show.
+    pub scene: Scene,
 }
 
 impl Default for LightState {
@@ -22,7 +23,7 @@ impl Default for LightState {
         Self {
             on: true,
             brightness: 0.5,
-            pattern: Pattern::default(),
+            scene: Scene::warm_white(),
         }
     }
 }
@@ -42,7 +43,7 @@ impl LightState {
 pub struct LightStatePatch {
     pub on: Option<bool>,
     pub brightness: Option<f32>,
-    pub pattern: Option<Pattern>,
+    pub scene: Option<Scene>,
 }
 
 impl LightStatePatch {
@@ -57,8 +58,8 @@ impl LightStatePatch {
                 s.brightness
             };
         }
-        if let Some(p) = self.pattern {
-            s.pattern = p;
+        if let Some(sc) = self.scene {
+            s.scene = sc;
         }
     }
 }
@@ -142,9 +143,7 @@ mod tests {
         let s = LightState {
             on: false,
             brightness: 0.2,
-            pattern: Pattern::Solid {
-                color: [1.0, 0.0, 0.0],
-            },
+            scene: Scene::default(),
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_or_default::<LightState>(&path), s);

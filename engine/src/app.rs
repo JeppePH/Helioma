@@ -15,6 +15,42 @@ use tokio::net::UdpSocket;
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
+/// Copy the output to the preview every this many frames (10 fps at 40 fps).
+const PREVIEW_EVERY: u32 = 4;
+
+/// What the lights show, per fixture, for the UI's map.
+#[derive(Default)]
+pub struct Preview {
+    pub ids: Vec<String>,
+    pub counts: Vec<u32>,
+    pub rgb: Vec<u8>,
+}
+
+impl Preview {
+    fn update(&mut self, frame: &OutputFrame) {
+        if self.ids != frame.fixture_ids || self.counts != frame.preview_counts {
+            self.ids.clone_from(&frame.fixture_ids);
+            self.counts.clone_from(&frame.preview_counts);
+        }
+        self.rgb.clone_from(&frame.preview); // reuses the buffer when the size is unchanged
+    }
+
+    /// Binary form: u32 fixture count, then per fixture u8 id length, id, u32 pixel count;
+    /// then all RGB bytes. Little-endian.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(4 + self.ids.len() * 24 + self.rgb.len());
+        out.extend_from_slice(&(self.ids.len() as u32).to_le_bytes());
+        for (id, n) in self.ids.iter().zip(&self.counts) {
+            let b = &id.as_bytes()[..id.len().min(255)];
+            out.push(b.len() as u8);
+            out.extend_from_slice(b);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        out.extend_from_slice(&self.rgb);
+        out
+    }
+}
+
 /// After a (re)start the output fades in from black over this long.
 pub const FADE_IN: Duration = Duration::from_millis(1500);
 
@@ -44,6 +80,7 @@ pub struct Shared {
     pub net: watch::Sender<NetState>,
     pub discovery: Mutex<Discovery>,
     pub health: Mutex<Option<Health>>,
+    pub preview: Mutex<Preview>,
     pub started: Instant,
     /// Art-Net port used for binding and polling; 6454 except in tests.
     pub artnet_port: u16,
@@ -116,6 +153,7 @@ impl Shared {
             net: watch::Sender::new(net),
             discovery: Mutex::new(Discovery::default()),
             health: Mutex::new(None),
+            preview: Mutex::new(Preview::default()),
             started: Instant::now(),
             artnet_port: opts.artnet_port,
         }))
@@ -216,13 +254,14 @@ fn bind_net(interface: Option<Ipv4Addr>, port: u16) -> anyhow::Result<NetState> 
     })
 }
 
-/// Frame loop: render the current pattern at every pixel, send all universes, keep health stats.
+/// Frame loop: render the current scene at every pixel, send all universes, keep health stats.
 pub async fn run_output(shared: Arc<Shared>) {
     let mut project_rx = shared.project.subscribe();
     let mut identify_rx = shared.identify.subscribe();
     let mut identify: Option<(IdentifyTarget, Instant)> = None;
     let mut id_mask: Option<Vec<bool>> = None;
     let mut id_mask_stale = false;
+    let mut frame_no = 0u32;
     let mut project = project_rx.borrow_and_update().clone();
     let mut frame = OutputFrame::new(&project);
     log_warnings(&frame);
@@ -260,10 +299,6 @@ pub async fn run_output(shared: Arc<Shared>) {
         }
 
         let socket = shared.net.borrow().socket.clone();
-        let (pattern, gain) = {
-            let l = shared.light.borrow();
-            (l.pattern.clone(), l.gain())
-        };
         // Recompute which fixtures to light only when the target or the project changes.
         if identify_rx.has_changed().unwrap_or(false) || id_mask_stale {
             identify = identify_rx.borrow_and_update().clone();
@@ -275,12 +310,20 @@ pub async fn run_output(shared: Arc<Shared>) {
             _ => None,
         };
         let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
-        frame.render(
-            &pattern,
-            start.elapsed().as_secs_f32(),
-            gain * fade,
-            identify_now,
-        );
+        {
+            // Hold the state only while rendering; cloning the scene would allocate every frame.
+            let light = shared.light.borrow();
+            frame.render(
+                &light.scene,
+                start.elapsed().as_secs_f32(),
+                light.gain() * fade,
+                identify_now,
+            );
+        }
+        frame_no = frame_no.wrapping_add(1);
+        if frame_no.is_multiple_of(PREVIEW_EVERY) {
+            shared.preview.lock().unwrap().update(&frame);
+        }
         let report = frame.send(&socket);
         stats.record(
             last_tick.map(|t| now - t),
