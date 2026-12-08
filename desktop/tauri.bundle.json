@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/helioma-engine"],
+    "resources": { "../ui/dist/": "ui/" }
+  }
+}

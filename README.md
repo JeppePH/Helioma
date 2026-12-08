@@ -13,9 +13,27 @@ Design proposal: https://claude.ai/artifact/W8rzaB5x4EDNybbBffnnLy
 | `artnet/` | Art-Net 4 packets (ArtDmx, ArtSync, ArtPoll, ArtPollReply), shared by the engine and the fake node |
 | `tools/fake-node/` | Pretend LightNode for testing without hardware |
 | `ui/` | React + TypeScript UI (Vite): stage, output controls, nodes, health |
-| `desktop/` | (milestone 3) Tauri shell that hosts the UI and supervises the engine |
+| `desktop/` | Tauri desktop app: the window, a tray icon, start at login, and a watchdog that keeps the engine running |
 | `examples/` | Example project files |
 | `docs/` | Design notes |
+
+## Install on the lighting PC
+
+```
+.\build-installer.cmd
+```
+
+builds `desktop\target\release\bundle\nsis\Helioma_0.1.0_x64-setup.exe` (engine, UI and desktop app in one
+installer; installs for the current user, no admin rights). After installing:
+
+- **Helioma** is in the Start menu and starts at login, as an icon in the tray next to the clock.
+- The **engine** is a separate background process that renders and sends Art-Net. The app starts it and checks it
+  every 3 s; if it stops answering for about 9 s, or exits, it is started again. Closing the window only hides it;
+  the lights keep running. Its log is in `%APPDATA%\Helioma\logs` (tray: **Open log folder**).
+- Tray menu: Open Helioma, engine status (fps, pixels), Restart engine, Start at login, **Close Helioma (lights
+  keep running)**, and **Stop engine and close**.
+- For lights after a power cut, the PC must log in by itself (Windows auto-logon, or `netplwiz`) so the tray app
+  starts. The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.
 
 ## Develop on Windows (one command)
 
@@ -26,10 +44,12 @@ cd D:\Helioma
 ```
 
 `dev.cmd` pulls the branch you have checked out, builds the engine, starts it in the background (log in
-`logs\engine.log`), installs UI packages when they changed, and opens the UI dev server in its own window
-(http://localhost:5173, reloads by itself on UI changes). With `-Watch` it checks GitHub every 30 s and, when new
+`logs\engine.log`), installs UI packages when they changed, starts the UI dev server (http://localhost:5173,
+reloads by itself on UI changes) and opens it in the Helioma desktop window (`-Browser` to skip the window; the
+first desktop build takes a few minutes). It closes an installed Helioma first so the two don't fight over the
+engine. With `-Watch` it checks GitHub every 30 s and, when new
 commits arrive, stops the engine, pulls, rebuilds and starts it again. It also restarts the engine if it exits.
-Options: `-Branch main`, `-Interval 60`, `-Project D:\path\project.json`, `-NoPull`.
+Options: `-Branch main`, `-Interval 60`, `-Project D:\path\project.json`, `-NoPull`, `-Browser`.
 
 It uses `npm.cmd` and runs PowerShell with `-ExecutionPolicy Bypass` for this script only, so the system's
 execution policy does not need changing. Local edits are never overwritten: with uncommitted changes it skips the
@@ -229,5 +249,5 @@ cd ui && npm test && npm run build
 - [x] Inputs: weather, sun height, MQTT and HTTP sensors, bindings, slot alternatives
 - [x] Home Assistant over MQTT discovery: light, scene, mode, resume, running sensor
 - [x] Full-scale mapping: zones, multi-select, align/spread, rows of strips, auto-patch, patch overview, CSV/JSON
-- [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
+- [x] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer (built and run on Linux; Windows installer to be tried on the server)
 - [ ] Later: scenes library, colour pipeline and power budget, inputs and modes

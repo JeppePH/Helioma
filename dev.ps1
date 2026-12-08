@@ -7,16 +7,19 @@
   .\dev.cmd                 # pull, build, start engine + UI once (Ctrl+C stops both)
   .\dev.cmd -Watch          # same, then check GitHub every 30 s and restart on new commits
   .\dev.cmd -Branch main    # follow another branch
+  .\dev.cmd -Browser        # use the browser instead of the desktop window
 
   Use dev.cmd rather than dev.ps1: it bypasses the PowerShell execution policy for this script only.
-  The UI opens on http://localhost:5173 and reloads by itself when its files change.
+  The UI opens in the Helioma desktop window (Tauri), showing the Vite dev server on http://localhost:5173, so
+  it reloads by itself when its files change. The first desktop build takes a few minutes.
 #>
 param(
     [string]$Branch = "",
     [switch]$Watch,
     [int]$Interval = 30,
     [string]$Project = "",
-    [switch]$NoPull
+    [switch]$NoPull,
+    [switch]$Browser
 )
 
 # Not "Stop": git and cargo write progress to stderr, which Windows PowerShell 5.1 would treat as an error.
@@ -136,19 +139,51 @@ function Stop-Ui {
     }
 }
 
+$script:desktop = $null
+
+function Stop-Desktop {
+    if ($script:desktop -and -not $script:desktop.HasExited) {
+        Stop-Process -Id $script:desktop.Id -Force -ErrorAction SilentlyContinue
+    }
+    # Also an installed Helioma: its watchdog would start its own engine while this one rebuilds.
+    $others = Get-Process helioma-desktop, Helioma -ErrorAction SilentlyContinue
+    if ($others) {
+        Say "Closing the running Helioma app so it doesn't fight this dev engine"
+        $others | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Start-Desktop {
+    if ($Browser) {
+        Say "Open http://localhost:5173 in your browser"
+        return
+    }
+    Say "Building the desktop app (the first time takes a few minutes)"
+    cargo build --manifest-path desktop\Cargo.toml | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Say "Desktop app build failed; use http://localhost:5173 in a browser meanwhile"
+        return
+    }
+    $exe = Join-Path $PSScriptRoot "desktop\target\debug\helioma-desktop.exe"
+    $script:desktop = Start-Process $exe -ArgumentList "--dev" -PassThru
+    Say "Desktop window started (closing it hides it in the tray; the tray menu closes it)"
+}
+
 function Restart-All {
+    Stop-Desktop
     Stop-Engine
     Pull
     Build
     Start-Engine
     if (Install-Ui) { Stop-Ui }
     Start-Ui
+    Start-Desktop
 }
 
 try {
     Restart-All
     if (-not $Watch) {
-        Say "Running. Press Ctrl+C to stop the engine (close the UI window to stop the UI)."
+        Say "Running. Press Ctrl+C to stop the engine and the desktop window."
         while (-not $script:engine.HasExited) { Start-Sleep 1 }
         Report-Exit
         return
@@ -175,5 +210,6 @@ try {
         }
     }
 } finally {
+    Stop-Desktop
     Stop-Engine
 }

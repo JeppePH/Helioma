@@ -1,5 +1,7 @@
 [workspace]
 members = ["artnet", "engine", "tools/fake-node"]
+# The desktop app is its own workspace (Tauri needs WebView libraries the engine does not).
+exclude = ["desktop"]
 resolver = "2"
 
 # The engine renders every pixel 40 times a second; unoptimised builds are too slow for
