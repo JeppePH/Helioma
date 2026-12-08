@@ -322,6 +322,7 @@ impl OutputFrame {
         for (i, p) in self.pixels.iter().enumerate() {
             let s = scale[p.node as usize];
             let mut rgb = [0u8; 3];
+            #[allow(clippy::needless_range_loop)]
             for k in 0..3 {
                 let v = self.lin[i][k] * s * 255.0;
                 if self.dither && v > 0.0 && v < 254.5 {
