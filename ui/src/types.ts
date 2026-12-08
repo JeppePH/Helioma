@@ -1,10 +1,13 @@
-// Mirrors engine/src/model/mod.rs
-export interface Project {
+// Mirrors the engine's JSON (engine/src/model, state.rs, health.rs, discovery.rs, net.rs).
+
+export interface Node {
+  id: string;
   name: string;
-  stage: { width: number; height: number };
-  fps: number;
-  nodes: { id: string; name: string; ip: string; universes_per_output: number; first_universe: number }[];
-  fixtures: Fixture[];
+  ip: string;
+  universes_per_output: number;
+  first_universe: number;
+  sync: boolean;
+  port?: number;
 }
 
 export interface Fixture {
@@ -13,4 +16,87 @@ export interface Fixture {
   points: [number, number][];
   pixel_count: number;
   patch: { node: string; output: number; start_pixel?: number };
+}
+
+export interface Project {
+  version: number;
+  name: string;
+  stage: { width: number; height: number };
+  fps: number;
+  nodes: Node[];
+  fixtures: Fixture[];
+}
+
+export type Rgb = [number, number, number];
+
+export type Pattern =
+  | { kind: "rainbow"; speed: number; scale: number }
+  | { kind: "solid"; color: Rgb }
+  | { kind: "chase"; color: Rgb; speed: number; width: number };
+
+export interface LightState {
+  on: boolean;
+  brightness: number;
+  pattern: Pattern;
+}
+
+export interface NodeHealth {
+  id: string;
+  name: string;
+  ip: string;
+  sync: boolean;
+  universes: number;
+  packets: number;
+  errors: number;
+  last_error: string | null;
+  online: boolean | null;
+  seconds_since_reply: number | null;
+}
+
+export interface Health {
+  version: string;
+  uptime_s: number;
+  fps_target: number;
+  fps: number;
+  frame_time_ms_avg: number;
+  frame_time_ms_max: number;
+  jitter_ms: number;
+  late_frames: number;
+  packets_per_second: number;
+  errors: number;
+  late_frames_total: number;
+  send_errors_total: number;
+  memory_mb: number | null;
+  pixels: number;
+  universes: number;
+  nodes: NodeHealth[];
+  network: { interface: string | null; local: string; poll_broadcast: string; warning: string | null };
+  warnings: string[];
+}
+
+export interface NetInterface {
+  name: string;
+  ip: string;
+  netmask: string;
+  broadcast: string;
+  loopback: boolean;
+}
+
+export interface Settings {
+  interface: string | null;
+  project_path: string | null;
+}
+
+export interface DiscoveredNode {
+  ip: string;
+  short_name: string;
+  long_name: string;
+  mac: string;
+  firmware: number;
+  universes: number[];
+  online: boolean;
+  seconds_since_reply: number;
+  project_node: string | null;
+  suggested_first_universe: number;
+  suggested_universes_per_output: number;
 }

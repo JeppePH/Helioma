@@ -9,42 +9,68 @@ Design proposal: https://claude.ai/artifact/W8rzaB5x4EDNybbBffnnLy
 
 | Folder | What |
 | --- | --- |
-| `engine/` | Rust engine: project model, renderer, per-pixel sampler, Art-Net output, HTTP API on :8080 |
-| `ui/` | React + TypeScript UI (Vite). Shows the stage and patch; will become the map editor |
-| `desktop/` | (next) Tauri shell that bundles the UI and starts/monitors the engine |
+| `engine/` | Rust engine: project model, per-pixel sampler, Art-Net output, ArtPoll discovery, health, HTTP API on :8080 |
+| `artnet/` | Art-Net 4 packets (ArtDmx, ArtSync, ArtPoll, ArtPollReply), shared by the engine and the fake node |
+| `tools/fake-node/` | Pretend LightNode for testing without hardware |
+| `ui/` | React + TypeScript UI (Vite): stage, output controls, nodes, health |
+| `desktop/` | (milestone 3) Tauri shell that hosts the UI and supervises the engine |
 | `examples/` | Example project files |
 | `docs/` | Design notes |
 
-## Run it (milestone 1: lights on)
+## Run it
 
 Needs Rust (https://rustup.rs) and Node.js 20+.
 
 ```
-# 1. Edit examples/demo-project.json: set your LightNode IP and outputs
+# Real nodes: edit examples/demo-project.json (node IP, universes per output), then
 cargo run -p helioma-engine -- examples/demo-project.json
 
-# 2. In another terminal
+# No hardware: a fake LightNode on this PC (port 6455) and a project that points at it
+cargo run -p helioma-fake-node
+cargo run -p helioma-engine -- examples/fake-node-project.json
+
+# UI, in another terminal
 cd ui
 npm install
 npm run dev        # open the URL it prints
 ```
 
-The engine sends a moving rainbow at 40 fps as ArtDmx, followed by ArtSync, unicast to each node.
-Your PC needs an address on the node network (default LightNode network is 2.0.0.x / 255.0.0.0).
+The project path you pass is remembered, so later starts need no argument. State (on/off, brightness, test
+pattern) and settings (network card) are saved on every change in `%APPDATA%\Helioma` (`--data-dir` to change),
+and restored after a restart, with a 1.5 s fade back in.
+
+Your PC needs an address on the node network (LightNodes default to 2.0.0.x / 255.0.0.0). Pick that card under
+**Nodes > Network card** so ArtPoll goes out on it.
+
+### ArtSync
+
+Off by default for every node: the LightNode runs in timed mode and shows the latest frame at its own rate. Tick
+**ArtSync** for a node only when its DIP switches put it in Sync mode; Helioma then sends ArtSync after each frame.
+
+## HTTP API
+
+| Route | What |
+| --- | --- |
+| `GET /api/health` | Frame rate, frame time, jitter, dropped frames, memory, uptime, per-node status, warnings |
+| `GET /api/project` | The loaded project |
+| `GET/PUT /api/state` | On/off, brightness (0-1), test pattern; PUT takes any subset and saves at once |
+| `GET /api/interfaces` | IPv4 network cards |
+| `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards |
+| `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
+| `POST /api/nodes`, `PATCH /api/nodes/{id}` | Add a node, or change its name, ArtSync, universes per output, first universe |
 
 ## Tests
 
 ```
-cargo test
+cargo test            # includes an end-to-end run against fake nodes on 127.0.0.1 and 127.0.0.2
+cd ui && npm run build
 ```
 
 ## Status
 
-- [x] Art-Net encoder (ArtDmx, ArtSync, ArtPoll) with tests
-- [x] Project model: nodes, polyline fixtures, patch (node, output, start pixel)
-- [x] Frame loop: generator sampled per pixel, packed into 170-pixel universes per LightNode output
-- [x] HTTP API: /api/health, /api/project
-- [x] UI: draws the mapped pixels and the patch table
-- [ ] Tauri desktop shell + engine watchdog / Windows service
-- [ ] Map editor (draw, move, duplicate, auto-patch), ArtPoll discovery
-- [ ] Layer stack, scenes, inputs (time, sun, weather, MQTT), Home Assistant
+- [x] Milestone 0: Art-Net output of a test pattern, map view
+- [x] Milestone 1: ArtPoll discovery, network card picker, fake node, health panel, state restored after restart,
+  ArtSync per node (default off)
+- [ ] Milestone 2: map editor (draw, arrays, snapping, auto-patch, identify), draft/Save and live-edit mode
+- [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
+- [ ] Later: layers and scenes, colour pipeline and power budget, inputs and modes, Home Assistant
