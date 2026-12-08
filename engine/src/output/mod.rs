@@ -147,6 +147,8 @@ impl OutputFrame {
                             0.0
                         },
                         index: i as u32,
+                        cx: p[0],
+                        cy: p[1],
                     },
                 });
             }

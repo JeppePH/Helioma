@@ -28,6 +28,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/project/check", post(check_project))
         .route("/api/identify", post(identify))
         .route("/api/preview", get(preview))
+        .route("/api/content", post(content))
         .route("/api/node-tools/{ip}/locate", post(node_locate))
         .route("/api/node-tools/{ip}/rename", post(node_rename))
         .route("/api/state", get(get_state).put(put_state))
@@ -162,6 +163,38 @@ async fn put_project(State(s): S, Query(q): Query<SaveQuery>, Json(p): Json<Proj
 /// What the lights show now, per fixture (see `Preview::encode`), for the map.
 async fn preview(State(s): S) -> Response {
     let body = s.preview.lock().unwrap().encode();
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+        body,
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct ContentRequest {
+    /// The scene to draw (the UI's draft); the scene on the lights when left out.
+    scene: Option<crate::render::Scene>,
+    #[serde(default = "default_cols")]
+    cols: u32,
+}
+
+fn default_cols() -> u32 {
+    160
+}
+
+/// An image of the stage content, drawn under the LEDs on the map.
+async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
+    let scene = req.scene.unwrap_or_else(|| s.light.borrow().scene.clone());
+    let stage = {
+        let p = s.project.borrow();
+        (p.stage.width, p.stage.height)
+    };
+    let t = s.started.elapsed().as_secs_f32();
+    let body = tokio::task::spawn_blocking(move || {
+        crate::render::content_image(&scene, stage, req.cols, t)
+    })
+    .await
+    .unwrap_or_default();
     (
         [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
         body,
