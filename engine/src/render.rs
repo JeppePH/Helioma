@@ -145,6 +145,9 @@ pub struct Layer {
     /// Only pixels on fixtures in these zones see the layer. Empty: every pixel.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub zones: Vec<String>,
+    /// Settings of this layer that follow a signal (sun height, time of day, weather, a sensor).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub follow: Vec<crate::signals::Follow>,
 }
 
 impl Default for Layer {
@@ -158,6 +161,7 @@ impl Default for Layer {
             opacity: 1.0,
             area: None,
             zones: vec![],
+            follow: vec![],
         }
     }
 }

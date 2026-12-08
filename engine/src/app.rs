@@ -237,7 +237,7 @@ pub enum ProjectError {
 fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
-            let p: Project = serde_json::from_str(&text)
+            let mut p: Project = serde_json::from_str(&text)
                 .map_err(|e| anyhow::anyhow!("project {} is not valid: {e}", path.display()))?;
             if p.version > crate::model::PROJECT_VERSION {
                 anyhow::bail!(
@@ -247,6 +247,7 @@ fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
                     crate::model::PROJECT_VERSION
                 );
             }
+            crate::signals::migrate_layer_bindings(&mut p);
             // Keep running with what can be sent; the problems show up as patch warnings.
             if let Err(errors) = p.validate() {
                 for e in errors {
@@ -535,14 +536,18 @@ pub fn shown_scene(
     signals: &crate::signals::Signals,
 ) -> Scene {
     let base = light.resolve(project);
-    crate::signals::bound_scene(
+    let now = chrono::Utc::now().timestamp();
+    let bound = crate::signals::bound_scene(
         base,
         light.scene_id.as_deref(),
         &project.bindings,
         signals,
-        chrono::Utc::now().timestamp(),
-    )
-    .unwrap_or_else(|| base.clone())
+        now,
+    );
+    let scene = bound.as_ref().unwrap_or(base);
+    crate::signals::followed_scene(scene, signals, now)
+        .or(bound)
+        .unwrap_or_else(|| base.clone())
 }
 
 /// Scheduler: once a second (and whenever the state or project changes), end an expired manual
@@ -552,7 +557,11 @@ pub async fn run_scheduler(shared: Arc<Shared>) {
     let mut project_rx = shared.project.subscribe();
     let mut applied: Option<(String, usize, chrono::NaiveDateTime)> = None;
     loop {
-        schedule_tick(&shared, chrono::Local::now(), &mut applied);
+        let tz = crate::schedule::site_tz(&shared.project.borrow());
+        match tz {
+            Some(tz) => schedule_tick(&shared, chrono::Utc::now().with_timezone(&tz), &mut applied),
+            None => schedule_tick(&shared, chrono::Local::now(), &mut applied),
+        }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
             _ = light_rx.changed() => {}

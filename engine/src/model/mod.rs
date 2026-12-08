@@ -30,6 +30,10 @@ pub struct Project {
     /// Location for sun times.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<Site>,
+    /// IANA time zone of the site, e.g. `Europe/Copenhagen`, for clock slots and sun times.
+    /// None: the engine computer's zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
     /// How long a manual scene change holds before the mode takes over again. 0: until resumed.
     #[serde(default = "default_override_minutes")]
     pub override_minutes: u32,
@@ -170,6 +174,13 @@ impl Project {
                 ));
             }
         }
+        if let Some(tz) = &self.timezone {
+            if tz.parse::<chrono_tz::Tz>().is_err() {
+                errors.push(format!(
+                    "time zone '{tz}' is not known (use a name like Europe/Copenhagen)"
+                ));
+            }
+        }
         let mut sids = std::collections::HashSet::new();
         for sc in &self.scenes {
             if sc.id.is_empty() || !sids.insert(sc.id.as_str()) {
@@ -276,6 +287,7 @@ impl Project {
             scenes: vec![],
             modes: vec![],
             site: None,
+            timezone: None,
             override_minutes: default_override_minutes(),
             weather: false,
             sensors: vec![],

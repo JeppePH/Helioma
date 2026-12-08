@@ -239,6 +239,7 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
         brightness,
         fade: 10.0,
         instead: None,
+        days: vec![],
     };
     let mut project = Project::empty();
     project.scenes = vec![saved("day"), saved("night"), saved("party")];

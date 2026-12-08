@@ -23,6 +23,21 @@ pub struct Site {
     pub longitude: f64,
 }
 
+/// The site's time zone, when the project names a valid one.
+pub fn site_tz(project: &crate::model::Project) -> Option<chrono_tz::Tz> {
+    project.timezone.as_deref()?.parse().ok()
+}
+
+/// Hours since local midnight (7.5 = 07:30) in the site's time zone.
+pub fn local_hours(project: &crate::model::Project, now: DateTime<Utc>) -> f64 {
+    use chrono::Timelike;
+    let t = match site_tz(project) {
+        Some(tz) => now.with_timezone(&tz).time(),
+        None => now.with_timezone(&chrono::Local).time(),
+    };
+    t.num_seconds_from_midnight() as f64 / 3600.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Mode {
     pub id: String,
@@ -45,6 +60,19 @@ pub struct Slot {
     /// Show another scene while a signal is above or below a value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instead: Option<crate::signals::Instead>,
+    /// Days the slot starts on, 1 = Monday to 7 = Sunday. Empty: every day.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<u8>,
+}
+
+impl Slot {
+    pub fn runs_on(&self, date: NaiveDate) -> bool {
+        use chrono::Datelike;
+        self.days.is_empty()
+            || self
+                .days
+                .contains(&(date.weekday().number_from_monday() as u8))
+    }
 }
 
 impl Slot {
@@ -119,8 +147,13 @@ pub fn active_slot<Tz: TimeZone>(
 ) -> Option<Active> {
     let today = now.date();
     let mut starts: Vec<(NaiveDateTime, usize)> = Vec::new();
-    for day in [today.pred_opt()?, today, today.succ_opt()?] {
+    // A week back, so slots for some days only still find the last one that started.
+    for back in (-1i64..=7).rev() {
+        let day = today - Duration::days(back);
         for (i, s) in mode.slots.iter().enumerate() {
+            if !s.runs_on(day) {
+                continue;
+            }
             if let Some(t) = s.start.on(day, site, tz) {
                 starts.push((t, i));
             }
@@ -190,6 +223,7 @@ mod tests {
             brightness: None,
             fade: 30.0,
             instead: None,
+            days: vec![],
         };
         Mode {
             id: "home".into(),
@@ -218,6 +252,30 @@ mod tests {
             .unwrap()
             .and_hms_opt(h, m, 0)
             .unwrap()
+    }
+
+    #[test]
+    fn weekend_slots_start_only_at_weekends() {
+        let tz = FixedOffset::east_opt(3600).unwrap();
+        let mut m = mode();
+        // Weekends: a late start at 09:00 instead of 07:00.
+        m.slots[0].days = vec![1, 2, 3, 4, 5];
+        let mut late = m.slots[0].clone();
+        late.start = Start::Clock { minute: 9 * 60 };
+        late.scene = "lazy".into();
+        late.days = vec![6, 7];
+        m.slots.push(late);
+        let at = |d, h| {
+            NaiveDate::from_ymd_opt(2026, 12, d)
+                .unwrap()
+                .and_hms_opt(h, 0, 0)
+                .unwrap()
+        };
+        // 2026-12-12 is a Saturday: 08:00 is still the night before, 10:00 the lazy slot.
+        assert_ne!(active_slot(&m, Some(CPH), at(12, 8), &tz).unwrap().slot, 0);
+        assert_eq!(active_slot(&m, Some(CPH), at(12, 10), &tz).unwrap().slot, 3);
+        // Tuesday 08:00: the weekday slot.
+        assert_eq!(active_slot(&m, Some(CPH), at(8, 8), &tz).unwrap().slot, 0);
     }
 
     #[test]

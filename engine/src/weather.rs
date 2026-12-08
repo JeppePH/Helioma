@@ -151,6 +151,15 @@ async fn fetch(
 /// The sun's height above the horizon (degrees) once a minute, as `sun.elevation`.
 pub async fn run_sun(shared: Arc<Shared>) {
     loop {
+        // Time of day as hours (7.5 = 07:30) in the site's time zone, for layers that follow it.
+        let hours = crate::schedule::local_hours(&shared.project.borrow(), chrono::Utc::now());
+        set_signal(
+            &shared,
+            "time.hour",
+            (hours * 100.0).round() / 100.0,
+            "clock",
+            Some("h"),
+        );
         let site = shared.project.borrow().site;
         if let Some(s) = site {
             let e = crate::sun::elevation(chrono::Utc::now(), s.latitude, s.longitude);
