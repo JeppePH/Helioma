@@ -26,14 +26,14 @@ Design proposal: https://claude.ai/artifact/W8rzaB5x4EDNybbBffnnLy
 builds `desktop\target\release\bundle\nsis\Helioma_0.1.0_x64-setup.exe` (engine, UI and desktop app in one
 installer; installs for the current user, no admin rights). After installing:
 
-- **Helioma** is in the Start menu and starts at login, as an icon in the tray next to the clock.
+- Start **Helioma** from the Start menu. It keeps running as an icon in the tray next to the clock. **Start at login**
+  is an option in the tray menu, off by default.
 - The **engine** is a separate background process that renders and sends Art-Net. The app starts it and checks it
   every 3 s; if it stops answering for about 9 s, or exits, it is started again. Closing the window only hides it;
   the lights keep running. Its log is in `%APPDATA%\Helioma\logs` (tray: **Open log folder**).
 - Tray menu: Open Helioma, engine status (fps, pixels), Restart engine, Start at login, **Close Helioma (lights
   keep running)**, and **Stop engine and close**.
-- For lights after a power cut, the PC must log in by itself (Windows auto-logon, or `netplwiz`) so the tray app
-  starts. The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.
+- After a restart of the PC, start Helioma again (or tick **Start at login**). The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.
 
 ## Develop on Windows (one command)
 

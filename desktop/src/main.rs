@@ -254,13 +254,7 @@ fn main() {
             });
             app.manage(engine.clone());
 
-            // Start at login: on the first run, then as the tray's check box says.
-            let marker = data_dir().join("desktop-first-run-done");
-            if !opts.dev && !marker.exists() {
-                let _ = app.autolaunch().enable();
-                let _ = std::fs::create_dir_all(data_dir());
-                let _ = std::fs::write(&marker, "");
-            }
+            // Start at login is off until switched on in the tray menu (Jay: Helioma is started by hand).
 
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
