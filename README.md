@@ -65,20 +65,42 @@ Your PC needs an address on the node network (LightNodes default to 2.0.0.x / 25
 Off by default for every node: the LightNode runs in timed mode and shows the latest frame at its own rate. Tick
 **ArtSync** for a node only when its DIP switches put it in Sync mode; Helioma then sends ArtSync after each frame.
 
-## Nodes and fixtures
+## Workspaces
 
-- **Nodes**: add by IP (any network, e.g. 192.168.1.x), or from the list of nodes that answered ArtPoll. Set
-  universes per output and first universe to match the node's own settings; Helioma warns when the universes the
-  node reports differ, with a button to use the node's values. **Node tools**: what the node reports (name, status,
-  firmware, MAC, universes), open its web page, light all its fixtures, flash its status LED (ArtAddress locate), and
-  rename it (ArtAddress; universes are never changed).
-- **Fixtures**: **+ Fixture** on a node output opens templates: LED strips (30 to 144 LEDs/m), matrices (8x8, 16x16,
-  32x8, any size, zig-zag or not, wired in rows or columns, any start corner, rotation) and rings. Strips can also be
-  drawn on the map. New fixtures continue after the last one on that output. Each fixture has a colour order (keep
-  RGB if the node reorders colours itself) and an LED type label. Select a fixture to edit it, drag it on the map, or
-  **Identify** it on the real LEDs.
-- **Save and live edit**: edits stay in a draft until **Save** (Ctrl+S). With **Live edit** on, every change goes
-  to the lights at once; leaving it with unsaved changes asks to save or revert.
+The UI has three workspaces, picked at the top: **Map**, **Create** and **Live**. The map always shows the real
+colours the engine sends (polled from `/api/preview`).
+
+### Map: nodes, outputs and fixtures
+
+- **Left: outputs tree.** **+ Node** lists the nodes that answered ArtPoll (one click adds one with its own universe
+  settings) or adds one by IP. Each node lists its 8 outputs with a fill bar (pixels used of the output's
+  capacity) and the fixtures on it. Click an output to make new fixtures go there.
+- **Draw tools** (toolbar or keys): **S** strip (click points, snaps to 5 cm and to other strips' ends, Shift for 45
+  degrees, double-click or Enter to finish), **M** matrix, **O** ring, **V** select. The tool options bar sets LEDs/m
+  and matrix/ring sizes. A new fixture is patched to the active output and continues after the last pixel on it.
+  The draw label turns red when the strip has more pixels than the output has room for.
+- **Select** a fixture to drag it, nudge it with the arrow keys, **R** reverse it, Ctrl+D duplicate, Del delete.
+  With **Identify on select** on, the selected fixture lights white on the real LEDs for 15 s.
+- **Inspector** (right): patch, start pixel, **Pack output** (close gaps), pixel count, colour order, LED type and
+  the shape settings. For a node: universes, ArtSync, a fix button when the node reports other universes, light its
+  fixtures, flash its LED, rename it, open its web page.
+- Undo/redo (Ctrl+Z / Ctrl+Y) for every edit. Fixtures not yet on the lights are drawn grey.
+
+### Create: layers and generators
+
+A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max) and an
+opacity. Generators: solid colour, white by colour temperature (Kelvin), gradient, rainbow, noise (clouds), chase,
+sparkle, fire and breathe. Gradients, noise and chase can run along each fixture or across the whole stage.
+
+### Live
+
+On/off, brightness, and one-click looks (warm white, daylight, candle, clouds, fire, rainbow, sunset), plus the
+engine's health.
+
+### Save and live edit
+
+Map and scene edits stay in a draft until **Save** (Ctrl+S). With **Live** on, every change goes to the lights at
+once; turning it off with unsaved changes asks to save or revert. ArtSync is per node and off by default.
 
 ## HTTP API
 
@@ -92,7 +114,8 @@ Off by default for every node: the LightNode runs in timed mode and shows the la
 | `POST /api/identify` | `{"fixture": "strip1"}` or `{"node": "node1"}`, optional `"seconds"`: light it white, everything else dark |
 | `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
-| `GET/PUT /api/state` | On/off, brightness (0-1), test pattern; PUT takes any subset and saves at once |
+| `GET/PUT /api/state` | On/off, brightness (0-1), scene (layers); PUT takes any subset and saves at once |
+| `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |
 | `GET /api/interfaces` | IPv4 network cards |
 | `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards |
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
@@ -110,7 +133,8 @@ cd ui && npm test && npm run build
 - [x] Milestone 1: ArtPoll discovery, network card picker, fake node, health panel, state restored after restart,
   ArtSync per node (default off)
 - [~] Milestone 2: nodes by IP with node tools, fixtures (strip, matrix, ring) per output, draw/move/reshape on the
-  map, identify, Save and live edit
-  (next: arrays, floorplan, snapping to strip ends, walk pixels, undo)
+  map with snapping, identify, undo, Save and live edit, live colours on the map
+  (next: arrays, floorplan image, walk pixels)
+- [~] Layers and generators with blend modes and opacity (next: saved scenes, modes and scheduler)
 - [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
-- [ ] Later: layers and scenes, colour pipeline and power budget, inputs and modes, Home Assistant
+- [ ] Later: scenes library, colour pipeline and power budget, inputs and modes, Home Assistant

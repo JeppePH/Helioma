@@ -1,160 +1,171 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, usePoll } from "./api";
-import type { Health, LightState, Project } from "./types";
-import { type DrawRequest, StageView } from "./StageView";
-import { OutputPanel } from "./OutputPanel";
-import { NodesPanel, Dot } from "./NodesPanel";
+import { CreateWorkspace } from "./create/CreateWorkspace";
 import { HealthPanel } from "./HealthPanel";
-import { FixturesPanel } from "./FixturesPanel";
-import { addFixture, moveFixture, pixelsForLength, polylineLength, removeFixture } from "./edit";
-import type { ColorOrder } from "./types";
+import { useHistory } from "./history";
+import { LiveWorkspace } from "./LiveWorkspace";
+import { MapWorkspace } from "./map/MapWorkspace";
+import { usePreview } from "./preview";
+import type { Health, LightState, Project, Scene } from "./types";
+import { Dot } from "./ui";
 
-type Tab = "fixtures" | "nodes" | "output" | "health";
+type Workspace = "map" | "create" | "live";
 interface Check {
   errors: string[];
   warnings: string[];
 }
 
-const same = (a: Project | null, b: Project | null) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const EMPTY: Project = { version: 1, name: "", stage: { width: 500, height: 300 }, fps: 40, nodes: [], fixtures: [] };
 
 export function App() {
-  const [saved, setSaved] = useState<Project | null>(null);
-  const [draft, setDraft] = useState<Project | null>(null);
-  const [liveEdit, setLiveEdit] = useState(false);
-  const [askLeave, setAskLeave] = useState(false);
-  const [check, setCheck] = useState<Check>({ errors: [], warnings: [] });
+  const project = useHistory<Project>(EMPTY);
+  const scene = useHistory<Scene>({ layers: [] });
+  const [saved, setSaved] = useState<{ project: Project; scene: Scene } | null>(null);
   const [light, setLight] = useState<LightState | null>(null);
+  const [live, setLive] = useState(() => localStorage.getItem("liveEdit") === "1");
+  const [ws, setWs] = useState<Workspace>(() => (localStorage.getItem("workspace") as Workspace) || "map");
+  const [check, setCheck] = useState<Check>({ errors: [], warnings: [] });
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("fixtures");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [draw, setDraw] = useState<DrawRequest | null>(null);
+  const [showHealth, setShowHealth] = useState(false);
+  const [askLeave, setAskLeave] = useState(false);
   const health = usePoll<Health>("/api/health", 1000);
-  const dirty = !same(draft, saved);
+  const preview = usePreview(true);
+
+  useEffect(() => localStorage.setItem("liveEdit", live ? "1" : "0"), [live]);
+  useEffect(() => localStorage.setItem("workspace", ws), [ws]);
 
   useEffect(() => {
     Promise.all([api.get<Project>("/api/project/saved"), api.get<LightState>("/api/state")])
       .then(([p, s]) => {
-        setSaved(p);
-        setDraft(p);
+        project.reset(p);
+        scene.reset(s.scene);
+        setSaved({ project: p, scene: s.scene });
         setLight(s);
       })
-      .catch((e: unknown) => setError(message(e)));
+      .catch((e: unknown) => setError(`Engine not reachable: ${message(e)}`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Check the draft, and in live-edit mode send it to the lights, shortly after each change.
+  const projectDirty = saved !== null && !same(project.value, saved.project);
+  const sceneDirty = saved !== null && !same(scene.value, saved.scene);
+  const dirty = projectDirty || sceneDirty;
+
+  // What the lights run now: the draft in live mode, else the saved project.
+  const onLights = live ? project.value : saved?.project;
+  const pending = useMemo(() => {
+    const out = new Set<string>();
+    const liveById = new Map((onLights?.fixtures ?? []).map((f) => [f.id, JSON.stringify(f)]));
+    for (const f of project.value.fixtures) if (liveById.get(f.id) !== JSON.stringify(f)) out.add(f.id);
+    return out;
+  }, [project.value, onLights]);
+
+  // Check the draft, and in live mode send it, shortly after each change.
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!draft) return;
+    if (!saved) return;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      api.post<Check>("/api/project/check", draft).then(setCheck).catch(() => undefined);
-      if (liveEdit) api.put("/api/project?save=false", draft).catch((e: unknown) => setError(message(e)));
-    }, 120);
-  }, [draft, liveEdit]);
+      api.post<Check>("/api/project/check", project.value).then(setCheck).catch(() => undefined);
+      if (live) {
+        if (projectDirty) api.put("/api/project?save=false", project.value).catch((e: unknown) => setError(message(e)));
+        api.put("/api/state", { scene: scene.value }).catch((e: unknown) => setError(message(e)));
+      }
+    }, 80);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.value, scene.value, live]);
 
-  const save = useCallback(() => {
-    if (!draft) return;
-    api
-      .put("/api/project", draft)
-      .then(() => {
-        setSaved(draft);
-        setError(null);
-        setAskLeave(false);
-      })
-      .catch((e: unknown) => setError(message(e)));
-  }, [draft]);
+  const save = useCallback(async () => {
+    if (!saved) return;
+    try {
+      if (projectDirty || live) await api.put("/api/project", project.value);
+      if (sceneDirty) await api.put("/api/state", { scene: scene.value });
+      setSaved({ project: project.value, scene: scene.value });
+      setError(null);
+      setAskLeave(false);
+    } catch (e) {
+      setError(message(e));
+    }
+  }, [saved, projectDirty, sceneDirty, live, project.value, scene.value]);
 
-  const revert = () => {
-    setDraft(saved);
-    setSelected(null);
+  const revert = async () => {
+    if (!saved) return;
+    project.reset(saved.project);
+    scene.reset(saved.scene);
     setAskLeave(false);
-    api.post("/api/project/revert", {}).catch(() => undefined);
+    await api.post("/api/project/revert", {}).catch(() => undefined);
+    if (sceneDirty) await api.put("/api/state", { scene: saved.scene }).catch(() => undefined);
   };
 
   const toggleLive = () => {
-    if (liveEdit && dirty) setAskLeave(true);
-    else setLiveEdit(!liveEdit);
+    if (live && dirty) setAskLeave(true);
+    else setLive(!live);
+  };
+
+  const setLightNow = (patch: Partial<LightState>) => {
+    if (!light) return;
+    setLight({ ...light, ...patch });
+    api
+      .put<LightState>("/api/state", patch)
+      .then((s) => {
+        setLight(s);
+        if (patch.scene) {
+          scene.reset(s.scene);
+          setSaved((v) => (v ? { ...v, scene: s.scene } : v));
+        }
+      })
+      .catch((e: unknown) => setError(message(e)));
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
-      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        save();
-      } else if (!typing && e.key === "Delete" && selected && draft) {
-        setDraft(removeFixture(draft, selected));
-        setSelected(null);
+        void save();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [save, selected, draft]);
+  }, [save]);
 
-  const startDraw = ({
-    node,
-    output,
-    ledsPerM,
-    name,
-    ledType,
-    colorOrder,
-  }: {
-    node: string;
-    output: number;
-    ledsPerM: number;
-    name: string;
-    ledType: string;
-    colorOrder: ColorOrder;
-  }) =>
-    setDraw({
-      label: `New strip on ${draft?.nodes.find((n) => n.id === node)?.name ?? node} output ${output}`,
-      onCancel: () => setDraw(null),
-      onDone: (points) => {
-        setDraw(null);
-        setDraft((d) => {
-          if (!d) return d;
-          const { project, id } = addFixture(d, {
-            name,
-            led_type: ledType,
-            color_order: colorOrder,
-            node,
-            output,
-            pixel_count: pixelsForLength(polylineLength(points), ledsPerM),
-            points,
-          });
-          setSelected(id);
-          return project;
-        });
-      },
-    });
-
-  const identify = (id: string | null) =>
-    api.post("/api/identify", { fixture: id, seconds: 10 }).catch((e: unknown) => setError(message(e)));
-
-  const offline = health.error !== null && health.data === null;
-  const nodesOnline = health.data?.nodes.filter((n) => n.online).length ?? 0;
+  const h = health.data;
+  const offline = health.error !== null && h === null;
+  const nodesOnline = h?.nodes.filter((n) => n.online).length ?? 0;
+  const problems = (h?.warnings.length ?? 0) + (h && h.fps < h.fps_target * 0.95 ? 1 : 0);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-      <header style={{ padding: "8px 16px", borderBottom: "1px solid #333", display: "flex", gap: 12, alignItems: "center" }}>
-        <strong>Helioma</strong>
-        {draft && <span style={{ opacity: 0.6 }}>{draft.name}</span>}
-        <button onClick={save} disabled={!dirty} title="Ctrl+S">
-          Save
-        </button>
-        <button onClick={revert} disabled={!dirty}>
-          Revert
-        </button>
-        <label style={{ fontSize: 13 }} title="Send every change to the lights at once (Save still writes it to disk)">
-          <input type="checkbox" checked={liveEdit} onChange={toggleLive} /> Live edit
-        </label>
-        {dirty && <span style={{ fontSize: 12, color: "#fc6" }}>{liveEdit ? "Unsaved, shown on the lights" : "Unsaved, lights unchanged"}</span>}
-        <span style={{ marginLeft: "auto", fontSize: 13 }}>
-          {health.data ? (
+    <div className="app">
+      <header className="topbar">
+        <span className="brand">Helioma</span>
+        <div className="tabs">
+          {(["map", "create", "live"] as const).map((w) => (
+            <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
+              {w === "map" ? "Map" : w === "create" ? "Create" : "Live"}
+            </button>
+          ))}
+        </div>
+        {ws !== "live" && (
+          <>
+            <button className="primary" onClick={() => void save()} disabled={!dirty} title="Ctrl+S">
+              Save
+            </button>
+            <button onClick={() => void revert()} disabled={!dirty}>
+              Revert
+            </button>
+            <label className="switch" title="Send every change to the lights as you make it">
+              <input type="checkbox" checked={live} onChange={toggleLive} />
+              Live
+            </label>
+            {dirty && <span className="small warn">{live ? "Unsaved, on the lights" : "Unsaved changes"}</span>}
+          </>
+        )}
+        <span className="grow" />
+        <span className="chip" onClick={() => setShowHealth(!showHealth)} title="Health">
+          {h ? (
             <>
-              <Dot ok={health.data.fps >= health.data.fps_target * 0.95} /> {health.data.fps.toFixed(0)} fps · {nodesOnline}/
-              {health.data.nodes.length} nodes online
+              <Dot ok={problems === 0 && nodesOnline === h.nodes.length} />
+              {h.fps.toFixed(0)} fps · {nodesOnline}/{h.nodes.length} nodes
             </>
           ) : (
             <>
@@ -163,67 +174,70 @@ export function App() {
           )}
         </span>
       </header>
+
       {askLeave && (
-        <div style={bar}>
-          Leave live edit with unsaved changes? <button onClick={() => { save(); setLiveEdit(false); }}>Save</button>{" "}
-          <button onClick={() => { revert(); setLiveEdit(false); }}>Revert</button>{" "}
-          <button onClick={() => setAskLeave(false)}>Stay in live edit</button>
+        <div className="banner warn">
+          Turn off Live with unsaved changes?
+          <button className="primary" onClick={() => void save().then(() => setLive(false))}>
+            Save
+          </button>
+          <button onClick={() => void revert().then(() => setLive(false))}>Revert</button>
+          <button className="ghost" onClick={() => setAskLeave(false)}>
+            Keep Live on
+          </button>
         </div>
       )}
-      {health.data?.project_error && (
-        <div style={{ ...bar, borderColor: "#e44" }}>
-          Could not load the project file: {health.data.project_error}. Helioma is running an empty project until you fix
-          the file and restart, or build a new project here and Save (the broken file is then kept as .json.bad).
+      {h?.project_error && (
+        <div className="banner bad">
+          Could not load {h.project_path}: {h.project_error}. Running an empty project; Save keeps the broken file as .json.bad.
         </div>
       )}
-      {(error || check.errors.length > 0) && (
-        <div style={{ ...bar, borderColor: "#e44" }}>
-          {error && <div>{error}</div>}
-          {check.errors.map((e) => (
-            <div key={e}>Can't save: {e}</div>
-          ))}
+      {error && (
+        <div className="banner bad">
+          {error}
+          <button className="ghost" onClick={() => setError(null)}>
+            ✕
+          </button>
         </div>
       )}
-      <main style={{ flex: 1, display: "flex", minHeight: 0 }}>
-        {draft && (
-          <StageView
-            project={draft}
-            selected={selected}
-            onSelect={(id) => {
-              setSelected(id);
-              if (id) setTab("fixtures");
-            }}
-            onMove={(id, dx, dy) => setDraft((d) => (d ? moveFixture(d, id, dx, dy) : d))}
-            draw={draw}
+      {check.errors.length > 0 && <div className="banner bad">Can't save yet: {check.errors.join(" · ")}</div>}
+      {check.warnings.length > 0 && ws === "map" && <div className="banner warn">{check.warnings.join(" · ")}</div>}
+
+      <div style={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
+        {saved && light && ws === "map" && (
+          <MapWorkspace
+            draft={project.value}
+            setDraft={project.set}
+            undo={project.undo}
+            redo={project.redo}
+            canUndo={project.canUndo}
+            canRedo={project.canRedo}
+            preview={preview}
+            pending={pending}
+            health={h}
+            onError={setError}
           />
         )}
-        {draft && light && (
-          <aside style={{ width: 400, borderLeft: "1px solid #333", padding: 16, overflow: "auto" }}>
-            <nav style={{ display: "flex", gap: 4, marginBottom: 12 }}>
-              {(["fixtures", "nodes", "output", "health"] as const).map((t) => (
-                <button key={t} onClick={() => setTab(t)} style={{ flex: 1, fontWeight: tab === t ? 700 : 400, textTransform: "capitalize" }}>
-                  {t}
-                </button>
-              ))}
-            </nav>
-            {tab === "fixtures" && (
-              <FixturesPanel draft={draft} onDraft={setDraft} selected={selected} onSelect={setSelected} onDraw={startDraw} onIdentify={identify} />
-            )}
-            {tab === "nodes" && <NodesPanel draft={draft} onDraft={setDraft} health={health.data} />}
-            {tab === "output" && <OutputPanel state={light} onChange={setLight} />}
-            {tab === "health" && <HealthPanel health={health.data} />}
-            {check.warnings.length > 0 && (
-              <ul style={{ paddingLeft: 18, fontSize: 12, color: "#fc6" }}>
-                {check.warnings.map((w) => (
-                  <li key={w}>{w}</li>
-                ))}
-              </ul>
-            )}
-          </aside>
+        {saved && light && ws === "create" && (
+          <CreateWorkspace project={project.value} scene={scene.value} setScene={scene.set} preview={preview} live={live} onGoLive={() => setLive(true)} />
         )}
-      </main>
+        {saved && light && ws === "live" && <LiveWorkspace project={saved.project} light={light} onLight={setLightNow} preview={preview} health={h} />}
+        {showHealth && (
+          <div className="drawer">
+            <div className="section row">
+              <h3 className="grow" style={{ margin: 0 }}>
+                Health
+              </h3>
+              <button className="ghost" onClick={() => setShowHealth(false)}>
+                ✕
+              </button>
+            </div>
+            <div style={{ padding: 12 }}>
+              <HealthPanel health={h} />
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
-
-const bar = { padding: "6px 16px", borderBottom: "1px solid #fc6", fontSize: 13, background: "#1b1b12" } as const;

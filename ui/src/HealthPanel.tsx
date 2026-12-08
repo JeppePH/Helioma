@@ -1,4 +1,4 @@
-import { Dot } from "./NodesPanel";
+import { Dot } from "./ui";
 import type { Health } from "./types";
 
 const uptime = (s: number) => {

@@ -138,3 +138,41 @@ export function fitStage(p: Project): Project {
   const h = Math.max(p.stage.height, ...pts.map((q) => q[1] + 20));
   return w === p.stage.width && h === p.stage.height ? p : { ...p, stage: { width: w, height: h } };
 }
+
+/** Copy a fixture just below itself, on the same output after the last fixture there. */
+export function duplicateFixture(p: Project, id: string): { project: Project; id: string } {
+  const f = p.fixtures.find((x) => x.id === id)!;
+  const ys = pixelPositions(f).map((q) => q[1]);
+  const dy = Math.max(10, Math.ceil((Math.max(...ys) - Math.min(...ys) + 10) / 5) * 5);
+  return addFixture(p, {
+    name: `${f.name} copy`,
+    node: f.patch.node,
+    output: f.patch.output,
+    pixel_count: f.pixel_count,
+    points: f.points.map(([x, y]) => [x, y + dy] as [number, number]),
+    shape: f.shape,
+    color_order: f.color_order,
+    led_type: f.led_type,
+  });
+}
+
+/** Make the start pixels on one output follow each other in the given order, with no gaps. */
+export function repackOutput(p: Project, node: string, output: number): Project {
+  let next = 0;
+  const starts = new Map<string, number>();
+  for (const f of stripsOn(p, node, output)) {
+    starts.set(f.id, next);
+    next += f.pixel_count;
+  }
+  return {
+    ...p,
+    fixtures: p.fixtures.map((f) => (starts.has(f.id) ? { ...f, patch: { ...f.patch, start_pixel: starts.get(f.id) } } : f)),
+  };
+}
+
+/** The first output with room left, for drawing when nothing is picked. */
+export function firstFreeOutput(p: Project): { node: string; output: number } | null {
+  for (const n of p.nodes)
+    for (let o = 1; o <= 8; o++) if (nextStartPixel(p, n.id, o) < outputCapacity(n)) return { node: n.id, output: o };
+  return p.nodes[0] ? { node: p.nodes[0].id, output: 1 } : null;
+}

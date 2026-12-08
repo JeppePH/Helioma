@@ -49,16 +49,37 @@ export interface Project {
 }
 
 export type Rgb = [number, number, number];
+export type Space = "stage" | "strip";
+export type Blend = "normal" | "add" | "multiply" | "screen" | "max";
 
-export type Pattern =
-  | { kind: "rainbow"; speed: number; scale: number }
+export type Generator =
   | { kind: "solid"; color: Rgb }
-  | { kind: "chase"; color: Rgb; speed: number; width: number };
+  | { kind: "kelvin"; kelvin: number }
+  | { kind: "gradient"; stops: { pos: number; color: Rgb }[]; angle: number; speed: number; space: Space }
+  | { kind: "rainbow"; speed: number; scale: number; angle: number; space: Space }
+  | { kind: "noise"; color_a: Rgb; color_b: Rgb; scale: number; speed: number }
+  | { kind: "chase"; color: Rgb; speed: number; width: number; count: number }
+  | { kind: "sparkle"; color: Rgb; density: number; speed: number }
+  | { kind: "fire"; intensity: number; speed: number }
+  | { kind: "breathe"; color: Rgb; period: number; min: number };
+
+export interface Layer {
+  id: string;
+  name: string;
+  enabled: boolean;
+  generator: Generator;
+  blend: Blend;
+  opacity: number;
+}
+
+export interface Scene {
+  layers: Layer[];
+}
 
 export interface LightState {
   on: boolean;
   brightness: number;
-  pattern: Pattern;
+  scene: Scene;
 }
 
 export interface NodeHealth {

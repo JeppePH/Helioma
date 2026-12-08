@@ -70,3 +70,27 @@ describe("edit", () => {
     expect(reverseFixture(project, id).fixtures[0].points[0]).toEqual([100, 0]);
   });
 });
+
+import { duplicateFixture, firstFreeOutput, repackOutput } from "./edit";
+
+describe("more edits", () => {
+  it("duplicates below and chains on the output", () => {
+    const { project, id } = addFixture(withNode, { node: "node1", output: 2, pixel_count: 50, points: [[0, 0], [100, 0]] });
+    const d = duplicateFixture(project, id);
+    const copy = d.project.fixtures.find((f) => f.id === d.id)!;
+    expect(copy.patch.start_pixel).toBe(50);
+    expect(copy.points[0][1]).toBe(10);
+  });
+
+  it("repacks start pixels without gaps", () => {
+    let p = addFixture(withNode, { node: "node1", output: 1, pixel_count: 10, points: [[0, 0], [10, 0]] }).project;
+    p = addFixture(p, { node: "node1", output: 1, pixel_count: 10, points: [[0, 10], [10, 10]] }).project;
+    p = { ...p, fixtures: p.fixtures.map((f, i) => (i === 1 ? { ...f, patch: { ...f.patch, start_pixel: 40 } } : f)) };
+    expect(repackOutput(p, "node1", 1).fixtures.map((f) => f.patch.start_pixel)).toEqual([0, 10]);
+  });
+
+  it("finds the first output with room", () => {
+    const p = addFixture(withNode, { node: "node1", output: 1, pixel_count: 340, points: [[0, 0], [10, 0]] }).project;
+    expect(firstFreeOutput(p)).toEqual({ node: "node1", output: 2 });
+  });
+});
