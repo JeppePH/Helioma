@@ -42,6 +42,33 @@ pub struct Project {
     /// Signals steering brightness and layers.
     #[serde(default)]
     pub bindings: Vec<Binding>,
+    /// Power and output quality.
+    #[serde(default)]
+    pub power: Power,
+}
+
+/// Output settings that keep power supplies safe and low light smooth.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Power {
+    /// Current of one LED colour channel at full, in milliamps (WS2812B: about 20).
+    #[serde(default = "default_ma")]
+    pub ma_per_channel: f32,
+    /// Temporal dithering: smoother fades at low brightness.
+    #[serde(default = "yes")]
+    pub dither: bool,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            ma_per_channel: default_ma(),
+            dither: true,
+        }
+    }
+}
+
+fn default_ma() -> f32 {
+    20.0
 }
 
 fn default_override_minutes() -> u32 {
@@ -253,6 +280,7 @@ impl Project {
             weather: false,
             sensors: vec![],
             bindings: vec![],
+            power: Power::default(),
         }
     }
 }
@@ -294,6 +322,10 @@ pub struct Node {
     /// UDP port of the node. Always 6454 on real nodes; other values are for fake nodes in tests.
     #[serde(default = "default_port", skip_serializing_if = "is_default_port")]
     pub port: u16,
+    /// What the node's power supply gives its strips, in amps. Frames that would draw more are
+    /// dimmed for this node. None: no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_amps: Option<f32>,
 }
 
 fn default_upo() -> u16 {
@@ -639,6 +671,7 @@ mod tests {
             first_universe: 0,
             sync: false,
             port: 6454,
+            max_amps: None,
         };
         let strip = |id: &str, node: &str, output: u16| Fixture {
             id: id.into(),

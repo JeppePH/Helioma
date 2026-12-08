@@ -41,6 +41,11 @@ impl Default for LightState {
     }
 }
 
+/// Perceived brightness (0..1) to light output (0..1).
+pub fn brightness_curve(b: f32) -> f32 {
+    b.clamp(0.0, 1.0).powf(2.2)
+}
+
 impl LightState {
     /// The scene to show: the picked saved scene, else the free look.
     pub fn resolve<'a>(&'a self, project: &'a crate::model::Project) -> &'a Scene {
@@ -51,9 +56,11 @@ impl LightState {
             .unwrap_or(&self.scene)
     }
 
+    /// Light output for the brightness setting. The setting is perceptual: half way looks half as
+    /// bright, which is about a fifth of the light, and the low end gets most of the slider.
     pub fn gain(&self) -> f32 {
         if self.on {
-            self.brightness.clamp(0.0, 1.0)
+            brightness_curve(self.brightness)
         } else {
             0.0
         }

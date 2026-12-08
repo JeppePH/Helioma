@@ -178,6 +178,7 @@ mod tests {
             first_universe: 0,
             sync: false,
             port: 6454,
+            max_amps: None,
         });
         assert_eq!(d.list(&p, now)[0].universes_match, Some(true));
         p.nodes[0].universes_per_output = 1;

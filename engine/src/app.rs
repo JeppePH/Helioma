@@ -465,14 +465,15 @@ fn publish_health(
 ) {
     let now = Instant::now();
     let net = shared.net.borrow().clone();
-    let nodes = {
+    let nodes: Vec<NodeHealth> = {
         let d = shared.discovery.lock().unwrap();
         project
             .nodes
             .iter()
             .zip(&frame.nodes)
             .zip(&frame.counters)
-            .map(|((n, target), c)| {
+            .enumerate()
+            .map(|(i, ((n, target), c))| {
                 let seen = d.last_seen(n.ip).map(|t| now.saturating_duration_since(t));
                 NodeHealth {
                     id: n.id.clone(),
@@ -485,11 +486,19 @@ fn publish_health(
                     last_error: c.last_error.clone(),
                     online: seen.map(|s| s < crate::discovery::ONLINE_TIMEOUT),
                     seconds_since_reply: seen.map(|s| s.as_secs_f32()),
+                    amps: frame.node_amps.get(i).copied().unwrap_or(0.0),
+                    power_limited: frame.node_limited.get(i).copied().unwrap_or(false),
                 }
             })
             .collect()
     };
     let mut warnings = frame.warnings.clone();
+    for n in nodes.iter().filter(|n| n.power_limited) {
+        warnings.push(format!(
+            "{}: dimmed to stay under its power limit ({:.1} A)",
+            n.name, n.amps
+        ));
+    }
     if let Some(w) = &net.warning {
         warnings.push(w.clone());
     }
