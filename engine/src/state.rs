@@ -156,7 +156,7 @@ pub struct Settings {
     pub interface: Option<Ipv4Addr>,
     /// Project file to load at start.
     pub project_path: Option<PathBuf>,
-    /// MQTT broker for sensors (and later Home Assistant).
+    /// MQTT broker for sensors and Home Assistant.
     pub mqtt: Option<MqttSettings>,
 }
 
@@ -169,6 +169,9 @@ pub struct MqttSettings {
     pub username: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// Let Home Assistant find Helioma (MQTT discovery) and set on/off, brightness, scene and mode.
+    #[serde(default)]
+    pub home_assistant: bool,
 }
 
 fn mqtt_port() -> u16 {

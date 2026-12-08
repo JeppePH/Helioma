@@ -259,6 +259,8 @@ export interface MqttSettings {
   port: number;
   username?: string;
   password?: string;
+  /** Home Assistant finds Helioma (MQTT discovery) and can set on/off, brightness, scene, mode. */
+  home_assistant?: boolean;
 }
 
 export interface Signal {

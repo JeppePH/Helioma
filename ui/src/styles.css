@@ -127,3 +127,14 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .palette-stop { position: absolute; top: 14px; width: 12px; height: 12px; margin-left: -7px; border: 2px solid #ddd; border-radius: 3px; cursor: ew-resize; box-shadow: 0 1px 3px #000; touch-action: none; }
 .palette-stop.sel { border-color: var(--accent-2); outline: 2px solid var(--accent-2); }
 .preset-menu { margin-top: 6px; max-height: 60vh; overflow: auto; }
+
+.ha-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ha-list {
+  margin: 4px 0 6px 18px;
+  padding: 0;
+}

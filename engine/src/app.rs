@@ -173,6 +173,20 @@ impl Shared {
         state::save_json(&self.data_dir.join("state.json"), &s)
     }
 
+    /// Change what the lights do (from the UI, Home Assistant or any API client) and save it.
+    pub fn change_light(&self, patch: crate::state::LightStatePatch) -> Result<LightState, String> {
+        let project = self.project.borrow().clone();
+        patch.check(&project)?;
+        let now = chrono::Utc::now().timestamp();
+        self.light
+            .send_modify(|l| patch.apply(l, now, project.override_minutes));
+        if let Err(e) = self.save_light() {
+            tracing::error!("saving state: {e}");
+            return Err(format!("state changed but not saved: {e}"));
+        }
+        Ok(self.light.borrow().clone())
+    }
+
     pub fn save_settings(&self) -> std::io::Result<()> {
         let s = self.settings.lock().unwrap().clone();
         state::save_json(&self.data_dir.join("settings.json"), &s)

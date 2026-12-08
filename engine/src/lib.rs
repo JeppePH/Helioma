@@ -4,6 +4,7 @@ pub mod api;
 pub mod app;
 pub mod discovery;
 pub mod generators;
+pub mod ha;
 pub mod health;
 pub mod model;
 pub mod mqtt;

@@ -100,7 +100,7 @@ Scenes are saved in the project. **+ Scene** starts one empty, from what the lig
 A mode is a list of slots. Each slot starts at a clock time or a sun event (dawn, sunrise, solar noon, sunset, dusk,
 plus or minus minutes) and shows a scene until the next slot starts, with an optional brightness and a crossfade
 time. The day bar shows the whole day with a marker for now. Set the location (latitude, longitude) for sun times.
-**Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or later Home Assistant)
+**Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or Home Assistant)
 pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). Priority: off > manual > mode.
 
 ### Inputs: weather and sensors
@@ -118,6 +118,21 @@ A signal older than 3 hours is ignored. **Bindings** map a signal's range onto t
 about 1.5 s), a layer's opacity or a white layer's colour temperature, for example "more daylight in the room,
 dimmer LEDs". A mode slot can also show **another scene while a signal is above or below a value** ("if cloud cover
 is above 80 %, show Cozy").
+
+### Home Assistant
+
+Turn on **Home Assistant** under the MQTT broker in Inputs (use the broker Home Assistant uses, with its MQTT
+integration set up). Helioma announces itself with MQTT discovery and appears as the device **Helioma** with:
+
+- a light (`light.helioma_light`): on/off, brightness, the saved scenes as effects; `transition` sets the crossfade
+- `select.helioma_scene` and `select.helioma_mode` ("No mode" stops the schedule)
+- `button.helioma_resume`: hand control back to the mode
+- `sensor.helioma_running`: what shows now and why, for example "Sunset (Home, until 23:00)"
+
+Home Assistant only sets state (decision 0002). A scene picked there pauses the mode for the hold time, like one
+picked in Helioma. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/resume`,
+states under `helioma/*/state`, availability on `helioma/status` (last will "offline"). Names, not ids, are sent, so
+renaming a scene or mode updates the entities. Turning the switch off removes the entities.
 
 ### Layers and generators (pixel mapping)
 
@@ -191,6 +206,7 @@ cd ui && npm test && npm run build
   (next: arrays, floorplan image, walk pixels)
 - [x] Layers and generators with blend modes, opacity and areas on the stage; saved scenes with crossfades
 - [x] Modes: clock and sun slots, manual hold and resume
-- [x] Inputs: weather, sun height, MQTT and HTTP sensors, bindings, slot alternatives (next: Home Assistant control)
+- [x] Inputs: weather, sun height, MQTT and HTTP sensors, bindings, slot alternatives
+- [x] Home Assistant over MQTT discovery: light, scene, mode, resume, running sensor
 - [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
-- [ ] Later: scenes library, colour pipeline and power budget, inputs and modes, Home Assistant
+- [ ] Later: scenes library, colour pipeline and power budget, inputs and modes

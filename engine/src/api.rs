@@ -66,17 +66,10 @@ async fn put_state(State(s): S, Json(patch): Json<LightStatePatch>) -> Response 
     if let Err(e) = patch.check(&project) {
         return err(StatusCode::BAD_REQUEST, e);
     }
-    let now = chrono::Utc::now().timestamp();
-    s.light
-        .send_modify(|l| patch.apply(l, now, project.override_minutes));
-    if let Err(e) = s.save_light() {
-        tracing::error!("saving state: {e}");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("state changed but not saved: {e}"),
-        );
+    match s.change_light(patch) {
+        Ok(l) => Json(l).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
-    Json(s.light.borrow().clone()).into_response()
 }
 
 async fn interfaces() -> Response {

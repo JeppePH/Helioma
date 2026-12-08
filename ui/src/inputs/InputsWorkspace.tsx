@@ -469,6 +469,65 @@ function Broker({
         needed).
       </div>
       <StatusLine s={status} now={now} />
+      <HomeAssistant
+        saved={settings.data?.mqtt ?? null}
+        onToggle={(on) =>
+          settings.data?.mqtt &&
+          void save({ ...settings.data.mqtt, home_assistant: on })
+        }
+      />
+    </div>
+  );
+}
+
+/** Home Assistant control over the same broker. Home Assistant only sets state; the scheduler,
+ * scenes and inputs stay in Helioma. */
+function HomeAssistant({
+  saved,
+  onToggle,
+}: {
+  saved: MqttSettings | null;
+  onToggle: (on: boolean) => void;
+}) {
+  const on = !!saved?.home_assistant;
+  return (
+    <div className="ha-box">
+      <label className="row" style={{ gap: 6 }}>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={!saved}
+          onChange={(e) => onToggle(e.target.checked)}
+        />
+        <b>Home Assistant</b>
+        <span className="muted small">
+          {saved
+            ? "show Helioma as a device in Home Assistant"
+            : "connect a broker first"}
+        </span>
+      </label>
+      <div className="small muted" style={{ marginTop: 4 }}>
+        Use the broker Home Assistant uses (for example the Mosquitto add-on)
+        with its MQTT integration set up. Helioma then appears by itself under
+        Settings, Devices as <b>Helioma</b>, with:
+      </div>
+      <ul className="small muted ha-list">
+        <li>
+          a <b>light</b>: on/off, brightness, and the saved scenes as effects
+          (transition sets the crossfade)
+        </li>
+        <li>
+          <b>Scene</b> and <b>Mode</b> pickers, and a <b>Resume schedule</b>{" "}
+          button
+        </li>
+        <li>
+          a <b>Running</b> sensor: what shows now and why
+        </li>
+      </ul>
+      <div className="small muted">
+        A scene picked in Home Assistant pauses the mode for the hold time, like
+        a scene picked here. Topics start with <code>helioma/</code>.
+      </div>
     </div>
   );
 }
