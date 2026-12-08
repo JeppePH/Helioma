@@ -30,7 +30,12 @@ pub struct NetState {
 pub struct Shared {
     pub data_dir: PathBuf,
     pub project_path: PathBuf,
+    /// The project the lights show. Equals `saved` unless live-edit changes are pending.
     pub project: watch::Sender<Arc<Project>>,
+    /// The project as last saved to disk.
+    pub saved: Mutex<Arc<Project>>,
+    /// Light one fixture (by id) in white until the given time; everything else dark.
+    pub identify: watch::Sender<Option<(String, Instant)>>,
     pub light: watch::Sender<LightState>,
     pub settings: Mutex<Settings>,
     pub net: watch::Sender<NetState>,
@@ -80,10 +85,13 @@ impl Shared {
         );
 
         let net = bind_net(settings.interface, opts.artnet_port)?;
+        let project = Arc::new(project);
         Ok(Arc::new(Self {
             data_dir: opts.data_dir,
             project_path,
-            project: watch::Sender::new(Arc::new(project)),
+            saved: Mutex::new(project.clone()),
+            identify: watch::Sender::new(None),
+            project: watch::Sender::new(project),
             light: watch::Sender::new(light),
             settings: Mutex::new(settings),
             net: watch::Sender::new(net),
@@ -104,9 +112,23 @@ impl Shared {
         state::save_json(&self.data_dir.join("settings.json"), &s)
     }
 
-    pub fn save_project(&self) -> std::io::Result<()> {
-        let p = self.project.borrow().clone();
-        state::save_json(&self.project_path, &*p)
+    /// Validate `project` and send it to the lights. With `save`, also write it to disk
+    /// (Save); without, it is a live-edit change that Revert can undo.
+    pub fn apply_project(&self, project: Project, save: bool) -> Result<(), ProjectError> {
+        project.validate().map_err(ProjectError::Invalid)?;
+        let project = Arc::new(project);
+        if save {
+            state::save_json(&self.project_path, &*project).map_err(ProjectError::Save)?;
+            *self.saved.lock().unwrap() = project.clone();
+        }
+        self.project.send_replace(project);
+        Ok(())
+    }
+
+    /// Drop live-edit changes: the lights go back to the saved project.
+    pub fn revert_project(&self) {
+        let saved = self.saved.lock().unwrap().clone();
+        self.project.send_replace(saved);
     }
 
     /// Switch the Art-Net socket to another network card (None: all cards) and remember it.
@@ -117,6 +139,12 @@ impl Shared {
         self.net.send_replace(net);
         Ok(())
     }
+}
+
+#[derive(Debug)]
+pub enum ProjectError {
+    Invalid(Vec<String>),
+    Save(std::io::Error),
 }
 
 fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
@@ -131,6 +159,12 @@ fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
                     p.version,
                     crate::model::PROJECT_VERSION
                 );
+            }
+            // Keep running with what can be sent; the problems show up as patch warnings.
+            if let Err(errors) = p.validate() {
+                for e in errors {
+                    tracing::warn!("project: {e}");
+                }
             }
             Ok(p)
         }
@@ -199,8 +233,17 @@ pub async fn run_output(shared: Arc<Shared>) {
             let l = shared.light.borrow();
             (l.pattern.clone(), l.gain())
         };
+        let identify = match &*shared.identify.borrow() {
+            Some((id, until)) if now < *until => frame.fixture_ids.iter().position(|f| f == id),
+            _ => None,
+        };
         let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
-        frame.render(&pattern, start.elapsed().as_secs_f32(), gain * fade);
+        frame.render(
+            &pattern,
+            start.elapsed().as_secs_f32(),
+            gain * fade,
+            identify,
+        );
         let report = frame.send(&socket);
         stats.record(
             last_tick.map(|t| now - t),

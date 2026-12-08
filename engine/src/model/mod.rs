@@ -29,6 +29,72 @@ fn default_version() -> u32 {
 }
 
 impl Project {
+    /// Problems that make the project unusable. Softer issues (overlaps, pixels past an output)
+    /// are warnings from the output patcher instead.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        if self.version > PROJECT_VERSION {
+            errors.push(format!(
+                "project version {} is newer than this engine ({PROJECT_VERSION})",
+                self.version
+            ));
+        }
+        if !(1..=200).contains(&self.fps) {
+            errors.push(format!("frame rate {} must be 1 to 200", self.fps));
+        }
+        if !(self.stage.width > 0.0 && self.stage.height > 0.0) {
+            errors.push("stage width and height must be above 0".into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        let mut ips = std::collections::HashSet::new();
+        for n in &self.nodes {
+            if n.id.is_empty() || !ids.insert(n.id.as_str()) {
+                errors.push(format!("node id '{}' is empty or used twice", n.id));
+            }
+            if !ips.insert((n.ip, n.port)) {
+                errors.push(format!("two nodes have IP {}", n.ip));
+            }
+            if !(1..=4).contains(&n.universes_per_output) {
+                errors.push(format!("{}: universes per output must be 1 to 4", n.name));
+            }
+        }
+        let mut fids = std::collections::HashSet::new();
+        for f in &self.fixtures {
+            if f.id.is_empty() || !fids.insert(f.id.as_str()) {
+                errors.push(format!("strip id '{}' is empty or used twice", f.id));
+            }
+            if f.points.is_empty() || f.points.iter().flatten().any(|v| !v.is_finite()) {
+                errors.push(format!(
+                    "{}: needs at least one point with valid coordinates",
+                    f.name
+                ));
+            }
+            if f.pixel_count > MAX_PIXELS_PER_FIXTURE {
+                errors.push(format!(
+                    "{}: {} pixels is more than {MAX_PIXELS_PER_FIXTURE}",
+                    f.name, f.pixel_count
+                ));
+            }
+            if !self.nodes.iter().any(|n| n.id == f.patch.node) {
+                errors.push(format!(
+                    "{}: node '{}' is not in the project",
+                    f.name, f.patch.node
+                ));
+            }
+            if !(1..=8).contains(&f.patch.output) {
+                errors.push(format!(
+                    "{}: output {} must be 1 to 8",
+                    f.name, f.patch.output
+                ));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
     pub fn empty() -> Self {
         Self {
             version: PROJECT_VERSION,
@@ -103,6 +169,8 @@ pub struct Patch {
 }
 
 pub const PIXELS_PER_UNIVERSE: u32 = 170;
+/// A LightNode output carries at most 4 universes (680 pixels); allow some slack for odd setups.
+pub const MAX_PIXELS_PER_FIXTURE: u32 = 4096;
 
 impl Fixture {
     /// Stage position of each pixel, spread evenly along the polyline.
@@ -159,5 +227,42 @@ mod tests {
         assert_eq!(p[0], [0.0, 0.0]);
         assert_eq!(p[1], [10.0, 0.0]);
         assert_eq!(p[2], [10.0, 10.0]);
+    }
+
+    #[test]
+    fn validate_catches_bad_patch_and_duplicates() {
+        let node = Node {
+            id: "n".into(),
+            name: "n".into(),
+            ip: "192.168.1.201".parse().unwrap(),
+            universes_per_output: 2,
+            first_universe: 0,
+            sync: false,
+            port: 6454,
+        };
+        let strip = |id: &str, node: &str, output: u16| Fixture {
+            id: id.into(),
+            name: id.into(),
+            points: vec![[0.0, 0.0], [10.0, 0.0]],
+            pixel_count: 10,
+            patch: Patch {
+                node: node.into(),
+                output,
+                start_pixel: 0,
+            },
+        };
+        let mut p = Project {
+            nodes: vec![node.clone()],
+            fixtures: vec![strip("a", "n", 1)],
+            ..Project::empty()
+        };
+        assert!(p.validate().is_ok());
+        p.nodes.push(Node {
+            id: "m".into(),
+            ..node
+        });
+        p.fixtures.push(strip("a", "ghost", 9));
+        let errors = p.validate().unwrap_err();
+        assert_eq!(errors.len(), 4, "{errors:?}"); // same IP, duplicate strip id, unknown node, bad output
     }
 }

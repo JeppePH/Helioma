@@ -148,3 +148,44 @@ async fn restores_saved_state_on_start() {
         "lights stay off after restart"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_edit_reaches_lights_and_save_or_revert_decides_disk() {
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let project = Project {
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, a.local.port(), false)],
+        fixtures: vec![strip("s1", "a", 1, 10)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    let on_disk = || -> Project {
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("project.json")).unwrap())
+            .unwrap()
+    };
+
+    // Live edit: a strip on output 2 reaches the node, the file is unchanged.
+    let mut draft = project.clone();
+    draft.fixtures.push(strip("s2", "a", 2, 10));
+    shared.apply_project(draft.clone(), false).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        a.stats().per_universe.contains_key(&2),
+        "output 2 = universe 2 with UPO 2"
+    );
+    assert_eq!(on_disk().fixtures.len(), 1);
+
+    // Revert: back to the saved project.
+    shared.revert_project();
+    assert_eq!(shared.project.borrow().fixtures.len(), 1);
+
+    // Save: written to disk.
+    shared.apply_project(draft, true).unwrap();
+    assert_eq!(on_disk().fixtures.len(), 2);
+
+    // Invalid drafts are refused and change nothing.
+    let mut bad = project.clone();
+    bad.fixtures.push(strip("s3", "ghost", 1, 10));
+    assert!(shared.apply_project(bad, true).is_err());
+    assert_eq!(shared.project.borrow().fixtures.len(), 2);
+}

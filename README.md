@@ -47,23 +47,37 @@ Your PC needs an address on the node network (LightNodes default to 2.0.0.x / 25
 Off by default for every node: the LightNode runs in timed mode and shows the latest frame at its own rate. Tick
 **ArtSync** for a node only when its DIP switches put it in Sync mode; Helioma then sends ArtSync after each frame.
 
+## Nodes and strips
+
+- **Nodes**: add by IP (any network, e.g. 192.168.1.x), or from the list of nodes that answered ArtPoll. Set
+  universes per output and first universe to match the node's own settings.
+- **Strips**: under each node output, **Add** places a strip of the chosen length and LEDs/m, **Draw** lets you click
+  its start and end on the map. New strips continue after the last one on that output. Select a strip to edit its
+  start pixel, pixel count, corners and direction (green dot = pixel 0), drag it on the map, or **Identify** it on the
+  real LEDs.
+- **Save and live edit**: edits stay in a draft until **Save** (Ctrl+S). With **Live edit** on, every change goes
+  to the lights at once; leaving it with unsaved changes asks to save or revert.
+
 ## HTTP API
 
 | Route | What |
 | --- | --- |
 | `GET /api/health` | Frame rate, frame time, jitter, dropped frames, memory, uptime, per-node status, warnings |
-| `GET /api/project` | The loaded project |
+| `GET /api/project` | The project the lights show now |
+| `PUT /api/project` | Validate, apply and save a project (`?save=false`: live edit, apply without saving) |
+| `GET /api/project/saved`, `POST /api/project/revert` | The saved project; drop live-edit changes |
+| `POST /api/project/check` | Errors and warnings (overlaps, pixels past an output) for a draft, without applying it |
+| `POST /api/identify` | `{"fixture": "strip1", "seconds": 10}`: light one strip white, everything else dark |
 | `GET/PUT /api/state` | On/off, brightness (0-1), test pattern; PUT takes any subset and saves at once |
 | `GET /api/interfaces` | IPv4 network cards |
 | `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards |
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
-| `POST /api/nodes`, `PATCH /api/nodes/{id}` | Add a node, or change its name, ArtSync, universes per output, first universe |
 
 ## Tests
 
 ```
 cargo test            # includes an end-to-end run against fake nodes on 127.0.0.1 and 127.0.0.2
-cd ui && npm run build
+cd ui && npm test && npm run build
 ```
 
 ## Status
@@ -71,6 +85,7 @@ cd ui && npm run build
 - [x] Milestone 0: Art-Net output of a test pattern, map view
 - [x] Milestone 1: ArtPoll discovery, network card picker, fake node, health panel, state restored after restart,
   ArtSync per node (default off)
-- [ ] Milestone 2: map editor (draw, arrays, snapping, auto-patch, identify), draft/Save and live-edit mode
+- [~] Milestone 2: nodes by IP, strips per output, draw/move/reshape on the map, identify, Save and live edit
+  (next: arrays, floorplan, snapping to strip ends, walk pixels, undo)
 - [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
 - [ ] Later: layers and scenes, colour pipeline and power budget, inputs and modes, Home Assistant

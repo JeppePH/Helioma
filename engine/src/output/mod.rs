@@ -31,6 +31,7 @@ pub struct Slot {
 struct MappedPixel {
     slot: u32,
     offset: u16,
+    fixture: u32,
     ctx: PixelCtx,
 }
 
@@ -48,6 +49,8 @@ pub struct OutputFrame {
     pub nodes: Vec<NodeTarget>,
     pub slots: Vec<Slot>,
     pixels: Vec<MappedPixel>,
+    /// Fixture ids in project order, for identify.
+    pub fixture_ids: Vec<String>,
     pub counters: Vec<NodeCounters>,
     /// Problems found while patching, e.g. a fixture on an unknown node.
     pub warnings: Vec<String>,
@@ -71,11 +74,12 @@ impl OutputFrame {
             node: usize,
             universe: u16,
             offset: u16,
+            fixture: u32,
             ctx: PixelCtx,
         }
         let mut pending = Vec::new();
         let (sw, sh) = (project.stage.width.max(1.0), project.stage.height.max(1.0));
-        for f in &project.fixtures {
+        for (fi, f) in project.fixtures.iter().enumerate() {
             let Some(&ni) = node_index.get(f.patch.node.as_str()) else {
                 warnings.push(format!(
                     "{}: node '{}' is not in the project",
@@ -106,6 +110,7 @@ impl OutputFrame {
                     node: ni,
                     universe: node.first_universe + (f.patch.output - 1) * upo + uni_in_output,
                     offset: ((pixel % PIXELS_PER_UNIVERSE) * 3) as u16,
+                    fixture: fi as u32,
                     ctx: PixelCtx {
                         x: p[0] / sw,
                         y: p[1] / sh,
@@ -128,6 +133,8 @@ impl OutputFrame {
                 ));
             }
         }
+
+        warnings.extend(overlaps(project));
 
         // Second pass: one slot per (node, universe), ordered so each node's slots are contiguous.
         let mut keys: BTreeMap<(usize, u16), usize> = BTreeMap::new();
@@ -170,10 +177,12 @@ impl OutputFrame {
             .map(|p| MappedPixel {
                 slot: keys[&(p.node, p.universe)] as u32,
                 offset: p.offset,
+                fixture: p.fixture,
                 ctx: p.ctx,
             })
             .collect();
         Self {
+            fixture_ids: project.fixtures.iter().map(|f| f.id.clone()).collect(),
             counters: vec![NodeCounters::default(); nodes.len()],
             nodes,
             slots,
@@ -194,9 +203,15 @@ impl OutputFrame {
     }
 
     /// Fill every universe from `pattern` at time `t`, scaled by `gain` (0..1).
-    pub fn render(&mut self, pattern: &Pattern, t: f32, gain: f32) {
+    /// With `identify` set to a fixture index, only that fixture lights, in white, and the rest is dark.
+    pub fn render(&mut self, pattern: &Pattern, t: f32, gain: f32, identify: Option<usize>) {
         for p in &self.pixels {
-            let c = pattern.sample(&p.ctx, t);
+            let c = match identify {
+                Some(fi) if fi == p.fixture as usize => IDENTIFY_COLOR,
+                Some(_) => [0.0; 3],
+                None => pattern.sample(&p.ctx, t),
+            };
+            let gain = if identify.is_some() { 1.0 } else { gain };
             let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
             d[0] = to_u8(c[0] * gain);
             d[1] = to_u8(c[1] * gain);
@@ -225,6 +240,42 @@ impl OutputFrame {
         }
         report
     }
+}
+
+/// Identify colour: half white, bright enough to find a strip, gentle on power supplies.
+const IDENTIFY_COLOR: [f32; 3] = [0.5, 0.5, 0.5];
+
+/// Strips whose pixel ranges overlap on the same node output.
+fn overlaps(project: &Project) -> Vec<String> {
+    // (node, output) -> [(first pixel, end pixel, strip name)]
+    type Ranges<'a> = BTreeMap<(&'a str, u16), Vec<(u32, u32, &'a str)>>;
+    let mut by_output: Ranges = BTreeMap::new();
+    for f in &project.fixtures {
+        by_output
+            .entry((f.patch.node.as_str(), f.patch.output))
+            .or_default()
+            .push((
+                f.patch.start_pixel,
+                f.patch.start_pixel + f.pixel_count,
+                f.name.as_str(),
+            ));
+    }
+    let mut out = Vec::new();
+    for ((node, output), mut ranges) in by_output {
+        ranges.sort();
+        for w in ranges.windows(2) {
+            if w[1].0 < w[0].1 {
+                out.push(format!(
+                    "{} and {} overlap on {node} output {output} (pixels {} to {})",
+                    w[0].2,
+                    w[1].2,
+                    w[1].0,
+                    w[0].1.min(w[1].1) - 1
+                ));
+            }
+        }
+    }
+    out
 }
 
 fn record(r: io::Result<usize>, c: &mut NodeCounters, report: &mut SendReport) {
@@ -335,10 +386,49 @@ mod tests {
             },
             0.0,
             0.5,
+            None,
         );
         let d = &f.slots[0].data;
         assert_eq!(&d[0..6], &[0; 6]); // pixels 0 and 1 are not mapped
         assert_eq!(&d[6..12], &[128, 64, 0, 128, 64, 0]);
+    }
+
+    #[test]
+    fn identify_lights_one_fixture_only() {
+        let p = project(
+            vec![node("a", 1, 0, false)],
+            vec![strip("s1", "a", 1, 0, 2), strip("s2", "a", 1, 2, 2)],
+        );
+        let mut f = OutputFrame::new(&p);
+        f.render(
+            &Pattern::Solid {
+                color: [1.0, 0.0, 0.0],
+            },
+            0.0,
+            0.1,
+            Some(1),
+        );
+        assert_eq!(
+            &f.slots[0].data[0..12],
+            &[0, 0, 0, 0, 0, 0, 128, 128, 128, 128, 128, 128]
+        );
+    }
+
+    #[test]
+    fn overlapping_strips_are_warned() {
+        let p = project(
+            vec![node("a", 2, 0, false)],
+            vec![
+                strip("s1", "a", 1, 0, 100),
+                strip("s2", "a", 1, 90, 50),
+                strip("s3", "a", 2, 0, 100),
+            ],
+        );
+        let f = OutputFrame::new(&p);
+        assert_eq!(
+            f.warnings,
+            vec!["s1 and s2 overlap on a output 1 (pixels 90 to 99)".to_string()]
+        );
     }
 
     #[test]

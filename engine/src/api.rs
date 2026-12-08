@@ -1,15 +1,16 @@
 //! HTTP API for the UI. The engine is the single source of truth; every change is saved at once.
 
-use crate::app::Shared;
-use crate::model::Node;
+use crate::app::{ProjectError, Shared};
+use crate::model::Project;
+use crate::output::OutputFrame;
 use crate::state::LightStatePatch;
-use axum::extract::{Path, State};
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch};
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
-use std::net::{IpAddr, Ipv4Addr};
+use serde::{Deserialize, Serialize};
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,13 +19,16 @@ type S = State<Arc<Shared>>;
 pub fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/api/health", get(health))
-        .route("/api/project", get(project))
+        .route("/api/project", get(project).put(put_project))
+        .route("/api/project/status", get(project_status))
+        .route("/api/project/saved", get(saved_project))
+        .route("/api/project/revert", post(revert_project))
+        .route("/api/project/check", post(check_project))
+        .route("/api/identify", post(identify))
         .route("/api/state", get(get_state).put(put_state))
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/discovery", get(discovery))
-        .route("/api/nodes", axum::routing::post(add_node))
-        .route("/api/nodes/{id}", patch(update_node))
         .with_state(shared)
 }
 
@@ -110,106 +114,90 @@ async fn discovery(State(s): S) -> Response {
 }
 
 #[derive(Deserialize)]
-struct NewNode {
-    name: String,
-    ip: IpAddr,
-    #[serde(default = "one")]
-    universes_per_output: u16,
-    #[serde(default)]
-    first_universe: u16,
-    #[serde(default)]
-    sync: bool,
+struct SaveQuery {
+    /// false: live-edit change, shown on the lights but not written to disk.
+    #[serde(default = "yes")]
+    save: bool,
 }
 
-fn one() -> u16 {
-    1
+fn yes() -> bool {
+    true
 }
 
-async fn add_node(State(s): S, Json(n): Json<NewNode>) -> Response {
-    if !(1..=4).contains(&n.universes_per_output) {
-        return err(
+#[derive(Serialize)]
+struct ProjectStatus {
+    /// The lights show changes that are not saved yet (live edit).
+    unsaved: bool,
+    warnings: Vec<String>,
+}
+
+fn status(s: &Shared) -> ProjectStatus {
+    let live = s.project.borrow().clone();
+    let saved = s.saved.lock().unwrap().clone();
+    ProjectStatus {
+        unsaved: !Arc::ptr_eq(&live, &saved),
+        warnings: OutputFrame::new(&live).warnings,
+    }
+}
+
+async fn put_project(State(s): S, Query(q): Query<SaveQuery>, Json(p): Json<Project>) -> Response {
+    match s.apply_project(p, q.save) {
+        Ok(()) => Json(status(&s)).into_response(),
+        Err(ProjectError::Invalid(errors)) => (
             StatusCode::BAD_REQUEST,
-            "universes per output must be 1 to 4",
-        );
-    }
-    let mut result = Ok(String::new());
-    s.project.send_if_modified(|p| {
-        if p.nodes.iter().any(|x| x.ip == n.ip) {
-            result = Err(format!("a node with IP {} is already in the project", n.ip));
-            return false;
+            Json(serde_json::json!({ "error": errors.join("; "), "errors": errors })),
+        )
+            .into_response(),
+        Err(ProjectError::Save(e)) => {
+            err(StatusCode::INTERNAL_SERVER_ERROR, format!("not saved: {e}"))
         }
-        let id = (1..)
-            .map(|i| format!("node{i}"))
-            .find(|id| !p.nodes.iter().any(|x| &x.id == id))
-            .unwrap();
-        Arc::make_mut(p).nodes.push(Node {
-            id: id.clone(),
-            name: n.name.clone(),
-            ip: n.ip,
-            universes_per_output: n.universes_per_output,
-            first_universe: n.first_universe,
-            sync: n.sync,
-            port: helioma_artnet::ARTNET_PORT,
-        });
-        result = Ok(id);
-        true
-    });
-    match result {
-        Ok(_) => saved_project(&s),
-        Err(e) => err(StatusCode::CONFLICT, e),
     }
+}
+
+async fn project_status(State(s): S) -> Response {
+    Json(status(&s)).into_response()
+}
+
+async fn saved_project(State(s): S) -> Response {
+    let p = s.saved.lock().unwrap().clone();
+    Json(&*p).into_response()
+}
+
+async fn revert_project(State(s): S) -> Response {
+    s.revert_project();
+    let p = s.project.borrow().clone();
+    Json(&*p).into_response()
+}
+
+#[derive(Serialize)]
+struct Check {
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// Check a draft without applying it.
+async fn check_project(Json(p): Json<Project>) -> Response {
+    Json(Check {
+        errors: p.validate().err().unwrap_or_default(),
+        warnings: OutputFrame::new(&p).warnings,
+    })
+    .into_response()
 }
 
 #[derive(Deserialize)]
-struct NodePatch {
-    name: Option<String>,
-    sync: Option<bool>,
-    universes_per_output: Option<u16>,
-    first_universe: Option<u16>,
+struct Identify {
+    /// Fixture id to light, or null to stop.
+    fixture: Option<String>,
+    #[serde(default = "identify_seconds")]
+    seconds: f32,
 }
 
-async fn update_node(State(s): S, Path(id): Path<String>, Json(u): Json<NodePatch>) -> Response {
-    if let Some(upo) = u.universes_per_output {
-        if !(1..=4).contains(&upo) {
-            return err(
-                StatusCode::BAD_REQUEST,
-                "universes per output must be 1 to 4",
-            );
-        }
-    }
-    let found = s.project.send_if_modified(|p| {
-        let Some(i) = p.nodes.iter().position(|n| n.id == id) else {
-            return false;
-        };
-        let n = &mut Arc::make_mut(p).nodes[i];
-        if let Some(v) = u.name {
-            n.name = v;
-        }
-        if let Some(v) = u.sync {
-            n.sync = v;
-        }
-        if let Some(v) = u.universes_per_output {
-            n.universes_per_output = v;
-        }
-        if let Some(v) = u.first_universe {
-            n.first_universe = v;
-        }
-        true
-    });
-    if !found {
-        return err(StatusCode::NOT_FOUND, format!("no node '{id}'"));
-    }
-    saved_project(&s)
+fn identify_seconds() -> f32 {
+    10.0
 }
 
-fn saved_project(s: &Shared) -> Response {
-    if let Err(e) = s.save_project() {
-        tracing::error!("saving project: {e}");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("changed but not saved: {e}"),
-        );
-    }
-    let p = s.project.borrow().clone();
-    Json(&*p).into_response()
+async fn identify(State(s): S, Json(i): Json<Identify>) -> Response {
+    let until = Instant::now() + std::time::Duration::from_secs_f32(i.seconds.clamp(0.0, 600.0));
+    s.identify.send_replace(i.fixture.map(|f| (f, until)));
+    StatusCode::NO_CONTENT.into_response()
 }
