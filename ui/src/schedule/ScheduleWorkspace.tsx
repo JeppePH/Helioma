@@ -1,33 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { swatch } from "../create/GeneratorEditor";
-import {
-  addMode,
-  describeStart,
-  hhmm,
-  parseHhmm,
-  removeMode,
-  starterSlots,
-  SUN_EVENTS,
-  timeline,
-  updateMode,
-} from "../library";
+import { addMode, describeStart, hhmm, parseHhmm, removeMode, starterSlots, SUN_EVENTS, timeline, updateMode } from "../library";
 import { fresh, signalLabel, signalNames } from "../signals";
-import type {
-  LightState,
-  Mode,
-  Project,
-  ScheduleStatus,
-  SignalsView,
-  Slot,
-  Start,
-  SunEvent,
-} from "../types";
+import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Start, SunEvent } from "../types";
 import { NumberInput } from "../ui";
 
-type SetProject = (
-  p: Project | ((p: Project) => Project),
-  mergeKey?: string,
-) => void;
+type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
 interface Props {
   project: Project;
@@ -41,32 +19,18 @@ interface Props {
 }
 
 /** Modes: which scene shows when, through the day. */
-export function ScheduleWorkspace({
-  project,
-  setProject,
-  savedProject,
-  light,
-  schedule,
-  onLight,
-  dirty,
-  signals,
-}: Props) {
+export function ScheduleWorkspace({ project, setProject, savedProject, light, schedule, onLight, dirty, signals }: Props) {
   const names = signalNames(
     signals,
     (project.sensors ?? []).map((s) => s.id),
   );
   const modes = project.modes ?? [];
   const scenes = project.scenes ?? [];
-  const [selId, setSelId] = useState<string | null>(
-    () => light.mode ?? modes[0]?.id ?? null,
-  );
+  const [selId, setSelId] = useState<string | null>(() => light.mode ?? modes[0]?.id ?? null);
   const sel = modes.find((m) => m.id === selId) ?? modes[0] ?? null;
-  const setMode = (f: (m: Mode) => Mode, key?: string) =>
-    sel && setProject((p) => updateMode(p, sel.id, f), key);
+  const setMode = (f: (m: Mode) => Mode, key?: string) => sel && setProject((p) => updateMode(p, sel.id, f), key);
   const running = modes.find((m) => m.id === light.mode);
-  const savedHasSel = sel
-    ? (savedProject.modes ?? []).some((m) => m.id === sel.id)
-    : false;
+  const savedHasSel = sel ? (savedProject.modes ?? []).some((m) => m.id === sel.id) : false;
 
   const newMode = () => {
     const r = addMode(project, modes.length === 0 ? "Home" : "Mode");
@@ -79,12 +43,7 @@ export function ScheduleWorkspace({
       <aside className="side" style={{ width: 300 }}>
         <div className="section">
           <h3>Running now</h3>
-          <RunningCard
-            light={light}
-            schedule={schedule}
-            project={savedProject}
-            onLight={onLight}
-          />
+          <RunningCard light={light} schedule={schedule} project={savedProject} onLight={onLight} />
         </div>
         <div className="section">
           <div className="row">
@@ -96,12 +55,7 @@ export function ScheduleWorkspace({
             </button>
           </div>
           <div style={{ display: "grid", gap: 4, marginTop: 8 }}>
-            {modes.length === 0 && (
-              <div className="small muted">
-                A mode picks scenes through the day, for example Home, Away or
-                Holiday.
-              </div>
-            )}
+            {modes.length === 0 && <div className="small muted">A mode picks scenes through the day, for example Home, Away or Holiday.</div>}
             {modes.map((m) => (
               <button
                 key={m.id}
@@ -113,9 +67,7 @@ export function ScheduleWorkspace({
                 }}
                 onClick={() => setSelId(m.id)}
               >
-                {running?.id === m.id && (
-                  <span className="dot ok" title="Running" />
-                )}
+                {running?.id === m.id && <span className="dot ok" title="Running" />}
                 <span className="grow">{m.name}</span>
                 <span className="small muted">{m.slots.length} slots</span>
               </button>
@@ -156,17 +108,26 @@ export function ScheduleWorkspace({
               }
             />
           </div>
+          <TimeZoneInput
+            value={project.timezone}
+            onChange={(tz) =>
+              setProject((p) => {
+                const next = { ...p };
+                if (tz) next.timezone = tz;
+                else delete next.timezone;
+                return next;
+              }, "tz")
+            }
+          />
           {!project.site && (
             <div className="small warn" style={{ marginTop: 6 }}>
-              Set the location to use sunrise and sunset (e.g. Copenhagen:
-              55.68, 12.57).
+              Set the location to use sunrise and sunset (e.g. Copenhagen: 55.68, 12.57).
             </div>
           )}
           {schedule?.sun && (
             <div className="small muted" style={{ marginTop: 6 }}>
-              Today: dawn {schedule.sun.dawn ?? "–"} · sunrise{" "}
-              {schedule.sun.sunrise ?? "–"} · sunset{" "}
-              {schedule.sun.sunset ?? "–"} · dusk {schedule.sun.dusk ?? "–"}
+              Today: dawn {schedule.sun.dawn ?? "–"} · sunrise {schedule.sun.sunrise ?? "–"} · sunset {schedule.sun.sunset ?? "–"} · dusk{" "}
+              {schedule.sun.dusk ?? "–"}
             </div>
           )}
         </div>
@@ -192,18 +153,14 @@ export function ScheduleWorkspace({
             min
           </div>
           <div className="small muted" style={{ marginTop: 4 }}>
-            Picking a scene by hand (here, on Live or from Home Assistant)
-            pauses the mode this long. 0: until you press Resume.
+            Picking a scene by hand (here, on Live or from Home Assistant) pauses the mode this long. 0: until you press Resume.
           </div>
         </div>
       </aside>
 
       <div className="center" style={{ overflow: "auto", padding: 20 }}>
         {scenes.length === 0 ? (
-          <div className="empty">
-            Make a few scenes first (in Scenes), then add a mode that picks them
-            through the day.
-          </div>
+          <div className="empty">Make a few scenes first (in Scenes), then add a mode that picks them through the day.</div>
         ) : !sel ? (
           <div className="empty">
             No modes yet. <button onClick={newMode}>+ Mode</button>
@@ -214,30 +171,18 @@ export function ScheduleWorkspace({
               <input
                 className="grow"
                 value={sel.name}
-                onChange={(e) =>
-                  setMode(
-                    (m) => ({ ...m, name: e.target.value }),
-                    `mode-name-${sel.id}`,
-                  )
-                }
+                onChange={(e) => setMode((m) => ({ ...m, name: e.target.value }), `mode-name-${sel.id}`)}
                 style={{ fontWeight: 600, fontSize: 16 }}
               />
               {light.mode === sel.id ? (
-                <button
-                  onClick={() => onLight({ mode: null })}
-                  title="Stop the mode; scenes change only by hand"
-                >
+                <button onClick={() => onLight({ mode: null })} title="Stop the mode; scenes change only by hand">
                   Stop mode
                 </button>
               ) : (
                 <button
                   className="primary"
                   disabled={!savedHasSel || dirty}
-                  title={
-                    !savedHasSel || dirty
-                      ? "Save first"
-                      : "Let this mode pick the scenes from now on"
-                  }
+                  title={!savedHasSel || dirty ? "Saving…" : "Let this mode pick the scenes from now on"}
                   onClick={() => onLight({ mode: sel.id })}
                 >
                   ▶ Run this mode
@@ -246,9 +191,7 @@ export function ScheduleWorkspace({
               <button
                 className="ghost danger"
                 disabled={light.mode === sel.id}
-                title={
-                  light.mode === sel.id ? "Stop it first" : "Delete this mode"
-                }
+                title={light.mode === sel.id ? "Stop it first" : "Delete this mode"}
                 onClick={() => {
                   setProject((p) => removeMode(p, sel.id));
                   setSelId(null);
@@ -258,12 +201,25 @@ export function ScheduleWorkspace({
               </button>
             </div>
 
-            <DayBar mode={sel} project={project} schedule={schedule} />
+            <DayBar
+              mode={sel}
+              project={project}
+              schedule={schedule}
+              onMove={(index, start, key) =>
+                setMode(
+                  (m) => ({
+                    ...m,
+                    slots: m.slots.map((x, i) => (i === index ? { ...x, start } : x)),
+                  }),
+                  key,
+                )
+              }
+            />
 
             <h3 style={{ marginTop: 20 }}>Slots</h3>
             <div className="small muted" style={{ marginBottom: 6 }}>
-              Each slot starts at a time or a sun event and shows its scene
-              until the next slot starts.
+              Each slot starts at a time or a sun event and shows its scene until the next slot starts. A slot can start on some days only, for example a later
+              morning at weekends.
             </div>
             {sel.slots.length === 0 && (
               <div className="empty" style={{ textAlign: "left" }}>
@@ -282,10 +238,7 @@ export function ScheduleWorkspace({
               </div>
             )}
             {sel.slots.length > 0 && (
-              <div
-                className="slot-row small muted"
-                style={{ paddingBottom: 2 }}
-              >
+              <div className="slot-row small muted" style={{ paddingBottom: 2 }}>
                 <span>Starts</span>
                 <span>Scene</span>
                 <span>Brightness</span>
@@ -335,11 +288,6 @@ export function ScheduleWorkspace({
             >
               + Slot
             </button>
-            {dirty && (
-              <div className="small warn" style={{ marginTop: 12 }}>
-                Save to make changes to modes take effect.
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -363,12 +311,10 @@ function SlotRow({
   onRemove: () => void;
 }) {
   const st = slot.start;
-  const setStart = (start: Start, key?: string) =>
-    onChange({ ...slot, start }, key);
+  const setStart = (start: Start, key?: string) => onChange({ ...slot, start }, key);
   const alt = slot.instead;
   const v = alt ? fresh(signals, alt.signal) : null;
-  const holds =
-    alt && v !== null ? (alt.above ? v > alt.value : v < alt.value) : false;
+  const holds = alt && v !== null ? (alt.above ? v > alt.value : v < alt.value) : false;
   return (
     <>
       <div className="slot-row">
@@ -406,30 +352,14 @@ function SlotRow({
               style={{ width: 96 }}
             />
           ) : (
-            <span
-              className="row"
-              style={{ gap: 2 }}
-              title="Minutes before (−) or after (+) the sun event"
-            >
-              <NumberInput
-                value={st.offset}
-                step={5}
-                width={56}
-                onChange={(v) =>
-                  setStart({ ...st, offset: Math.round(v) }, "offset")
-                }
-              />
+            <span className="row" style={{ gap: 2 }} title="Minutes before (−) or after (+) the sun event">
+              <NumberInput value={st.offset} step={5} width={56} onChange={(v) => setStart({ ...st, offset: Math.round(v) }, "offset")} />
               <span className="small muted">min</span>
             </span>
           )}
         </div>
-        <select
-          value={slot.scene}
-          onChange={(e) => onChange({ ...slot, scene: e.target.value })}
-        >
-          {!scenes.some((s) => s.id === slot.scene) && (
-            <option value={slot.scene}>(missing scene)</option>
-          )}
+        <select value={slot.scene} onChange={(e) => onChange({ ...slot, scene: e.target.value })}>
+          {!scenes.some((s) => s.id === slot.scene) && <option value={slot.scene}>(missing scene)</option>}
           {scenes.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
@@ -437,11 +367,7 @@ function SlotRow({
           ))}
         </select>
         <select
-          value={
-            slot.brightness === undefined
-              ? "keep"
-              : String(Math.round(slot.brightness * 100))
-          }
+          value={slot.brightness === undefined ? "keep" : String(Math.round(slot.brightness * 100))}
           onChange={(e) => {
             const v = e.target.value;
             const next = { ...slot };
@@ -457,28 +383,25 @@ function SlotRow({
               {b}%
             </option>
           ))}
-          {slot.brightness !== undefined &&
-            ![100, 80, 60, 50, 40, 30, 20, 10, 5].includes(
-              Math.round(slot.brightness * 100),
-            ) && (
-              <option value={Math.round(slot.brightness * 100)}>
-                {Math.round(slot.brightness * 100)}%
-              </option>
-            )}
+          {slot.brightness !== undefined && ![100, 80, 60, 50, 40, 30, 20, 10, 5].includes(Math.round(slot.brightness * 100)) && (
+            <option value={Math.round(slot.brightness * 100)}>{Math.round(slot.brightness * 100)}%</option>
+          )}
         </select>
-        <NumberInput
-          value={slot.fade}
-          min={0}
-          max={600}
-          step={5}
-          width={70}
-          onChange={(v) => onChange({ ...slot, fade: Math.max(0, v) }, "fade")}
-        />
+        <NumberInput value={slot.fade} min={0} max={600} step={5} width={70} onChange={(v) => onChange({ ...slot, fade: Math.max(0, v) }, "fade")} />
         <button className="ghost small" onClick={onRemove} title="Remove slot">
           ✕
         </button>
       </div>
       <div className="slot-alt small">
+        <DaysPicker
+          days={slot.days}
+          onChange={(days) => {
+            const next = { ...slot };
+            if (days.length === 0) delete next.days;
+            else next.days = days;
+            onChange(next);
+          }}
+        />
         {!alt ? (
           <button
             className="ghost small"
@@ -489,8 +412,7 @@ function SlotRow({
                   signal: "weather.cloud_cover",
                   above: true,
                   value: 80,
-                  scene:
-                    scenes.find((s) => s.id !== slot.scene)?.id ?? slot.scene,
+                  scene: scenes.find((s) => s.id !== slot.scene)?.id ?? slot.scene,
                 },
               })
             }
@@ -526,9 +448,7 @@ function SlotRow({
                 })
               }
             >
-              {!names.includes(alt.signal) && (
-                <option value={alt.signal}>{alt.signal}</option>
-              )}
+              {!names.includes(alt.signal) && <option value={alt.signal}>{alt.signal}</option>}
               {names.map((n) => (
                 <option key={n} value={n}>
                   {signalLabel(n)}
@@ -547,21 +467,8 @@ function SlotRow({
               <option value="above">is above</option>
               <option value="below">is below</option>
             </select>
-            <NumberInput
-              value={alt.value}
-              width={64}
-              onChange={(x) =>
-                onChange(
-                  { ...slot, instead: { ...alt, value: x } },
-                  "alt-value",
-                )
-              }
-            />
-            <span className={holds ? "warn" : "muted"}>
-              {v === null
-                ? "(no value yet)"
-                : `now ${Math.round(v * 10) / 10}${holds ? ": showing it" : ""}`}
-            </span>
+            <NumberInput value={alt.value} width={64} onChange={(x) => onChange({ ...slot, instead: { ...alt, value: x } }, "alt-value")} />
+            <span className={holds ? "warn" : "muted"}>{v === null ? "(no value yet)" : `now ${Math.round(v * 10) / 10}${holds ? ": showing it" : ""}`}</span>
             <button
               className="ghost small"
               onClick={() => {
@@ -581,32 +488,49 @@ function SlotRow({
 }
 
 /** The day from 00:00 to 24:00, coloured by the scene each slot shows, with a marker for now. */
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** 1 = Monday … 7 = Sunday, from the schedule's "YYYY-MM-DD hh:mm:ss" (site time). */
+function weekdayOf(now: string | undefined): number {
+  const d = now ? new Date(`${now.slice(0, 10)}T12:00:00Z`) : new Date();
+  return ((d.getUTCDay() + 6) % 7) + 1;
+}
+
+const runsOn = (slot: Slot, day: number) => !slot.days || slot.days.length === 0 || slot.days.includes(day);
+
+/**
+ * The day as coloured segments, one per slot, in the colour of its scene. Drag the edge where a
+ * slot starts to move its start (a sun slot moves its offset). Pick a weekday to see that day.
+ */
 function DayBar({
   mode,
   project,
   schedule,
+  onMove,
 }: {
   mode: Mode;
   project: Project;
   schedule: ScheduleStatus | null;
+  onMove: (index: number, start: Start, key: string) => void;
 }) {
-  const known = timeline(mode, schedule?.sun).filter(
-    (t) => t.minute !== null,
-  ) as { slot: Slot; index: number; minute: number }[];
-  const unknown = mode.slots.length - known.length;
-  const sceneOf = (id: string) =>
-    (project.scenes ?? []).find((s) => s.id === id);
+  const today = weekdayOf(schedule?.now);
+  const [day, setDay] = useState(today);
+  const bar = useRef<HTMLDivElement>(null);
+  const known = timeline(mode, schedule?.sun).filter((t) => t.minute !== null && runsOn(t.slot, day)) as {
+    slot: Slot;
+    index: number;
+    minute: number;
+  }[];
+  const unknown = mode.slots.filter((s) => runsOn(s, day)).length - known.length;
+  const sceneOf = (id: string) => (project.scenes ?? []).find((s) => s.id === id);
   const color = (id: string) => {
-    const top = [...(sceneOf(id)?.layers ?? [])]
-      .reverse()
-      .find((l) => l.enabled);
+    const top = [...(sceneOf(id)?.layers ?? [])].reverse().find((l) => l.enabled);
     return top ? swatch(top.generator) : "#333";
   };
   const segs: { from: number; to: number; slot: Slot }[] = [];
   if (known.length > 0) {
     const last = known[known.length - 1];
-    if (known[0].minute > 0)
-      segs.push({ from: 0, to: known[0].minute, slot: last.slot });
+    if (known[0].minute > 0) segs.push({ from: 0, to: known[0].minute, slot: last.slot });
     known.forEach((k, i) =>
       segs.push({
         from: k.minute,
@@ -615,13 +539,46 @@ function DayBar({
       }),
     );
   }
-  const nowM = schedule
-    ? Number(schedule.now.slice(11, 13)) * 60 +
-      Number(schedule.now.slice(14, 16))
-    : null;
+  const nowM = schedule && day === today ? Number(schedule.now.slice(11, 13)) * 60 + Number(schedule.now.slice(14, 16)) : null;
+  const [dragging, setDragging] = useState<{ index: number; minute: number } | null>(null);
+
+  const startDrag = (e: React.PointerEvent, k: { slot: Slot; index: number; minute: number }) => {
+    e.preventDefault();
+    const el = bar.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const key = `daybar-${Date.now()}`;
+    const orig = k.slot.start;
+    const move = (ev: PointerEvent) => {
+      const m = Math.round((Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)) * 1440) / 5) * 5;
+      const minute = Math.min(1435, m);
+      setDragging({ index: k.index, minute });
+      if (orig.kind === "clock") onMove(k.index, { kind: "clock", minute }, key);
+      else onMove(k.index, { ...orig, offset: Math.max(-720, Math.min(720, orig.offset + minute - k.minute)) }, key);
+    };
+    const up = () => {
+      setDragging(null);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
   return (
     <div>
-      <div className="daybar">
+      <div className="row" style={{ gap: 4, marginBottom: 6 }}>
+        {WEEKDAYS.map((d, i) => (
+          <button key={d} className={`small ${day === i + 1 ? "on" : "ghost"}`} onClick={() => setDay(i + 1)} title={i + 1 === today ? "Today" : undefined}>
+            {d}
+            {i + 1 === today ? " ·" : ""}
+          </button>
+        ))}
+        <span className="small muted grow" style={{ textAlign: "right" }}>
+          Drag an edge to move a slot&apos;s start.
+        </span>
+      </div>
+      <div className="daybar" ref={bar}>
         {segs.length === 0 && (
           <div className="seg" style={{ flex: 1, background: "#1b1e24" }}>
             No slots
@@ -640,25 +597,24 @@ function DayBar({
             {sceneOf(s.slot.scene)?.name}
           </div>
         ))}
-        {nowM !== null && (
+        {known.map((k) => (
           <div
-            className="now"
-            style={{ left: `${(nowM / 1440) * 100}%` }}
-            title={`Now ${hhmm(nowM)}`}
+            key={`h${k.index}`}
+            className="edge"
+            style={{ left: `calc(${(k.minute / 1440) * 100}% - 4px)` }}
+            onPointerDown={(e) => startDrag(e, k)}
+            title={`${sceneOf(k.slot.scene)?.name ?? ""} starts ${hhmm(k.minute)} (${describeStart(k.slot.start)})`}
           />
-        )}
+        ))}
+        {nowM !== null && <div className="now" style={{ left: `${(nowM / 1440) * 100}%` }} title={`Now ${hhmm(nowM)}`} />}
       </div>
       <div className="dayticks">
         {["00", "03", "06", "09", "12", "15", "18", "21", "24"].map((t) => (
           <span key={t}>{t}</span>
         ))}
       </div>
-      {unknown > 0 && (
-        <div className="small warn">
-          {unknown} slot(s) use sun times; set the location and Save to place
-          them.
-        </div>
-      )}
+      {dragging && <div className="small">Starts {hhmm(dragging.minute)}</div>}
+      {unknown > 0 && <div className="small warn">{unknown} slot(s) use sun times; set the location to place them.</div>}
     </div>
   );
 }
@@ -676,36 +632,27 @@ export function RunningCard({
   onLight: (p: Partial<LightState> & { resume?: boolean }) => void;
 }) {
   const mode = (project.modes ?? []).find((m) => m.id === light.mode);
-  const sceneName = (id: string | null | undefined) =>
-    (project.scenes ?? []).find((s) => s.id === id)?.name ??
-    (id ? id : "a free look");
+  const sceneName = (id: string | null | undefined) => (project.scenes ?? []).find((s) => s.id === id)?.name ?? (id ? id : "a free look");
   const held = light.override_until !== null && light.mode !== null;
   const until = held
     ? light.override_until! > 1e12
       ? "until you resume"
       : `until ${new Date(light.override_until! * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
     : "";
-  const nextSlot =
-    mode && schedule?.next_slot !== null && schedule?.next_slot !== undefined
-      ? mode.slots[schedule.next_slot]
-      : null;
+  const nextSlot = mode && schedule?.next_slot !== null && schedule?.next_slot !== undefined ? mode.slots[schedule.next_slot] : null;
   return (
     <div className="status-card small" style={{ display: "grid", gap: 4 }}>
       <div>
         <b>{light.on ? sceneName(light.scene_id) : "Lights off"}</b>
         {light.on && ` · ${Math.round(light.brightness * 100)}%`}
       </div>
-      {!mode && (
-        <div className="muted">No mode: scenes change only by hand.</div>
-      )}
+      {!mode && <div className="muted">No mode: scenes change only by hand.</div>}
       {mode && !held && (
         <div className="muted">
           Mode <b>{mode.name}</b>
           {schedule?.since ? ` since ${schedule.since.slice(11)}` : ""}
           {schedule?.instead ? " (weather/sensor scene)" : ""}
-          {nextSlot && schedule?.next_at
-            ? ` · next ${sceneName(nextSlot.scene)} at ${schedule.next_at.slice(11)}`
-            : ""}
+          {nextSlot && schedule?.next_at ? ` · next ${sceneName(nextSlot.scene)} at ${schedule.next_at.slice(11)}` : ""}
         </div>
       )}
       {mode && held && (
@@ -718,9 +665,79 @@ export function RunningCard({
           </button>
         </div>
       )}
-      {schedule?.problem && light.mode && (
-        <div className="bad">{schedule.problem}</div>
-      )}
+      {schedule?.problem && light.mode && <div className="bad">{schedule.problem}</div>}
+    </div>
+  );
+}
+
+/** Days a slot starts on. */
+function DaysPicker({ days, onChange }: { days?: number[]; onChange: (d: number[]) => void }) {
+  const d = [...(days ?? [])].sort();
+  const key = d.join(",");
+  const presets: [string, number[], string][] = [
+    ["", [], "every day"],
+    ["1,2,3,4,5", [1, 2, 3, 4, 5], "Mon–Fri"],
+    ["6,7", [6, 7], "Sat–Sun"],
+  ];
+  const known = presets.some(([k]) => k === key);
+  return (
+    <span className="row" style={{ gap: 4 }}>
+      <select
+        value={known ? key : "custom"}
+        onChange={(e) => {
+          const p = presets.find(([k]) => k === e.target.value);
+          if (p) onChange(p[1]);
+          else onChange(d.length ? d : [1]);
+        }}
+        title="Days this slot starts on"
+      >
+        {presets.map(([k, , label]) => (
+          <option key={k} value={k}>
+            {label}
+          </option>
+        ))}
+        <option value="custom">some days…</option>
+      </select>
+      {!known &&
+        WEEKDAYS.map((w, i) => (
+          <button
+            key={w}
+            className={`small ${d.includes(i + 1) ? "on" : "ghost"}`}
+            onClick={() => onChange(d.includes(i + 1) ? d.filter((x) => x !== i + 1) : [...d, i + 1].sort())}
+          >
+            {w.slice(0, 2)}
+          </button>
+        ))}
+    </span>
+  );
+}
+
+/** IANA time zone of the site; empty: the engine PC's own zone. */
+function TimeZoneInput({ value, onChange }: { value?: string; onChange: (tz: string | undefined) => void }) {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zones = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+  return (
+    <div className="grid2" style={{ marginTop: 6 }}>
+      <label title="Clock slots and sun times use this zone. Empty: the zone of the PC the engine runs on.">Time zone</label>
+      <div className="row" style={{ gap: 4 }}>
+        <input
+          list="tz-list"
+          value={value ?? ""}
+          placeholder={`PC's zone (${here})`}
+          onChange={(e) => onChange(e.target.value.trim() || undefined)}
+          style={{ width: 150 }}
+        />
+        <datalist id="tz-list">
+          {zones.map((z) => (
+            <option key={z} value={z} />
+          ))}
+        </datalist>
+        {!value && (
+          <button className="ghost small" onClick={() => onChange(here)} title="Fix the zone, so a PC set to another zone can't move the schedule">
+            Set
+          </button>
+        )}
+      </div>
     </div>
   );
 }
