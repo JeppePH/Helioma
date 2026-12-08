@@ -95,7 +95,7 @@ pub struct Shared {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdentifyTarget {
-    Fixture(String),
+    Fixtures(Vec<String>),
     Node(String),
 }
 
@@ -427,7 +427,7 @@ fn identify_mask(project: &Project, target: &IdentifyTarget) -> Vec<bool> {
         .fixtures
         .iter()
         .map(|f| match target {
-            IdentifyTarget::Fixture(id) => f.id == *id,
+            IdentifyTarget::Fixtures(ids) => ids.contains(&f.id),
             IdentifyTarget::Node(id) => f.patch.node == *id,
         })
         .collect()

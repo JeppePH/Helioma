@@ -31,6 +31,21 @@ pub struct PixelCtx {
     pub cy: f32,
     /// Width / height of the area the pixel is in (keeps radial shapes round).
     pub aspect: f32,
+    /// The fixture's zone as `zone_hash(id)`; `ZONE_NONE` without one; 0 (default): any zone,
+    /// used for the content picture where every layer shows.
+    pub zone: u32,
+}
+
+/// `PixelCtx::zone` of a pixel on a fixture without a zone.
+pub const ZONE_NONE: u32 = 1;
+
+/// A zone id as a number for `PixelCtx::zone` (FNV-1a, never 0 or 1).
+pub fn zone_hash(id: &str) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    for b in id.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x01000193);
+    }
+    h.max(2)
 }
 
 /// A rectangle on the stage that a layer's content is drawn into: centre, size (cm) and rotation
@@ -94,6 +109,10 @@ impl Scene {
             if !l.enabled || l.opacity <= 0.0 {
                 continue;
             }
+            if !l.zones.is_empty() && p.zone != 0 && !l.zones.iter().any(|z| zone_hash(z) == p.zone)
+            {
+                continue;
+            }
             let c = match &l.area {
                 None => l.generator.sample(p, t),
                 Some(a) => match a.local(p) {
@@ -123,6 +142,9 @@ pub struct Layer {
     /// Where on the stage the content is drawn. None: the whole stage.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub area: Option<Area>,
+    /// Only pixels on fixtures in these zones see the layer. Empty: every pixel.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<String>,
 }
 
 impl Default for Layer {
@@ -135,6 +157,7 @@ impl Default for Layer {
             blend: Blend::Normal,
             opacity: 1.0,
             area: None,
+            zones: vec![],
         }
     }
 }

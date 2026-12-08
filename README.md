@@ -89,6 +89,26 @@ colours the engine sends (polled from `/api/preview`).
   fixtures, flash its LED, rename it, open its web page.
 - Undo/redo (Ctrl+Z / Ctrl+Y) for every edit. Fixtures not yet on the lights are drawn grey.
 
+#### Mapping at full scale
+
+- **+ Strips…** adds a row of parallel strips in one go (count, length, LEDs/m, direction, spacing, every other
+  one reversed, zone, LED type) and patches them over the nodes you tick, with a preview of the outputs used.
+- **Several at once**: drag a box on empty space, Shift/Ctrl-click, Ctrl+A, or **Select** on a zone. Drag any of them
+  to move them all; arrows nudge, Ctrl+D duplicates, R reverses, Del deletes. The inspector aligns (edges, centres),
+  spreads (even, or a fixed gap), turns the group, sets zone, colour order and LED type, makes **copies in a row**,
+  and **Auto-patch…**: strips one after another on outputs and nodes, in map order, filling each output or one
+  strip per output, after what is already there. Pan with right-drag, Space-drag or Alt-drag.
+- **Zones** (left tab): each strip is in one zone, shown in its colour on the map. Hide or lock a zone to work on
+  the rest. In a scene, a layer can cover only some zones (**Zones** chips under Covers).
+- **Patch** (toolbar, or P): every node and output with pixel ranges, universes and load, plus a list of problems
+  (overlaps, strips past the end of an output, missing nodes, duplicate IPs). Click a row to select, double-click
+  to show it on the map; **Pack** closes gaps on a node.
+- **Files**: export the layout as JSON (nodes, zones, strips) or a CSV strip list for a spreadsheet; import a JSON
+  (replaces the layout, scenes and modes stay) or a CSV (updates strips by name, adds new ones, makes zones by
+  name). Nothing reaches the lights before Save.
+- Checked with the first install's size: 5 nodes, 40 strips, 8,400 px, 80 universes; the engine renders a frame in
+  about 2 ms, and the map only draws what is on screen.
+
 ### Scenes: the library
 
 Scenes are saved in the project. **+ Scene** starts one empty, from what the lights show now, or from a ready look
@@ -208,5 +228,6 @@ cd ui && npm test && npm run build
 - [x] Modes: clock and sun slots, manual hold and resume
 - [x] Inputs: weather, sun height, MQTT and HTTP sensors, bindings, slot alternatives
 - [x] Home Assistant over MQTT discovery: light, scene, mode, resume, running sensor
+- [x] Full-scale mapping: zones, multi-select, align/spread, rows of strips, auto-patch, patch overview, CSV/JSON
 - [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
 - [ ] Later: scenes library, colour pipeline and power budget, inputs and modes

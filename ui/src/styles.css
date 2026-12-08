@@ -90,6 +90,10 @@ input[type="color"] { padding: 0 2px; height: 26px; width: 36px; }
   display: flex; gap: 4px; align-items: center; padding: 4px; border-radius: 10px;
   background: rgba(22, 24, 28, 0.92); border: 1px solid var(--line); box-shadow: 0 4px 20px rgba(0,0,0,0.4);
 }
+.toolbar { left: 10px; right: 10px; transform: none; width: fit-content; margin: 0 auto; flex-wrap: wrap; justify-content: center; }
+.toolbar > * { flex: none; white-space: nowrap; }
+.toolbar select { max-width: 190px; }
+.seg-choice > button { white-space: nowrap; }
 .toolbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
 .toolopts { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; gap: 8px; align-items: center;
   padding: 6px 10px; border-radius: 8px; background: rgba(22,24,28,0.92); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
@@ -137,4 +141,155 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .ha-list {
   margin: 4px 0 6px 18px;
   padding: 0;
+}
+
+/* Mapping at scale: zones, multi-select, dialogs, patch overview */
+.side-tabs {
+  margin: 8px 8px 0;
+  display: flex;
+}
+.side-tabs button {
+  flex: 1;
+}
+.zone-row {
+  padding: 6px 4px;
+  border-radius: 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid #1c1f25;
+}
+.zone-row.sel {
+  background: rgba(90, 160, 255, 0.12);
+}
+.zone-color {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+  flex: none;
+}
+.zone-color.none {
+  display: inline-block;
+  background: repeating-linear-gradient(45deg, #2a2e36 0 3px, transparent 3px 6px);
+}
+.zone-name {
+  width: 100%;
+  padding: 2px 4px;
+  font-weight: 600;
+}
+.zone-row .icon {
+  min-width: 26px;
+  padding: 2px 4px;
+}
+.zone-row .icon.off {
+  opacity: 0.5;
+}
+.zone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 6px;
+  flex: none;
+}
+.zone-tag {
+  border-left: 3px solid;
+  padding-left: 6px;
+}
+.zone-chip {
+  border: 1px solid;
+}
+.modal-back {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8vh;
+}
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+  width: min(560px, 94vw);
+  max-height: 84vh;
+  overflow: auto;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+.patch-view {
+  flex: 1;
+  overflow: auto;
+  padding: 62px 18px 12px;
+}
+.patch-summary {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.patch-summary .ok {
+  color: var(--ok);
+}
+.patch-problems {
+  border: 1px solid var(--bad);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 13px;
+}
+.link {
+  cursor: pointer;
+}
+.link:hover {
+  text-decoration: underline;
+}
+.patch-node {
+  margin-bottom: 18px;
+}
+.patch-node-head {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.patch-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.patch-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 4px 6px;
+}
+.patch-table td {
+  padding: 3px 6px;
+  border-top: 1px solid #1c1f25;
+  vertical-align: top;
+}
+.patch-table tbody tr {
+  cursor: pointer;
+}
+.patch-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.03);
+}
+.patch-table tr.sel td {
+  background: rgba(90, 160, 255, 0.14);
+}
+.patch-table tr.has-problem td {
+  color: #ffb3b3;
+}
+.patch-table td.patch-out {
+  background: var(--panel) !important;
+  border-right: 1px solid var(--line);
+  color: var(--text) !important;
+}
+.mono {
+  font-variant-numeric: tabular-nums;
 }

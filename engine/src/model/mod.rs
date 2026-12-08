@@ -16,6 +16,9 @@ pub struct Project {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub fixtures: Vec<Fixture>,
+    /// Zones: named groups of fixtures (each fixture in at most one). Layers can target zones.
+    #[serde(default)]
+    pub zones: Vec<Zone>,
     #[serde(default = "default_fps")]
     pub fps: u32,
     /// The scene library.
@@ -85,8 +88,19 @@ impl Project {
                 errors.push(format!("{}: universes per output must be 1 to 4", n.name));
             }
         }
+        let mut zids = std::collections::HashSet::new();
+        for z in &self.zones {
+            if z.id.is_empty() || !zids.insert(z.id.as_str()) {
+                errors.push(format!("zone id '{}' is empty or used twice", z.id));
+            }
+        }
         let mut fids = std::collections::HashSet::new();
         for f in &self.fixtures {
+            if let Some(z) = &f.zone {
+                if !zids.contains(z.as_str()) {
+                    errors.push(format!("{}: zone '{z}' is not in the project", f.name));
+                }
+            }
             if f.id.is_empty() || !fids.insert(f.id.as_str()) {
                 errors.push(format!("strip id '{}' is empty or used twice", f.id));
             }
@@ -230,6 +244,7 @@ impl Project {
             },
             nodes: vec![],
             fixtures: vec![],
+            zones: vec![],
             fps: default_fps(),
             scenes: vec![],
             modes: vec![],
@@ -240,6 +255,19 @@ impl Project {
             bindings: vec![],
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Zone {
+    pub id: String,
+    pub name: String,
+    /// Colour on the map, as `#rrggbb`.
+    #[serde(default = "zone_color")]
+    pub color: String,
+}
+
+fn zone_color() -> String {
+    "#5aa0ff".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,6 +326,9 @@ pub struct Fixture {
     /// Free-text LED type, e.g. "WS2812B 120/m". Informational for now; power data comes later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub led_type: Option<String>,
+    /// The zone the fixture belongs to (id in `Project::zones`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
 }
 
 /// How the pixels of a fixture are laid out.

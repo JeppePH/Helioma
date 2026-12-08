@@ -315,6 +315,9 @@ struct Identify {
     /// Fixture id to light, or null to stop.
     #[serde(default)]
     fixture: Option<String>,
+    /// Or: several fixtures.
+    #[serde(default)]
+    fixtures: Vec<String>,
     /// Or: light every fixture on this node.
     #[serde(default)]
     node: Option<String>,
@@ -328,10 +331,12 @@ fn identify_seconds() -> f32 {
 
 async fn identify(State(s): S, Json(i): Json<Identify>) -> Response {
     let until = Instant::now() + Duration::from_secs_f32(i.seconds.clamp(0.0, 600.0));
-    let target = match (i.fixture, i.node) {
-        (Some(f), _) => Some(IdentifyTarget::Fixture(f)),
-        (None, Some(n)) => Some(IdentifyTarget::Node(n)),
-        (None, None) => None,
+    let mut fixtures = i.fixtures;
+    fixtures.extend(i.fixture);
+    let target = match (fixtures.is_empty(), i.node) {
+        (false, _) => Some(IdentifyTarget::Fixtures(fixtures)),
+        (true, Some(n)) => Some(IdentifyTarget::Node(n)),
+        (true, None) => None,
     };
     s.identify.send_replace(target.map(|t| (t, until)));
     StatusCode::NO_CONTENT.into_response()

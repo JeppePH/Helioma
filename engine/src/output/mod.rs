@@ -150,6 +150,11 @@ impl OutputFrame {
                         cx: p[0],
                         cy: p[1],
                         aspect: sw / sh,
+                        zone: f
+                            .zone
+                            .as_deref()
+                            .map(crate::render::zone_hash)
+                            .unwrap_or(crate::render::ZONE_NONE),
                     },
                 });
             }
@@ -443,6 +448,30 @@ mod tests {
         let d = &f.slots[0].data;
         assert_eq!(&d[0..6], &[0; 6]); // pixels 0 and 1 are not mapped
         assert_eq!(&d[6..12], &[128, 64, 0, 128, 64, 0]);
+    }
+
+    #[test]
+    fn zoned_layers_reach_only_their_zone() {
+        let mut a = strip("s1", "a", 1, 0, 1);
+        a.zone = Some("ceiling".into());
+        let b = strip("s2", "a", 1, 1, 1);
+        let mut p = project(vec![node("a", 1, 0, false)], vec![a, b]);
+        p.zones.push(crate::model::Zone {
+            id: "ceiling".into(),
+            name: "Ceiling".into(),
+            color: "#fff".into(),
+        });
+        let mut scene = solid([0.0, 0.0, 1.0]);
+        scene.layers.push(crate::render::Layer {
+            generator: crate::render::Generator::Solid {
+                color: [1.0, 0.0, 0.0],
+            },
+            zones: vec!["ceiling".into()],
+            ..Default::default()
+        });
+        let mut f = OutputFrame::new(&p);
+        f.render(&scene, 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..6], &[255, 0, 0, 0, 0, 255]);
     }
 
     #[test]

@@ -21,9 +21,11 @@ import {
   updateShape,
 } from "../edit";
 import { useContent, type PreviewMap } from "../preview";
-import { replaceFixture, rotateFixture, setStripLength } from "../transform";
+import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
 import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Settings, Shape } from "../types";
 import { ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
+import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
+import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
 
 interface Props {
@@ -51,55 +53,112 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
   const [showContent, setShowContent] = useState(() => localStorage.getItem("showContent") !== "0");
   useEffect(() => localStorage.setItem("showContent", showContent ? "1" : "0"), [showContent]);
   const content = useContent(scene, showContent);
-  const [sel, setSel] = useState<Selection>(null);
+  const [selIds, setSelIds] = useState<string[]>([]);
+  const [selNode, setSelNode] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [fit, setFit] = useState(0);
+  const [view, setView] = useState<"map" | "patch">(() => (localStorage.getItem("mapView") === "patch" ? "patch" : "map"));
+  useEffect(() => localStorage.setItem("mapView", view), [view]);
+  const [leftTab, setLeftTab] = useState<"outputs" | "zones">(() => (localStorage.getItem("mapLeftTab") === "zones" ? "zones" : "outputs"));
+  useEffect(() => localStorage.setItem("mapLeftTab", leftTab), [leftTab]);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [hiddenZones, setHiddenZones] = useStoredSet("hiddenZones");
+  const [lockedZones, setLockedZones] = useStoredSet("lockedZones");
   const [identifyOnSelect, setIdentifyOnSelect] = useState(() => localStorage.getItem("identifyOnSelect") !== "0");
   const [opts, setOpts] = useState<ToolOptions>(() => {
     try {
       return JSON.parse(localStorage.getItem("toolOptions") ?? "") as ToolOptions;
     } catch {
-      return { ledsPerM: 120, matrix: { cols: 16, rows: 16, pitch: 1, serpentine: true, vertical: false }, ring: { pixels: 24, diameter: 6.6 } };
+      return {
+        ledsPerM: 120,
+        matrix: {
+          cols: 16,
+          rows: 16,
+          pitch: 1,
+          serpentine: true,
+          vertical: false,
+        },
+        ring: { pixels: 24, diameter: 6.6 },
+      };
     }
   });
   useEffect(() => localStorage.setItem("toolOptions", JSON.stringify(opts)), [opts]);
   useEffect(() => localStorage.setItem("identifyOnSelect", identifyOnSelect ? "1" : "0"), [identifyOnSelect]);
   const found = usePoll<DiscoveredNode[]>("/api/discovery", 2000);
 
+  // Zones: colour per fixture, and which fixtures are hidden or locked on the map.
+  const { colors, hidden, locked } = useMemo(() => {
+    const zc = new Map(zonesOf(draft).map((z) => [z.id, z.color]));
+    const colors = new Map<string, string>();
+    const hidden = new Set<string>();
+    const locked = new Set<string>();
+    for (const f of draft.fixtures) {
+      const z = f.zone ?? NO_ZONE;
+      const c = f.zone ? zc.get(f.zone) : undefined;
+      if (c) colors.set(f.id, c);
+      if (hiddenZones.has(z)) hidden.add(f.id);
+      if (lockedZones.has(z)) locked.add(f.id);
+    }
+    return { colors, hidden, locked };
+  }, [draft.fixtures, draft.zones, hiddenZones, lockedZones]);
+
+  // Drop ids of fixtures that are gone (undo, delete, import).
+  const live = useMemo(() => {
+    const ids = new Set(draft.fixtures.map((f) => f.id));
+    return selIds.filter((id) => ids.has(id));
+  }, [selIds, draft.fixtures]);
+  const selectFixtures = (ids: string[]) => {
+    setSelIds(ids);
+    setSelNode(null);
+  };
+
   // Draw onto the picked output, or the first one with room.
   const active = target && draft.nodes.some((n) => n.id === target.node) ? target : firstFreeOutput(draft);
   const activeNode = draft.nodes.find((n) => n.id === active?.node);
   const capacityLeft = active && activeNode ? outputCapacity(activeNode) - nextStartPixel(draft, active.node, active.output) : undefined;
-  const selectedFixture = sel?.kind === "fixture" ? (draft.fixtures.find((f) => f.id === sel.id) ?? null) : null;
-  const selectedNode = sel?.kind === "node" ? (draft.nodes.find((n) => n.id === sel.id) ?? null) : null;
+  const selectedFixture = live.length === 1 ? (draft.fixtures.find((f) => f.id === live[0]) ?? null) : null;
+  const selectedMany = live.length > 1 ? draft.fixtures.filter((f) => live.includes(f.id)) : [];
+  const selectedNode = selNode ? (draft.nodes.find((n) => n.id === selNode) ?? null) : null;
+  const sel: Selection = selectedNode ? { kind: "node", id: selectedNode.id } : selectedFixture ? { kind: "fixture", id: selectedFixture.id } : null;
 
-  // Light the selected fixture on the real LEDs.
+  // Light the selected fixtures on the real LEDs.
+  const identifyKey = live.filter((id) => !pending.has(id)).join(",");
   useEffect(() => {
-    if (!identifyOnSelect) return;
-    const id = selectedFixture?.id;
-    if (id && !pending.has(id)) {
-      api.post("/api/identify", { fixture: id, seconds: 15 }).catch(() => undefined);
-      return () => void api.post("/api/identify", { fixture: null }).catch(() => undefined);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedFixture?.id, identifyOnSelect]);
+    if (!identifyOnSelect || !identifyKey) return;
+    api.post("/api/identify", { fixtures: identifyKey.split(","), seconds: 15 }).catch(() => undefined);
+    return () => void api.post("/api/identify", { fixture: null }).catch(() => undefined);
+  }, [identifyKey, identifyOnSelect]);
 
   const create = (f: NewFixture) => {
     if (!active) {
       onError("Add a node first: + Node in the left panel.");
       return;
     }
-    const r = addFixture(draft, { ...f, node: active.node, output: active.output });
+    const r = addFixture(draft, {
+      ...f,
+      node: active.node,
+      output: active.output,
+    });
     setDraft(r.project);
-    setSel({ kind: "fixture", id: r.id });
+    selectFixtures([r.id]);
     if (tool === "matrix" || tool === "ring") setTool("select");
+  };
+
+  const duplicateSelection = () => {
+    if (live.length === 0) return;
+    const b = bounds(draft.fixtures.filter((f) => live.includes(f.id)));
+    const dy = b ? Math.max(10, Math.ceil((b[3] - b[1] + 10) / 5) * 5) : 20;
+    const r = arrayCopies(draft, live, 1, 0, dy);
+    setDraft(r.project);
+    selectFixtures(r.ids);
   };
 
   // Keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+      if (dialog) return;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -108,32 +167,40 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
       } else if (mod && e.key.toLowerCase() === "y") {
         e.preventDefault();
         redo();
-      } else if (mod && e.key.toLowerCase() === "d" && selectedFixture) {
+      } else if (mod && e.key.toLowerCase() === "d" && live.length > 0) {
         e.preventDefault();
-        const r = duplicateFixture(draft, selectedFixture.id);
-        setDraft(r.project);
-        setSel({ kind: "fixture", id: r.id });
+        duplicateSelection();
+      } else if (mod && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        selectFixtures(draft.fixtures.filter((f) => !hidden.has(f.id) && !locked.has(f.id)).map((f) => f.id));
       } else if (mod) {
         return;
       } else if (e.key === "Delete" || (e.key === "Backspace" && tool === "select")) {
-        if (selectedFixture) {
-          setDraft((p) => removeFixture(p, selectedFixture.id));
-          setSel(null);
+        if (live.length > 0) {
+          setDraft((p) => removeMany(p, live));
+          selectFixtures([]);
         }
-      } else if (e.key.startsWith("Arrow") && selectedFixture) {
+      } else if (e.key.startsWith("Arrow") && live.length > 0) {
         e.preventDefault();
         const d = e.shiftKey ? 10 : 1;
-        const [dx, dy] = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key] ?? [0, 0];
-        setDraft((p) => moveFixture(p, selectedFixture.id, dx, dy), `nudge-${selectedFixture.id}`);
+        const [dx, dy] = {
+          ArrowLeft: [-d, 0],
+          ArrowRight: [d, 0],
+          ArrowUp: [0, -d],
+          ArrowDown: [0, d],
+        }[e.key] ?? [0, 0];
+        const movable = live.filter((id) => !locked.has(id));
+        setDraft((p) => moveMany(p, movable, dx, dy), `nudge-${movable.join(",")}`);
       } else if (e.key === "v") setTool("select");
       else if (e.key === "s") setTool("strip");
       else if (e.key === "m") setTool("matrix");
       else if (e.key === "o") setTool("ring");
+      else if (e.key === "p") setView(view === "map" ? "patch" : "map");
       else if (e.key === "f") setFit((n) => n + 1);
-      else if (e.key === "r" && selectedFixture) setDraft((p) => reverseFixture(p, selectedFixture.id));
+      else if (e.key === "r" && live.length > 0) setDraft((p) => reverseMany(p, live));
       else if (e.key === "Escape") {
         if (tool !== "select") setTool("select");
-        else setSel(null);
+        else selectFixtures([]);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -143,106 +210,195 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
   return (
     <div className="workspace">
       <aside className="side">
-        <OutputsTree
-          draft={draft}
-          setDraft={setDraft}
-          active={active}
-          onActive={(t) => {
-            setTarget(t);
-            setSel(null);
-          }}
-          sel={sel}
-          onSel={setSel}
-          found={found.data ?? []}
-          health={health}
-        />
+        <div className="seg-choice side-tabs">
+          <button className={leftTab === "outputs" ? "on" : ""} onClick={() => setLeftTab("outputs")}>
+            Outputs
+          </button>
+          <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
+            Zones ({zonesOf(draft).length})
+          </button>
+        </div>
+        {leftTab === "outputs" ? (
+          <OutputsTree
+            draft={draft}
+            setDraft={setDraft}
+            active={active}
+            onActive={(t) => {
+              setTarget(t);
+              selectFixtures([]);
+            }}
+            sel={sel}
+            selIds={live}
+            onSel={(s, additive) => {
+              if (s?.kind === "node") {
+                setSelNode(s.id);
+                setSelIds([]);
+              } else if (s?.kind === "fixture") selectFixtures(additive ? (live.includes(s.id) ? live.filter((x) => x !== s.id) : [...live, s.id]) : [s.id]);
+              else selectFixtures([]);
+            }}
+            found={found.data ?? []}
+            health={health}
+          />
+        ) : (
+          <ZonesPanel
+            draft={draft}
+            setDraft={setDraft}
+            selIds={live}
+            onSelect={selectFixtures}
+            hidden={hiddenZones}
+            locked={lockedZones}
+            toggleHidden={(z) => setHiddenZones((s) => toggle(s, z))}
+            toggleLocked={(z) => setLockedZones((s) => toggle(s, z))}
+          />
+        )}
       </aside>
 
       <div className="center">
         <div className="toolbar">
-          <ToolButton tool="select" cur={tool} set={setTool} label="Select" k="V" />
-          <ToolButton tool="strip" cur={tool} set={setTool} label="Strip" k="S" />
-          <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" />
-          <ToolButton tool="ring" cur={tool} set={setTool} label="Ring" k="O" />
+          <div className="seg-choice">
+            <button className={view === "map" ? "on" : ""} onClick={() => setView("map")} title="P switches">
+              Map
+            </button>
+            <button className={view === "patch" ? "on" : ""} onClick={() => setView("patch")} title="P switches">
+              Patch
+            </button>
+          </div>
           <span className="sep" />
-          <span className="small muted" style={{ whiteSpace: "nowrap" }}>Draws to</span>
-          <select
-            value={active ? `${active.node}|${active.output}` : ""}
-            onChange={(e) => {
-              const [node, output] = e.target.value.split("|");
-              setTarget({ node, output: Number(output) });
-            }}
-            disabled={!active}
-          >
-            {!active && <option value="">no node yet</option>}
-            {draft.nodes.flatMap((n) =>
-              Array.from({ length: 8 }, (_, i) => i + 1).map((o) => (
-                <option key={`${n.id}|${o}`} value={`${n.id}|${o}`}>
-                  {n.name} · Out {o} ({nextStartPixel(draft, n.id, o)}/{outputCapacity(n)} px)
-                </option>
-              )),
-            )}
-          </select>
+          {view === "map" && (
+            <>
+              <ToolButton tool="select" cur={tool} set={setTool} label="Select" k="V" />
+              <ToolButton tool="strip" cur={tool} set={setTool} label="Strip" k="S" />
+              <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" />
+              <ToolButton tool="ring" cur={tool} set={setTool} label="Ring" k="O" />
+            </>
+          )}
+          <button className="ghost" onClick={() => setDialog({ kind: "rows" })} title="Add many strips at once, patched for you">
+            + Strips…
+          </button>
           <span className="sep" />
+          {view === "map" && (
+            <>
+              <select
+                title="New strips drawn on the map go to this output"
+                value={active ? `${active.node}|${active.output}` : ""}
+                onChange={(e) => {
+                  const [node, output] = e.target.value.split("|");
+                  setTarget({ node, output: Number(output) });
+                }}
+                disabled={!active}
+              >
+                {!active && <option value="">no node yet</option>}
+                {draft.nodes.flatMap((n) =>
+                  Array.from({ length: 8 }, (_, i) => i + 1).map((o) => (
+                    <option key={`${n.id}|${o}`} value={`${n.id}|${o}`}>
+                      To {n.name} · Out {o} ({nextStartPixel(draft, n.id, o)}/{outputCapacity(n)})
+                    </option>
+                  )),
+                )}
+              </select>
+              <span className="sep" />
+            </>
+          )}
           <button className="ghost" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
             ↶
           </button>
           <button className="ghost" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
             ↷
           </button>
-          <button className="ghost" onClick={() => setFit((n) => n + 1)} title="Fit to view (F)">
-            Fit
+          {view === "map" && (
+            <button className="ghost" onClick={() => setFit((n) => n + 1)} title="Fit to view (F)">
+              Fit
+            </button>
+          )}
+          <button className="ghost" onClick={() => setDialog({ kind: "files" })} title="Export or import the layout as JSON or CSV">
+            Files
           </button>
-          <label className="switch small" title="Light the selected fixture white on the real LEDs">
+          <label className="switch small" title="Light the selected fixtures white on the real LEDs">
             <input type="checkbox" checked={identifyOnSelect} onChange={(e) => setIdentifyOnSelect(e.target.checked)} />
             Identify
           </label>
-          <label className="switch small" title="Show the generated content under the LEDs">
-            <input type="checkbox" checked={showContent} onChange={(e) => setShowContent(e.target.checked)} />
-            Content
-          </label>
+          {view === "map" && (
+            <label className="switch small" title="Show the generated content under the LEDs">
+              <input type="checkbox" checked={showContent} onChange={(e) => setShowContent(e.target.checked)} />
+              Content
+            </label>
+          )}
         </div>
-        {tool !== "select" && <ToolOptionsBar tool={tool} opts={opts} setOpts={setOpts} />}
-        {draft.nodes.length === 0 && (
-          <div className="empty" style={{ position: "absolute", top: "40%", left: 0, right: 0, zIndex: 1, pointerEvents: "none" }}>
-            Start by adding a node: <b>+ Node</b> on the left. Then pick an output and draw strips here.
-          </div>
-        )}
-        <MapCanvas
-          project={draft}
-          preview={preview}
-          selected={selectedFixture?.id ?? null}
-          onSelect={(id) => setSel(id ? { kind: "fixture", id } : null)}
-          onMove={(id, dx, dy, key) => setDraft((p) => moveFixture(p, id, dx, dy), key)}
-          tool={tool}
-          options={opts}
-          onCreate={create}
-          onToolDone={() => setTool("select")}
-          fitSignal={fit}
-          pending={pending}
-          capacityLeft={capacityLeft}
-          onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
-          content={content}
-          contentAlpha={0.45}
-        />
-        {activeNode && active && tool !== "select" && (
-          <div className="hud" style={{ bottom: 40 }}>
-            New fixtures go to <b style={{ color: "var(--accent)" }}>{activeNode.name} · Out {active.output}</b>, starting at pixel{" "}
-            {nextStartPixel(draft, active.node, active.output)} (universe {outputUniverses(activeNode, active.output).join(", ")})
-          </div>
+        {view === "patch" ? (
+          <PatchView
+            draft={draft}
+            setDraft={setDraft}
+            selIds={live}
+            onSelect={selectFixtures}
+            onShow={(ids) => {
+              selectFixtures(ids);
+              setView("map");
+            }}
+          />
+        ) : (
+          <>
+            {tool !== "select" && <ToolOptionsBar tool={tool} opts={opts} setOpts={setOpts} />}
+            {draft.nodes.length === 0 && (
+              <div
+                className="empty"
+                style={{
+                  position: "absolute",
+                  top: "40%",
+                  left: 0,
+                  right: 0,
+                  zIndex: 1,
+                  pointerEvents: "none",
+                }}
+              >
+                Start by adding a node: <b>+ Node</b> on the left. Then pick an output and draw strips here, or add many with <b>+ Strips…</b>
+              </div>
+            )}
+            <MapCanvas
+              project={draft}
+              preview={preview}
+              selected={live}
+              onSelect={selectFixtures}
+              onMove={(ids, dx, dy, key) => setDraft((p) => moveMany(p, ids, dx, dy), key)}
+              hidden={hidden}
+              locked={locked}
+              colors={colors}
+              tool={tool}
+              options={opts}
+              onCreate={create}
+              onToolDone={() => setTool("select")}
+              fitSignal={fit}
+              pending={pending}
+              capacityLeft={capacityLeft}
+              onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
+              content={content}
+              contentAlpha={0.45}
+            />
+            {activeNode && active && tool !== "select" && (
+              <div className="hud" style={{ bottom: 40 }}>
+                New fixtures go to{" "}
+                <b style={{ color: "var(--accent)" }}>
+                  {activeNode.name} · Out {active.output}
+                </b>
+                , starting at pixel {nextStartPixel(draft, active.node, active.output)} (universe {outputUniverses(activeNode, active.output).join(", ")})
+              </div>
+            )}
+          </>
         )}
       </div>
 
       <aside className="side right">
-        {selectedFixture ? (
+        {selectedMany.length > 1 ? (
+          <MultiInspector fs={selectedMany} draft={draft} setDraft={setDraft} onSelect={selectFixtures} openDialog={setDialog} />
+        ) : selectedFixture ? (
           <FixtureInspector
             key={selectedFixture.id}
             f={selectedFixture}
             draft={draft}
             setDraft={setDraft}
             pending={pending.has(selectedFixture.id)}
-            onClose={() => setSel(null)}
-            onSelect={(id) => setSel({ kind: "fixture", id })}
+            onClose={() => selectFixtures([])}
+            onSelect={(id) => selectFixtures([id])}
+            openDialog={setDialog}
           />
         ) : selectedNode ? (
           <NodeInspector
@@ -252,7 +408,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
             setDraft={setDraft}
             found={found.data?.find((d) => d.ip === selectedNode.ip) ?? null}
             health={health?.nodes.find((h) => h.id === selectedNode.id) ?? null}
-            onRemoved={() => setSel(null)}
+            onRemoved={() => setSelNode(null)}
             onRenamed={found.reload}
             onError={onError}
           />
@@ -260,8 +416,37 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           <Help draft={draft} />
         )}
       </aside>
+      {dialog?.kind === "rows" && <RowsDialog draft={draft} setDraft={setDraft} onDone={selectFixtures} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "autopatch" && <AutoPatchDialog draft={draft} setDraft={setDraft} ids={dialog.ids} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "array" && <ArrayDialog draft={draft} setDraft={setDraft} ids={dialog.ids} onDone={selectFixtures} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "files" && <FilesDialog draft={draft} setDraft={setDraft} onClose={() => setDialog(null)} />}
     </div>
   );
+}
+
+function toggle(s: Set<string>, k: string): Set<string> {
+  const n = new Set(s);
+  if (n.has(k)) n.delete(k);
+  else n.add(k);
+  return n;
+}
+
+/** A set of strings kept in localStorage (view state, not part of the project). */
+function useStoredSet(key: string): [Set<string>, (f: (s: Set<string>) => Set<string>) => void] {
+  const [s, setS] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const update = (f: (s: Set<string>) => Set<string>) =>
+    setS((cur) => {
+      const next = f(cur);
+      localStorage.setItem(key, JSON.stringify([...next]));
+      return next;
+    });
+  return [s, update];
 }
 
 function ToolButton({ tool, cur, set, label, k }: { tool: Tool; cur: Tool; set: (t: Tool) => void; label: string; k: string }) {
@@ -305,9 +490,16 @@ function ToolOptionsBar({ tool, opts, setOpts }: { tool: Tool; opts: ToolOptions
   if (tool === "ring")
     return (
       <div className="toolopts">
-        <NumberInput value={opts.ring.pixels} min={1} width={56} onChange={(v) => setOpts({ ...opts, ring: { ...opts.ring, pixels: Math.round(v) } })} />{" "}
-        LEDs, diameter
-        <NumberInput value={opts.ring.diameter} min={0.5} step={0.1} width={60} onChange={(v) => setOpts({ ...opts, ring: { ...opts.ring, diameter: v } })} /> cm
+        <NumberInput value={opts.ring.pixels} min={1} width={56} onChange={(v) => setOpts({ ...opts, ring: { ...opts.ring, pixels: Math.round(v) } })} /> LEDs,
+        diameter
+        <NumberInput
+          value={opts.ring.diameter}
+          min={0.5}
+          step={0.1}
+          width={60}
+          onChange={(v) => setOpts({ ...opts, ring: { ...opts.ring, diameter: v } })}
+        />{" "}
+        cm
       </div>
     );
   return null;
@@ -319,6 +511,7 @@ function OutputsTree({
   active,
   onActive,
   sel,
+  selIds,
   onSel,
   found,
   health,
@@ -328,13 +521,15 @@ function OutputsTree({
   active: Target | null;
   onActive: (t: Target) => void;
   sel: Selection;
-  onSel: (s: Selection) => void;
+  selIds: string[];
+  onSel: (s: Selection, additive?: boolean) => void;
   found: DiscoveredNode[];
   health: Health | null;
 }) {
   const [adding, setAdding] = useState(draft.nodes.length === 0);
   const [showEmpty, setShowEmpty] = useState<Record<string, boolean>>({});
   const newFound = found.filter((d) => !draft.nodes.some((n) => n.ip === d.ip));
+  const zoneColor = new Map(zonesOf(draft).map((z) => [z.id, z.color]));
 
   return (
     <>
@@ -380,7 +575,11 @@ function OutputsTree({
               const cap = outputCapacity(n);
               return (
                 <div key={o}>
-                  <div className={`tree-out ${isActive ? "active" : ""}`} onClick={() => onActive({ node: n.id, output: o })} title="Click to draw new fixtures onto this output">
+                  <div
+                    className={`tree-out ${isActive ? "active" : ""}`}
+                    onClick={() => onActive({ node: n.id, output: o })}
+                    title="Click to draw new fixtures onto this output"
+                  >
                     <div className="row">
                       <span className="grow">Out {o}</span>
                       <span className={`small ${used > cap ? "bad" : "muted"}`}>
@@ -388,11 +587,21 @@ function OutputsTree({
                       </span>
                     </div>
                     <div className="bar">
-                      <div style={{ width: `${Math.min(100, (used / cap) * 100)}%`, background: used > cap ? "var(--bad)" : undefined }} />
+                      <div
+                        style={{
+                          width: `${Math.min(100, (used / cap) * 100)}%`,
+                          background: used > cap ? "var(--bad)" : undefined,
+                        }}
+                      />
                     </div>
                   </div>
                   {list.map((f) => (
-                    <div key={f.id} className={`tree-fix ${sel?.kind === "fixture" && sel.id === f.id ? "sel" : ""}`} onClick={() => onSel({ kind: "fixture", id: f.id })}>
+                    <div
+                      key={f.id}
+                      className={`tree-fix ${selIds.includes(f.id) ? "sel" : ""}`}
+                      onClick={(e) => onSel({ kind: "fixture", id: f.id }, e.ctrlKey || e.metaKey || e.shiftKey)}
+                    >
+                      {f.zone && <span className="zone-dot" style={{ background: zoneColor.get(f.zone) }} />}
                       <span className="grow">{f.name}</span>
                       <span className="small muted">{f.pixel_count}</span>
                     </div>
@@ -435,7 +644,13 @@ function AddNode({ draft, found, onAdd }: { draft: Project; found: DiscoveredNod
               <button
                 className="primary"
                 onClick={() =>
-                  onAdd({ name: d.short_name || d.ip, ip: d.ip, universes_per_output: d.suggested_universes_per_output, first_universe: d.suggested_first_universe, sync: false })
+                  onAdd({
+                    name: d.short_name || d.ip,
+                    ip: d.ip,
+                    universes_per_output: d.suggested_universes_per_output,
+                    first_universe: d.suggested_first_universe,
+                    sync: false,
+                  })
                 }
               >
                 Add
@@ -445,7 +660,23 @@ function AddNode({ draft, found, onAdd }: { draft: Project; found: DiscoveredNod
         </div>
       )}
       <div className="small muted">Or by IP address</div>
-      <input autoFocus placeholder="192.168.1.201" value={ip} onChange={(e) => setIp(e.target.value.trim())} onKeyDown={(e) => e.key === "Enter" && ok && onAdd({ name: name || ip, ip, universes_per_output: upo, first_universe: first, sync: false })} />
+      <input
+        autoFocus
+        placeholder="192.168.1.201"
+        value={ip}
+        onChange={(e) => setIp(e.target.value.trim())}
+        onKeyDown={(e) =>
+          e.key === "Enter" &&
+          ok &&
+          onAdd({
+            name: name || ip,
+            ip,
+            universes_per_output: upo,
+            first_universe: first,
+            sync: false,
+          })
+        }
+      />
       <input placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
       <div className="row small">
         Universes/output
@@ -457,7 +688,19 @@ function AddNode({ draft, found, onAdd }: { draft: Project; found: DiscoveredNod
         First
         <NumberInput value={first} min={0} width={52} onChange={setFirst} />
       </div>
-      <button className="primary" disabled={!ok} onClick={() => onAdd({ name: name || ip, ip, universes_per_output: upo, first_universe: first, sync: false })}>
+      <button
+        className="primary"
+        disabled={!ok}
+        onClick={() =>
+          onAdd({
+            name: name || ip,
+            ip,
+            universes_per_output: upo,
+            first_universe: first,
+            sync: false,
+          })
+        }
+      >
         Add node
       </button>
       {ip && !ok && <span className="small warn">{taken ? "Already added" : "Enter an IPv4 address"}</span>}
@@ -472,6 +715,7 @@ function FixtureInspector({
   pending,
   onClose,
   onSelect,
+  openDialog,
 }: {
   f: Fixture;
   draft: Project;
@@ -479,6 +723,7 @@ function FixtureInspector({
   pending: boolean;
   onClose: () => void;
   onSelect: (id: string) => void;
+  openDialog: (d: Dialog) => void;
 }) {
   const shape: Shape = f.shape ?? { kind: "polyline" };
   const set = (c: Partial<Fixture>, key?: string) => setDraft((p) => updateFixture(p, f.id, c), key);
@@ -510,10 +755,27 @@ function FixtureInspector({
       </div>
 
       <div className="section">
+        <div className="grid2">
+          <label>Zone</label>
+          <ZoneSelect draft={draft} value={f.zone} onChange={(z) => setDraft((p) => setZone(p, [f.id], z))} />
+        </div>
+      </div>
+
+      <div className="section">
         <h3>Patch</h3>
         <div className="grid2">
           <label>Node</label>
-          <select value={f.patch.node} onChange={(e) => setDraft((p) => updatePatch(p, f.id, { node: e.target.value, start_pixel: nextStartPixel(p, e.target.value, f.patch.output) }))}>
+          <select
+            value={f.patch.node}
+            onChange={(e) =>
+              setDraft((p) =>
+                updatePatch(p, f.id, {
+                  node: e.target.value,
+                  start_pixel: nextStartPixel(p, e.target.value, f.patch.output),
+                }),
+              )
+            }
+          >
             {draft.nodes.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name}
@@ -521,7 +783,17 @@ function FixtureInspector({
             ))}
           </select>
           <label>Output</label>
-          <select value={f.patch.output} onChange={(e) => setDraft((p) => updatePatch(p, f.id, { output: Number(e.target.value), start_pixel: nextStartPixel(removeFixture(p, f.id), f.patch.node, Number(e.target.value)) }))}>
+          <select
+            value={f.patch.output}
+            onChange={(e) =>
+              setDraft((p) =>
+                updatePatch(p, f.id, {
+                  output: Number(e.target.value),
+                  start_pixel: nextStartPixel(removeFixture(p, f.id), f.patch.node, Number(e.target.value)),
+                }),
+              )
+            }
+          >
             {[1, 2, 3, 4, 5, 6, 7, 8].map((o) => (
               <option key={o} value={o}>
                 Out {o}
@@ -531,7 +803,11 @@ function FixtureInspector({
           <label>Start pixel</label>
           <div className="row">
             <NumberInput value={start} min={0} onChange={(v) => setDraft((p) => updatePatch(p, f.id, { start_pixel: Math.round(v) }), `start-${f.id}`)} />
-            <button className="ghost small" title="Close gaps: fixtures on this output follow each other" onClick={() => setDraft((p) => repackOutput(p, f.patch.node, f.patch.output))}>
+            <button
+              className="ghost small"
+              title="Close gaps: fixtures on this output follow each other"
+              onClick={() => setDraft((p) => repackOutput(p, f.patch.node, f.patch.output))}
+            >
               Pack output
             </button>
           </div>
@@ -558,7 +834,13 @@ function FixtureInspector({
             <>
               <label>Length</label>
               <div className="row">
-                <NumberInput value={Math.round(len) / 100} min={0.01} step={0.05} width={70} onChange={(v) => set({ points: setStripLength(f, v * 100).points }, `len-${f.id}`)} />
+                <NumberInput
+                  value={Math.round(len) / 100}
+                  min={0.01}
+                  step={0.05}
+                  width={70}
+                  onChange={(v) => set({ points: setStripLength(f, v * 100).points }, `len-${f.id}`)}
+                />
                 <span className="small muted">m (keeps the LED count)</span>
               </div>
             </>
@@ -641,7 +923,15 @@ function FixtureInspector({
 
       <div className="section row" style={{ flexWrap: "wrap" }}>
         {shape.kind === "polyline" && (
-          <button onClick={() => set({ points: [...f.points, [f.points[f.points.length - 1][0], f.points[f.points.length - 1][1] + 50]] })}>Add corner</button>
+          <button
+            onClick={() =>
+              set({
+                points: [...f.points, [f.points[f.points.length - 1][0], f.points[f.points.length - 1][1] + 50]],
+              })
+            }
+          >
+            Add corner
+          </button>
         )}
         {shape.kind !== "matrix" && (
           <button onClick={() => setDraft((p) => reverseFixture(p, f.id))} title="R">
@@ -658,13 +948,12 @@ function FixtureInspector({
         >
           Duplicate
         </button>
+        <button onClick={() => openDialog({ kind: "array", ids: [f.id] })}>Copies…</button>
         <button className="danger" onClick={() => setDraft((p) => removeFixture(p, f.id))} title="Delete">
           Delete
         </button>
       </div>
-      <div className="section small muted">
-        Arrow keys nudge 1 cm (Shift: 10 cm). The green ring marks pixel 0, where data enters.
-      </div>
+      <div className="section small muted">Arrow keys nudge 1 cm (Shift: 10 cm). The green ring marks pixel 0, where data enters.</div>
     </>
   );
 }
@@ -674,7 +963,8 @@ function PointRow({ label, p, onChange }: { label: string; p: [number, number]; 
     <>
       <label>{label}</label>
       <div className="row small">
-        x <NumberInput value={p[0]} width={60} onChange={(v) => onChange([v, p[1]])} /> y <NumberInput value={p[1]} width={60} onChange={(v) => onChange([p[0], v])} /> cm
+        x <NumberInput value={p[0]} width={60} onChange={(v) => onChange([v, p[1]])} /> y{" "}
+        <NumberInput value={p[1]} width={60} onChange={(v) => onChange([p[0], v])} /> cm
       </div>
     </>
   );
@@ -727,7 +1017,9 @@ function NodeInspector({
           <input className="grow" value={node.name} onChange={(e) => set({ name: e.target.value }, `nname-${node.id}`)} style={{ fontWeight: 600 }} />
         </div>
         <div className="small muted" style={{ marginTop: 6 }}>
-          {found ? `${online ? "Online" : "No reply"} as "${found.short_name}"${found.node_report ? ` · ${found.node_report}` : ""}` : "Not found by ArtPoll yet"}
+          {found
+            ? `${online ? "Online" : "No reply"} as "${found.short_name}"${found.node_report ? ` · ${found.node_report}` : ""}`
+            : "Not found by ArtPoll yet"}
         </div>
         {interfaces.data && !reachable && IPV4.test(node.ip) && (
           <div className="small warn" style={{ marginTop: 4 }}>
@@ -737,10 +1029,23 @@ function NodeInspector({
         {found?.universes_match === false && (
           <div className="small warn" style={{ marginTop: 6 }}>
             The node reports universes {range(found.universes)}, Helioma sends {range(found.expected_universes)}.{" "}
-            <button onClick={() => set({ universes_per_output: found.suggested_universes_per_output, first_universe: found.suggested_first_universe })}>Use the node's settings</button>
+            <button
+              onClick={() =>
+                set({
+                  universes_per_output: found.suggested_universes_per_output,
+                  first_universe: found.suggested_first_universe,
+                })
+              }
+            >
+              Use the node's settings
+            </button>
           </div>
         )}
-        {health && health.errors > 0 && <div className="small bad">{health.errors} send errors: {health.last_error}</div>}
+        {health && health.errors > 0 && (
+          <div className="small bad">
+            {health.errors} send errors: {health.last_error}
+          </div>
+        )}
       </div>
       <div className="section">
         <h3>Settings</h3>
@@ -772,7 +1077,11 @@ function NodeInspector({
           </button>
           <button
             onClick={() => {
-              call(api.post(`/api/node-tools/${node.ip}/locate`, { on: !locating }));
+              call(
+                api.post(`/api/node-tools/${node.ip}/locate`, {
+                  on: !locating,
+                }),
+              );
               setLocating(!locating);
             }}
           >
@@ -787,7 +1096,13 @@ function NodeInspector({
           <button
             disabled={!newName.trim()}
             onClick={() => {
-              call(api.post(`/api/node-tools/${node.ip}/rename`, { short_name: newName.trim() }).then(onRenamed));
+              call(
+                api
+                  .post(`/api/node-tools/${node.ip}/rename`, {
+                    short_name: newName.trim(),
+                  })
+                  .then(onRenamed),
+              );
               set({ name: newName.trim() });
               setNewName("");
             }}
@@ -806,7 +1121,15 @@ function NodeInspector({
         <select
           style={{ width: "100%" }}
           value={settings.data?.interface ?? ""}
-          onChange={(e) => call(api.put<Settings>("/api/settings", { interface: e.target.value || null }).then(settings.setData))}
+          onChange={(e) =>
+            call(
+              api
+                .put<Settings>("/api/settings", {
+                  interface: e.target.value || null,
+                })
+                .then(settings.setData),
+            )
+          }
         >
           <option value="">All cards (let Windows choose)</option>
           {interfaces.data?.map((i) => (
@@ -843,23 +1166,28 @@ function Help({ draft }: { draft: Project }) {
         <li>
           <b>+ Node</b> on the left (found ones appear there).
         </li>
-        <li>Click an output in the tree. New fixtures go there.</li>
         <li>
-          Pick <b>Strip</b> (<span className="kbd">S</span>) and click along where the LEDs hang, from the data end. Double-click to
-          finish.
+          Many strips at once: <b>+ Strips…</b> adds a row and patches it over the nodes. One at a time: pick an output, then <b>Strip</b> (
+          <span className="kbd">S</span>) and click along the LEDs from the data end.
         </li>
-        <li>Click a fixture to edit it; with Identify on, it lights up on the real LEDs.</li>
+        <li>
+          Drag a box or Shift-click to select several; then align, spread, copy, zone or <b>Auto-patch</b> them on the right.
+        </li>
+        <li>
+          <b>Zones</b> (left) group strips; layers can cover only some zones. <b>Patch</b> (<span className="kbd">P</span>) lists every output and any clashes.
+        </li>
         <li>
           <b>Save</b> (<span className="kbd">Ctrl</span>+<span className="kbd">S</span>), or turn on <b>Live</b> to see changes at once.
         </li>
       </ol>
       <div className="small muted">
-        {draft.nodes.length} nodes · {draft.fixtures.length} fixtures · {px.toLocaleString()} pixels
+        {draft.nodes.length} nodes · {draft.fixtures.length} fixtures · {(draft.zones ?? []).length} zones · {px.toLocaleString()} pixels
       </div>
       <div className="small muted" style={{ marginTop: 8, lineHeight: 1.8 }}>
-        <span className="kbd">V</span> select · <span className="kbd">S</span> strip · <span className="kbd">M</span> matrix ·{" "}
-        <span className="kbd">O</span> ring · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">Z</span> undo ·{" "}
-        <span className="kbd">Ctrl</span>+<span className="kbd">D</span> duplicate · <span className="kbd">R</span> reverse · <span className="kbd">Del</span> delete
+        <span className="kbd">V</span> select · <span className="kbd">S</span> strip · <span className="kbd">M</span> matrix · <span className="kbd">O</span>{" "}
+        ring · <span className="kbd">P</span> patch · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">A</span> all
+        · <span className="kbd">Ctrl</span>+<span className="kbd">D</span> duplicate · <span className="kbd">R</span> reverse · <span className="kbd">Del</span>{" "}
+        delete · right-drag or <span className="kbd">Space</span>-drag pans
       </div>
     </div>
   );

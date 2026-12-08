@@ -423,6 +423,13 @@ function SceneEditor({
                       )
                     }
                   />
+                  <ZoneTargets
+                    layer={l}
+                    project={project}
+                    onChange={(zones) =>
+                      update(l.id, { zones: zones.length ? zones : undefined })
+                    }
+                  />
                   <GeneratorEditor
                     g={l.generator}
                     onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)}
@@ -475,6 +482,48 @@ function SceneEditor({
 }
 
 /** Where the layer's content sits on the stage. */
+/** Limit a layer to some zones: only their strips show it. */
+function ZoneTargets({
+  layer,
+  project,
+  onChange,
+}: {
+  layer: Layer;
+  project: Project;
+  onChange: (zones: string[]) => void;
+}) {
+  const zones = project.zones ?? [];
+  if (zones.length === 0) return null;
+  const on = layer.zones ?? [];
+  return (
+    <div className="row" style={{ flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
+      <span className="small muted">Zones</span>
+      <button
+        className={`small ${on.length ? "ghost" : "primary"}`}
+        onClick={() => onChange([])}
+        title="Every strip shows this layer"
+      >
+        All
+      </button>
+      {zones.map((z) => (
+        <button
+          key={z.id}
+          className={`small zone-chip ${on.includes(z.id) ? "on" : "ghost"}`}
+          style={{ borderColor: z.color }}
+          onClick={() =>
+            onChange(
+              on.includes(z.id) ? on.filter((x) => x !== z.id) : [...on, z.id],
+            )
+          }
+          title={`Only strips in ${z.name} show this layer (pick several)`}
+        >
+          {z.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function AreaEditor({
   layer,
   project,

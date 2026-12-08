@@ -37,6 +37,15 @@ export interface Fixture {
   shape?: Shape;
   color_order?: ColorOrder;
   led_type?: string;
+  /** Zone id; a fixture is in at most one zone. */
+  zone?: string;
+}
+
+export interface Zone {
+  id: string;
+  name: string;
+  /** Map colour, #rrggbb. */
+  color: string;
 }
 
 export interface Project {
@@ -46,6 +55,7 @@ export interface Project {
   fps: number;
   nodes: Node[];
   fixtures: Fixture[];
+  zones?: Zone[];
   scenes?: SavedScene[];
   modes?: Mode[];
   site?: Site;
@@ -178,6 +188,8 @@ export interface Layer {
   opacity: number;
   /** Where on the stage the content is drawn (centre, size in cm, rotation in degrees clockwise). Absent: whole stage. */
   area?: Area;
+  /** Only fixtures in these zones show the layer. Absent or empty: every fixture. */
+  zones?: string[];
 }
 
 export interface Area {

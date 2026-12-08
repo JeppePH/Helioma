@@ -144,7 +144,7 @@ export function duplicateFixture(p: Project, id: string): { project: Project; id
   const f = p.fixtures.find((x) => x.id === id)!;
   const ys = pixelPositions(f).map((q) => q[1]);
   const dy = Math.max(10, Math.ceil((Math.max(...ys) - Math.min(...ys) + 10) / 5) * 5);
-  return addFixture(p, {
+  const r = addFixture(p, {
     name: `${f.name} copy`,
     node: f.patch.node,
     output: f.patch.output,
@@ -154,6 +154,8 @@ export function duplicateFixture(p: Project, id: string): { project: Project; id
     color_order: f.color_order,
     led_type: f.led_type,
   });
+  if (!f.zone) return r;
+  return { ...r, project: { ...r.project, fixtures: r.project.fixtures.map((x) => (x.id === r.id ? { ...x, zone: f.zone } : x)) } };
 }
 
 /** Make the start pixels on one output follow each other in the given order, with no gaps. */
