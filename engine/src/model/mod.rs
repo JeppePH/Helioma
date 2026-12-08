@@ -1,4 +1,5 @@
-//! Project model: stage, fixtures (LED strips) and their patch to nodes.
+//! Project model: stage, fixtures (LED strips) and their patch to nodes; saved scenes and modes.
+use crate::schedule::{Mode, SavedScene, Site, Start};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -16,6 +17,22 @@ pub struct Project {
     pub fixtures: Vec<Fixture>,
     #[serde(default = "default_fps")]
     pub fps: u32,
+    /// The scene library.
+    #[serde(default)]
+    pub scenes: Vec<SavedScene>,
+    /// Modes: time slots that pick scenes through the day.
+    #[serde(default)]
+    pub modes: Vec<Mode>,
+    /// Location for sun times.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
+    /// How long a manual scene change holds before the mode takes over again. 0: until resumed.
+    #[serde(default = "default_override_minutes")]
+    pub override_minutes: u32,
+}
+
+fn default_override_minutes() -> u32 {
+    120
 }
 
 fn default_fps() -> u32 {
@@ -102,11 +119,56 @@ impl Project {
                 ));
             }
         }
+        let mut sids = std::collections::HashSet::new();
+        for sc in &self.scenes {
+            if sc.id.is_empty() || !sids.insert(sc.id.as_str()) {
+                errors.push(format!("scene id '{}' is empty or used twice", sc.id));
+            }
+        }
+        let mut mids = std::collections::HashSet::new();
+        for m in &self.modes {
+            if m.id.is_empty() || !mids.insert(m.id.as_str()) {
+                errors.push(format!("mode id '{}' is empty or used twice", m.id));
+            }
+            for (i, sl) in m.slots.iter().enumerate() {
+                if !sids.contains(sl.scene.as_str()) {
+                    errors.push(format!(
+                        "mode {}, slot {}: scene '{}' is not in the library",
+                        m.name,
+                        i + 1,
+                        sl.scene
+                    ));
+                }
+                match sl.start {
+                    Start::Clock { minute } if minute >= 24 * 60 => {
+                        errors.push(format!("mode {}, slot {}: time past 23:59", m.name, i + 1))
+                    }
+                    Start::Sun { offset, .. } if offset.abs() > 12 * 60 => errors.push(format!(
+                        "mode {}, slot {}: sun offset beyond 12 hours",
+                        m.name,
+                        i + 1
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(site) = self.site {
+            if !(-90.0..=90.0).contains(&site.latitude)
+                || !(-180.0..=180.0).contains(&site.longitude)
+            {
+                errors
+                    .push("location: latitude must be -90 to 90 and longitude -180 to 180".into());
+            }
+        }
         if errors.is_empty() {
             Ok(())
         } else {
             Err(errors)
         }
+    }
+
+    pub fn scene(&self, id: &str) -> Option<&SavedScene> {
+        self.scenes.iter().find(|s| s.id == id)
     }
 
     pub fn empty() -> Self {
@@ -120,6 +182,10 @@ impl Project {
             nodes: vec![],
             fixtures: vec![],
             fps: default_fps(),
+            scenes: vec![],
+            modes: vec![],
+            site: None,
+            override_minutes: default_override_minutes(),
         }
     }
 }

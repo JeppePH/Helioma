@@ -218,3 +218,74 @@ async fn broken_project_file_does_not_stop_the_engine() {
     assert!(dir.path().join("project.json.bad").exists());
     assert!(shared.project_error.lock().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn mode_picks_scenes_and_a_manual_change_holds_it() {
+    use chrono::{FixedOffset, TimeZone};
+    use helioma_engine::render::Scene;
+    use helioma_engine::schedule::{Mode, SavedScene, Slot, Start};
+    use helioma_engine::state::LightStatePatch;
+
+    let dir = tempfile::tempdir().unwrap();
+    let saved = |id: &str| SavedScene {
+        id: id.into(),
+        name: id.into(),
+        scene: Scene::warm_white(),
+    };
+    let slot = |minute, scene: &str, brightness| Slot {
+        start: Start::Clock { minute },
+        scene: scene.into(),
+        brightness,
+        fade: 10.0,
+    };
+    let mut project = Project::empty();
+    project.scenes = vec![saved("day"), saved("night"), saved("party")];
+    project.modes = vec![Mode {
+        id: "home".into(),
+        name: "Home".into(),
+        slots: vec![
+            slot(8 * 60, "day", Some(0.8)),
+            slot(22 * 60, "night", Some(0.1)),
+        ],
+    }];
+    let shared = start(dir.path(), &project).await;
+    shared.light.send_modify(|l| l.mode = Some("home".into()));
+
+    let tz = FixedOffset::east_opt(3600).unwrap();
+    let mut applied = None;
+    let noon = tz.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap();
+    app::schedule_tick(&shared, noon, &mut applied);
+    {
+        let l = shared.light.borrow();
+        assert_eq!(l.scene_id.as_deref(), Some("day"));
+        assert_eq!((l.brightness, l.fade), (0.8, 10.0));
+    }
+    let st = shared.schedule.lock().unwrap().clone();
+    assert_eq!(st.slot, Some(0));
+    assert_eq!(st.next_at.as_deref(), Some("2026-12-08 22:00"));
+
+    // Dimming by hand sticks within the slot.
+    shared.light.send_modify(|l| l.brightness = 0.3);
+    app::schedule_tick(&shared, noon + chrono::Duration::minutes(5), &mut applied);
+    assert_eq!(shared.light.borrow().brightness, 0.3);
+
+    // A manual scene holds the mode off for override_minutes (120), then the slot comes back.
+    shared.light.send_modify(|l| {
+        LightStatePatch {
+            scene_id: Some("party".into()),
+            ..Default::default()
+        }
+        .apply(l, noon.timestamp(), 120)
+    });
+    app::schedule_tick(&shared, noon + chrono::Duration::minutes(60), &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("party"));
+    app::schedule_tick(&shared, noon + chrono::Duration::minutes(121), &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("day"));
+    assert_eq!(shared.light.borrow().override_until, None);
+
+    // At 22:00 the night slot takes over with its brightness.
+    let late = tz.with_ymd_and_hms(2026, 12, 8, 22, 0, 30).unwrap();
+    app::schedule_tick(&shared, late, &mut applied);
+    let l = shared.light.borrow().clone();
+    assert_eq!((l.scene_id.as_deref(), l.brightness), (Some("night"), 0.1));
+}

@@ -29,6 +29,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/identify", post(identify))
         .route("/api/preview", get(preview))
         .route("/api/content", post(content))
+        .route("/api/schedule", get(schedule))
         .route("/api/node-tools/{ip}/locate", post(node_locate))
         .route("/api/node-tools/{ip}/rename", post(node_rename))
         .route("/api/state", get(get_state).put(put_state))
@@ -59,7 +60,13 @@ async fn get_state(State(s): S) -> Response {
 }
 
 async fn put_state(State(s): S, Json(patch): Json<LightStatePatch>) -> Response {
-    s.light.send_modify(|l| patch.apply(l));
+    let project = s.project.borrow().clone();
+    if let Err(e) = patch.check(&project) {
+        return err(StatusCode::BAD_REQUEST, e);
+    }
+    let now = chrono::Utc::now().timestamp();
+    s.light
+        .send_modify(|l| patch.apply(l, now, project.override_minutes));
     if let Err(e) = s.save_light() {
         tracing::error!("saving state: {e}");
         return err(
@@ -200,6 +207,10 @@ async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
         body,
     )
         .into_response()
+}
+
+async fn schedule(State(s): S) -> Response {
+    Json(s.schedule.lock().unwrap().clone()).into_response()
 }
 
 async fn project_status(State(s): S) -> Response {

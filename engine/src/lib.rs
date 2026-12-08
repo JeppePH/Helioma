@@ -8,4 +8,6 @@ pub mod model;
 pub mod net;
 pub mod output;
 pub mod render;
+pub mod schedule;
 pub mod state;
+pub mod sun;

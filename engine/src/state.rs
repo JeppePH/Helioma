@@ -14,8 +14,17 @@ pub struct LightState {
     pub on: bool,
     /// Master brightness, 0..1.
     pub brightness: f32,
-    /// The layer stack the lights show.
+    /// The look shown when no saved scene is picked (or the picked one is missing).
     pub scene: Scene,
+    /// The saved scene the lights show (id in the project's library).
+    pub scene_id: Option<String>,
+    /// The mode that picks scenes through the day. None: scenes change only by hand.
+    pub mode: Option<String>,
+    /// A manual scene change holds the mode off until this time (Unix seconds; `i64::MAX`: until
+    /// resumed).
+    pub override_until: Option<i64>,
+    /// Crossfade time for the last scene change, in seconds.
+    pub fade: f32,
 }
 
 impl Default for LightState {
@@ -24,11 +33,24 @@ impl Default for LightState {
             on: true,
             brightness: 0.5,
             scene: Scene::warm_white(),
+            scene_id: None,
+            mode: None,
+            override_until: None,
+            fade: 1.0,
         }
     }
 }
 
 impl LightState {
+    /// The scene to show: the picked saved scene, else the free look.
+    pub fn resolve<'a>(&'a self, project: &'a crate::model::Project) -> &'a Scene {
+        self.scene_id
+            .as_deref()
+            .and_then(|id| project.scene(id))
+            .map(|s| &s.scene)
+            .unwrap_or(&self.scene)
+    }
+
     pub fn gain(&self) -> f32 {
         if self.on {
             self.brightness.clamp(0.0, 1.0)
@@ -43,11 +65,50 @@ impl LightState {
 pub struct LightStatePatch {
     pub on: Option<bool>,
     pub brightness: Option<f32>,
+    /// A free look (not from the library). Picks no saved scene.
     pub scene: Option<Scene>,
+    /// Show a saved scene.
+    pub scene_id: Option<String>,
+    /// Present and null: no mode. Absent: unchanged.
+    #[serde(default, with = "double_option")]
+    pub mode: Option<Option<String>>,
+    /// Give control back to the mode now.
+    #[serde(default)]
+    pub resume: bool,
+    /// Crossfade for this scene change, in seconds (default 1).
+    pub fade: Option<f32>,
+}
+
+mod double_option {
+    use serde::{Deserialize, Deserializer};
+    pub fn deserialize<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        Option::<T>::deserialize(d).map(Some)
+    }
 }
 
 impl LightStatePatch {
-    pub fn apply(self, s: &mut LightState) {
+    /// Check ids against the project before applying.
+    pub fn check(&self, project: &crate::model::Project) -> Result<(), String> {
+        if let Some(id) = &self.scene_id {
+            if project.scene(id).is_none() {
+                return Err(format!("scene '{id}' is not in the library"));
+            }
+        }
+        if let Some(Some(id)) = &self.mode {
+            if !project.modes.iter().any(|m| &m.id == id) {
+                return Err(format!("mode '{id}' is not in the project"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply to `s`. A scene picked by hand while a mode runs holds the mode off for
+    /// `override_minutes` (0: until resumed). Picking a mode or resuming ends the hold.
+    pub fn apply(self, s: &mut LightState, now_unix: i64, override_minutes: u32) {
         if let Some(on) = self.on {
             s.on = on;
         }
@@ -58,8 +119,32 @@ impl LightStatePatch {
                 s.brightness
             };
         }
+        let manual = self.scene.is_some() || self.scene_id.is_some();
         if let Some(sc) = self.scene {
             s.scene = sc;
+            s.scene_id = None;
+        }
+        if let Some(id) = self.scene_id {
+            s.scene_id = Some(id);
+        }
+        if manual {
+            s.fade = self
+                .fade
+                .filter(|f| f.is_finite())
+                .unwrap_or(1.0)
+                .clamp(0.0, 600.0);
+        }
+        if let Some(mode) = self.mode {
+            s.mode = mode;
+            s.override_until = None;
+        } else if self.resume {
+            s.override_until = None;
+        } else if manual && s.mode.is_some() {
+            s.override_until = Some(if override_minutes == 0 {
+                i64::MAX
+            } else {
+                now_unix + override_minutes as i64 * 60
+            });
         }
     }
 }
@@ -144,6 +229,10 @@ mod tests {
             on: false,
             brightness: 0.2,
             scene: Scene::default(),
+            scene_id: Some("evening".into()),
+            mode: Some("home".into()),
+            override_until: Some(123),
+            fade: 2.0,
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_or_default::<LightState>(&path), s);
@@ -166,14 +255,52 @@ mod tests {
             brightness: Some(7.0),
             ..Default::default()
         }
-        .apply(&mut s);
+        .apply(&mut s, 0, 120);
         assert_eq!(s.brightness, 1.0);
         assert!(s.on);
         LightStatePatch {
             on: Some(false),
             ..Default::default()
         }
-        .apply(&mut s);
+        .apply(&mut s, 0, 120);
         assert_eq!(s.gain(), 0.0);
+    }
+
+    #[test]
+    fn manual_scene_holds_the_mode_until_resumed_or_timeout() {
+        let mut s = LightState {
+            mode: Some("home".into()),
+            ..Default::default()
+        };
+        LightStatePatch {
+            scene_id: Some("party".into()),
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 120);
+        assert_eq!(s.override_until, Some(1000 + 120 * 60));
+        assert_eq!(s.fade, 1.0);
+        LightStatePatch {
+            resume: true,
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 120);
+        assert_eq!(s.override_until, None);
+        // 0 minutes: hold until resumed.
+        LightStatePatch {
+            scene_id: Some("party".into()),
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 0);
+        assert_eq!(s.override_until, Some(i64::MAX));
+        // Picking a mode ends the hold; picking no mode never holds.
+        let p: LightStatePatch = serde_json::from_str(r#"{"mode": null}"#).unwrap();
+        p.apply(&mut s, 1000, 120);
+        assert_eq!((s.mode.as_deref(), s.override_until), (None, None));
+        LightStatePatch {
+            scene_id: Some("calm".into()),
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 120);
+        assert_eq!(s.override_until, None);
     }
 }

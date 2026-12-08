@@ -239,11 +239,22 @@ impl OutputFrame {
     /// With `identify` (one flag per fixture, in project order), only the flagged fixtures light,
     /// in white, and the rest is dark.
     pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
+        self.render_with(|p, t| scene.sample(p, t), t, gain, identify)
+    }
+
+    /// Like `render`, with any colour function (used for crossfades between scenes).
+    pub fn render_with(
+        &mut self,
+        sample: impl Fn(&crate::render::PixelCtx, f32) -> crate::render::Rgb,
+        t: f32,
+        gain: f32,
+        identify: Option<&[bool]>,
+    ) {
         for p in &self.pixels {
             let c = match identify {
                 Some(mask) if mask.get(p.fixture as usize) == Some(&true) => IDENTIFY_COLOR,
                 Some(_) => [0.0; 3],
-                None => scene.sample(&p.ctx, t),
+                None => sample(&p.ctx, t),
             };
             let gain = if identify.is_some() { 1.0 } else { gain };
             let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
