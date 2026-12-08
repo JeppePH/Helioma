@@ -4,6 +4,9 @@ use std::net::IpAddr;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
+    /// Schema version of the project file. Bump it and add a migration when the schema changes.
+    #[serde(default = "default_version")]
+    pub version: u32,
     pub name: String,
     /// Stage size in centimetres.
     pub stage: Stage,
@@ -17,6 +20,28 @@ pub struct Project {
 
 fn default_fps() -> u32 {
     40
+}
+
+pub const PROJECT_VERSION: u32 = 1;
+
+fn default_version() -> u32 {
+    PROJECT_VERSION
+}
+
+impl Project {
+    pub fn empty() -> Self {
+        Self {
+            version: PROJECT_VERSION,
+            name: "New project".into(),
+            stage: Stage {
+                width: 500.0,
+                height: 300.0,
+            },
+            nodes: vec![],
+            fixtures: vec![],
+            fps: default_fps(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,10 +61,25 @@ pub struct Node {
     /// The node's "first universe" setting.
     #[serde(default)]
     pub first_universe: u16,
+    /// Send ArtSync after each frame. Only for nodes set to Sync mode; off by default
+    /// (the LightNode then runs in timed mode and shows the latest data at its own rate).
+    #[serde(default)]
+    pub sync: bool,
+    /// UDP port of the node. Always 6454 on real nodes; other values are for fake nodes in tests.
+    #[serde(default = "default_port", skip_serializing_if = "is_default_port")]
+    pub port: u16,
 }
 
 fn default_upo() -> u16 {
     1
+}
+
+fn default_port() -> u16 {
+    helioma_artnet::ARTNET_PORT
+}
+
+fn is_default_port(p: &u16) -> bool {
+    *p == helioma_artnet::ARTNET_PORT
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,7 +149,11 @@ mod tests {
             name: "f".into(),
             points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
             pixel_count: 3,
-            patch: Patch { node: "n".into(), output: 1, start_pixel: 0 },
+            patch: Patch {
+                node: "n".into(),
+                output: 1,
+                start_pixel: 0,
+            },
         };
         let p = f.pixel_positions();
         assert_eq!(p[0], [0.0, 0.0]);

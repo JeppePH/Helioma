@@ -1,37 +1,360 @@
-pub mod artnet;
+//! Output: turns a project into a fixed list of universes once, then fills and sends them each frame
+//! without allocating.
 
-use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use crate::model::{Project, PIXELS_PER_UNIVERSE};
+use crate::render::{to_u8, Pattern, PixelCtx};
+use helioma_artnet as artnet;
+use std::collections::BTreeMap;
+use std::io;
+use std::net::SocketAddr;
 use tokio::net::UdpSocket;
 
-/// Sends universes to nodes by unicast, then one ArtSync per node.
-pub struct ArtNetSender {
-    socket: UdpSocket,
-    sequence: u8,
+/// Bytes of pixel data per universe: 170 RGB pixels.
+const UNIVERSE_BYTES: usize = PIXELS_PER_UNIVERSE as usize * 3;
+
+#[derive(Debug, Clone)]
+pub struct NodeTarget {
+    pub id: String,
+    pub addr: SocketAddr,
+    pub sync: bool,
+    /// Range of `OutputFrame::slots` that belong to this node.
+    slots: std::ops::Range<usize>,
 }
 
-impl ArtNetSender {
-    pub async fn bind() -> anyhow::Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0").await?;
-        socket.set_broadcast(true)?;
-        Ok(Self { socket, sequence: 0 })
+#[derive(Debug, Clone)]
+pub struct Slot {
+    pub universe: u16,
+    pub data: [u8; UNIVERSE_BYTES],
+}
+
+#[derive(Debug, Clone)]
+struct MappedPixel {
+    slot: u32,
+    offset: u16,
+    ctx: PixelCtx,
+}
+
+/// Counters for one node since the engine started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeCounters {
+    pub packets: u64,
+    pub errors: u64,
+    pub last_error: Option<String>,
+}
+
+/// Everything the frame loop needs, prepared from the project.
+#[derive(Debug, Clone)]
+pub struct OutputFrame {
+    pub nodes: Vec<NodeTarget>,
+    pub slots: Vec<Slot>,
+    pixels: Vec<MappedPixel>,
+    pub counters: Vec<NodeCounters>,
+    /// Problems found while patching, e.g. a fixture on an unknown node.
+    pub warnings: Vec<String>,
+    sequence: u8,
+    packet: Vec<u8>,
+    sync_packet: Vec<u8>,
+}
+
+impl OutputFrame {
+    pub fn new(project: &Project) -> Self {
+        let mut warnings = Vec::new();
+        let node_index: BTreeMap<&str, usize> = project
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.as_str(), i))
+            .collect();
+
+        // First pass: find every pixel's (node, universe, offset).
+        struct Pending {
+            node: usize,
+            universe: u16,
+            offset: u16,
+            ctx: PixelCtx,
+        }
+        let mut pending = Vec::new();
+        let (sw, sh) = (project.stage.width.max(1.0), project.stage.height.max(1.0));
+        for f in &project.fixtures {
+            let Some(&ni) = node_index.get(f.patch.node.as_str()) else {
+                warnings.push(format!(
+                    "{}: node '{}' is not in the project",
+                    f.name, f.patch.node
+                ));
+                continue;
+            };
+            let node = &project.nodes[ni];
+            if !(1..=8).contains(&f.patch.output) {
+                warnings.push(format!(
+                    "{}: output {} is not 1 to 8",
+                    f.name, f.patch.output
+                ));
+                continue;
+            }
+            let upo = node.universes_per_output.clamp(1, 4);
+            let positions = f.pixel_positions();
+            let n = positions.len();
+            let mut cut = false;
+            for (i, p) in positions.iter().enumerate() {
+                let pixel = f.patch.start_pixel + i as u32;
+                let uni_in_output = (pixel / PIXELS_PER_UNIVERSE) as u16;
+                if uni_in_output >= upo {
+                    cut = true;
+                    break;
+                }
+                pending.push(Pending {
+                    node: ni,
+                    universe: node.first_universe + (f.patch.output - 1) * upo + uni_in_output,
+                    offset: ((pixel % PIXELS_PER_UNIVERSE) * 3) as u16,
+                    ctx: PixelCtx {
+                        x: p[0] / sw,
+                        y: p[1] / sh,
+                        u: if n > 1 {
+                            i as f32 / (n - 1) as f32
+                        } else {
+                            0.0
+                        },
+                        index: i as u32,
+                    },
+                });
+            }
+            if cut {
+                warnings.push(format!(
+                    "{}: pixels past {} on output {} are not sent (node carries {} universe(s) per output)",
+                    f.name,
+                    upo as u32 * PIXELS_PER_UNIVERSE,
+                    f.patch.output,
+                    upo
+                ));
+            }
+        }
+
+        // Second pass: one slot per (node, universe), ordered so each node's slots are contiguous.
+        let mut keys: BTreeMap<(usize, u16), usize> = BTreeMap::new();
+        for p in &pending {
+            keys.insert((p.node, p.universe), 0);
+        }
+        let mut slots = Vec::with_capacity(keys.len());
+        for (i, ((_, universe), idx)) in keys.iter_mut().enumerate() {
+            *idx = i;
+            slots.push(Slot {
+                universe: *universe,
+                data: [0; UNIVERSE_BYTES],
+            });
+        }
+        let nodes = project
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(ni, n)| {
+                let start = keys
+                    .range((ni, 0)..)
+                    .next()
+                    .map(|(_, &i)| i)
+                    .unwrap_or(slots.len());
+                let end = keys
+                    .range((ni + 1, 0)..)
+                    .next()
+                    .map(|(_, &i)| i)
+                    .unwrap_or(slots.len());
+                NodeTarget {
+                    id: n.id.clone(),
+                    addr: SocketAddr::new(n.ip, n.port),
+                    sync: n.sync,
+                    slots: start..end.max(start),
+                }
+            })
+            .collect::<Vec<_>>();
+        let pixels = pending
+            .into_iter()
+            .map(|p| MappedPixel {
+                slot: keys[&(p.node, p.universe)] as u32,
+                offset: p.offset,
+                ctx: p.ctx,
+            })
+            .collect();
+        Self {
+            counters: vec![NodeCounters::default(); nodes.len()],
+            nodes,
+            slots,
+            pixels,
+            warnings,
+            sequence: 0,
+            packet: Vec::with_capacity(18 + 512),
+            sync_packet: artnet::art_sync(),
+        }
     }
 
-    /// `frames`: node IP -> list of (universe, 512-byte DMX data).
-    pub async fn send_frame(
-        &mut self,
-        frames: &HashMap<IpAddr, Vec<(u16, Vec<u8>)>>,
-    ) -> anyhow::Result<()> {
-        self.sequence = self.sequence.wrapping_add(1).max(1);
-        for (ip, universes) in frames {
-            let addr = SocketAddr::new(*ip, artnet::ARTNET_PORT);
-            for (u, data) in universes {
-                self.socket
-                    .send_to(&artnet::art_dmx(*u, self.sequence, data), addr)
-                    .await?;
-            }
-            self.socket.send_to(&artnet::art_sync(), addr).await?;
+    pub fn slots_of(&self, node: &NodeTarget) -> &[Slot] {
+        &self.slots[node.slots.clone()]
+    }
+
+    pub fn pixel_count(&self) -> usize {
+        self.pixels.len()
+    }
+
+    /// Fill every universe from `pattern` at time `t`, scaled by `gain` (0..1).
+    pub fn render(&mut self, pattern: &Pattern, t: f32, gain: f32) {
+        for p in &self.pixels {
+            let c = pattern.sample(&p.ctx, t);
+            let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
+            d[0] = to_u8(c[0] * gain);
+            d[1] = to_u8(c[1] * gain);
+            d[2] = to_u8(c[2] * gain);
         }
-        Ok(())
+    }
+
+    /// Send every universe as ArtDmx, unicast per node, then ArtSync to nodes that have sync on.
+    /// Never waits: a send the OS cannot take right now is counted as an error.
+    pub fn send(&mut self, socket: &UdpSocket) -> SendReport {
+        self.sequence = self.sequence.wrapping_add(1).max(1);
+        let mut report = SendReport::default();
+        for (ni, node) in self.nodes.iter().enumerate() {
+            let c = &mut self.counters[ni];
+            for slot in &self.slots[node.slots.clone()] {
+                artnet::write_art_dmx(&mut self.packet, slot.universe, self.sequence, &slot.data);
+                record(socket.try_send_to(&self.packet, node.addr), c, &mut report);
+            }
+            if node.sync && !node.slots.is_empty() {
+                record(
+                    socket.try_send_to(&self.sync_packet, node.addr),
+                    c,
+                    &mut report,
+                );
+            }
+        }
+        report
+    }
+}
+
+fn record(r: io::Result<usize>, c: &mut NodeCounters, report: &mut SendReport) {
+    match r {
+        Ok(_) => {
+            c.packets += 1;
+            report.packets += 1;
+        }
+        Err(e) => {
+            c.errors += 1;
+            report.errors += 1;
+            if c.last_error.as_deref() != Some(&e.to_string()) {
+                c.last_error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SendReport {
+    pub packets: u64,
+    pub errors: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Fixture, Node, Patch, Stage};
+
+    fn node(id: &str, upo: u16, first: u16, sync: bool) -> Node {
+        Node {
+            id: id.into(),
+            name: id.into(),
+            ip: "127.0.0.1".parse().unwrap(),
+            universes_per_output: upo,
+            first_universe: first,
+            sync,
+            port: 6454,
+        }
+    }
+
+    fn strip(id: &str, node: &str, output: u16, start: u32, count: u32) -> Fixture {
+        Fixture {
+            id: id.into(),
+            name: id.into(),
+            points: vec![[0.0, 0.0], [100.0, 0.0]],
+            pixel_count: count,
+            patch: Patch {
+                node: node.into(),
+                output,
+                start_pixel: start,
+            },
+        }
+    }
+
+    fn project(nodes: Vec<Node>, fixtures: Vec<Fixture>) -> Project {
+        Project {
+            stage: Stage {
+                width: 100.0,
+                height: 100.0,
+            },
+            nodes,
+            fixtures,
+            ..Project::empty()
+        }
+    }
+
+    #[test]
+    fn universe_math_matches_lightnode() {
+        // UPO 2, first universe 10: output 3 starts at 10 + 2*2 = 14. A 240 px strip spans 14 and 15.
+        let p = project(
+            vec![node("a", 2, 10, false)],
+            vec![strip("s", "a", 3, 0, 240)],
+        );
+        let f = OutputFrame::new(&p);
+        let unis: Vec<u16> = f.slots.iter().map(|s| s.universe).collect();
+        assert_eq!(unis, vec![14, 15]);
+        assert!(f.warnings.is_empty());
+        assert_eq!(f.pixel_count(), 240);
+    }
+
+    #[test]
+    fn pixels_past_the_output_are_cut_with_a_warning() {
+        let p = project(
+            vec![node("a", 1, 0, false)],
+            vec![strip("s", "a", 1, 100, 100)],
+        );
+        let f = OutputFrame::new(&p);
+        assert_eq!(f.pixel_count(), 70);
+        assert_eq!(f.warnings.len(), 1);
+    }
+
+    #[test]
+    fn unknown_node_is_a_warning_not_a_crash() {
+        let p = project(vec![], vec![strip("s", "ghost", 1, 0, 10)]);
+        let f = OutputFrame::new(&p);
+        assert_eq!(f.pixel_count(), 0);
+        assert_eq!(f.warnings.len(), 1);
+    }
+
+    #[test]
+    fn render_writes_rgb_at_offsets_and_applies_gain() {
+        let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 2, 2)]);
+        let mut f = OutputFrame::new(&p);
+        f.render(
+            &Pattern::Solid {
+                color: [1.0, 0.5, 0.0],
+            },
+            0.0,
+            0.5,
+        );
+        let d = &f.slots[0].data;
+        assert_eq!(&d[0..6], &[0; 6]); // pixels 0 and 1 are not mapped
+        assert_eq!(&d[6..12], &[128, 64, 0, 128, 64, 0]);
+    }
+
+    #[test]
+    fn slots_are_grouped_per_node() {
+        let p = project(
+            vec![node("a", 1, 0, false), node("b", 1, 0, true)],
+            vec![
+                strip("s1", "b", 2, 0, 10),
+                strip("s2", "a", 1, 0, 10),
+                strip("s3", "b", 1, 0, 10),
+            ],
+        );
+        let f = OutputFrame::new(&p);
+        assert_eq!(f.nodes[0].slots, 0..1);
+        assert_eq!(f.nodes[1].slots, 1..3);
+        assert_eq!(f.slots[1].universe, 0);
+        assert_eq!(f.slots[2].universe, 1);
     }
 }

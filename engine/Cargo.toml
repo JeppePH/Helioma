@@ -12,3 +12,11 @@ tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+socket2 = { version = "0.6.5", features = ["all"] }
+if-addrs = "0.16.0"
+memory-stats = "1.2.0"
+helioma-artnet = { version = "0.1.0", path = "../artnet" }
+
+[dev-dependencies]
+helioma-fake-node = { path = "../tools/fake-node" }
+tempfile = "3.27.0"

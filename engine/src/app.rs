@@ -1,0 +1,354 @@
+//! The running engine: shared state, the frame loop and the discovery task.
+
+use crate::discovery::{Discovery, POLL_INTERVAL};
+use crate::health::{FrameStats, Health, NetworkHealth, NodeHealth, WindowSummary};
+use crate::model::Project;
+use crate::net;
+use crate::output::OutputFrame;
+use crate::state::{self, LightState, Settings};
+use helioma_artnet as artnet;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::net::UdpSocket;
+use tokio::sync::watch;
+use tokio::time::MissedTickBehavior;
+
+/// After a (re)start the output fades in from black over this long.
+pub const FADE_IN: Duration = Duration::from_millis(1500);
+
+/// The Art-Net socket currently in use. Replaced when the network card changes.
+#[derive(Clone)]
+pub struct NetState {
+    pub socket: Arc<UdpSocket>,
+    pub interface: Option<Ipv4Addr>,
+    pub local: SocketAddr,
+    pub warning: Option<String>,
+}
+
+pub struct Shared {
+    pub data_dir: PathBuf,
+    pub project_path: PathBuf,
+    pub project: watch::Sender<Arc<Project>>,
+    pub light: watch::Sender<LightState>,
+    pub settings: Mutex<Settings>,
+    pub net: watch::Sender<NetState>,
+    pub discovery: Mutex<Discovery>,
+    pub health: Mutex<Option<Health>>,
+    pub started: Instant,
+    /// Art-Net port used for binding and polling; 6454 except in tests.
+    pub artnet_port: u16,
+}
+
+pub struct Options {
+    pub data_dir: PathBuf,
+    /// Project file given on the command line; overrides (and replaces) the saved one.
+    pub project_path: Option<PathBuf>,
+    pub artnet_port: u16,
+}
+
+impl Shared {
+    /// Load settings, state and project from disk and bind the Art-Net socket.
+    pub fn load(opts: Options) -> anyhow::Result<Arc<Self>> {
+        let settings_path = opts.data_dir.join("settings.json");
+        let mut settings: Settings = state::load_or_default(&settings_path);
+        if let Some(p) = opts.project_path {
+            let p = std::path::absolute(&p).unwrap_or(p);
+            if settings.project_path.as_ref() != Some(&p) {
+                settings.project_path = Some(p);
+                state::save_json(&settings_path, &settings)?;
+            }
+        }
+        let project_path = settings
+            .project_path
+            .clone()
+            .unwrap_or_else(|| opts.data_dir.join("project.json"));
+        let project = load_project(&project_path)?;
+        tracing::info!(
+            "project '{}' from {}: {} fixtures on {} nodes",
+            project.name,
+            project_path.display(),
+            project.fixtures.len(),
+            project.nodes.len()
+        );
+        let light: LightState = state::load_or_default(&opts.data_dir.join("state.json"));
+        tracing::info!(
+            "restored state: on={} brightness={:.2}",
+            light.on,
+            light.brightness
+        );
+
+        let net = bind_net(settings.interface, opts.artnet_port)?;
+        Ok(Arc::new(Self {
+            data_dir: opts.data_dir,
+            project_path,
+            project: watch::Sender::new(Arc::new(project)),
+            light: watch::Sender::new(light),
+            settings: Mutex::new(settings),
+            net: watch::Sender::new(net),
+            discovery: Mutex::new(Discovery::default()),
+            health: Mutex::new(None),
+            started: Instant::now(),
+            artnet_port: opts.artnet_port,
+        }))
+    }
+
+    pub fn save_light(&self) -> std::io::Result<()> {
+        let s = self.light.borrow().clone();
+        state::save_json(&self.data_dir.join("state.json"), &s)
+    }
+
+    pub fn save_settings(&self) -> std::io::Result<()> {
+        let s = self.settings.lock().unwrap().clone();
+        state::save_json(&self.data_dir.join("settings.json"), &s)
+    }
+
+    pub fn save_project(&self) -> std::io::Result<()> {
+        let p = self.project.borrow().clone();
+        state::save_json(&self.project_path, &*p)
+    }
+
+    /// Switch the Art-Net socket to another network card (None: all cards) and remember it.
+    pub fn set_interface(&self, interface: Option<Ipv4Addr>) -> anyhow::Result<()> {
+        let net = bind_net(interface, self.artnet_port)?;
+        self.settings.lock().unwrap().interface = interface;
+        self.save_settings()?;
+        self.net.send_replace(net);
+        Ok(())
+    }
+}
+
+fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let p: Project = serde_json::from_str(&text)
+                .map_err(|e| anyhow::anyhow!("project {} is not valid: {e}", path.display()))?;
+            if p.version > crate::model::PROJECT_VERSION {
+                anyhow::bail!(
+                    "project {} has version {}, newer than this engine ({})",
+                    path.display(),
+                    p.version,
+                    crate::model::PROJECT_VERSION
+                );
+            }
+            Ok(p)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::warn!("no project at {}; starting empty", path.display());
+            Ok(Project::empty())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn bind_net(interface: Option<Ipv4Addr>, port: u16) -> anyhow::Result<NetState> {
+    let b = net::bind(interface, port)?;
+    match &b.warning {
+        Some(w) => tracing::warn!("{w}"),
+        None => tracing::info!("Art-Net socket on {}", b.local),
+    }
+    Ok(NetState {
+        socket: Arc::new(b.socket),
+        interface,
+        local: b.local,
+        warning: b.warning,
+    })
+}
+
+/// Frame loop: render the current pattern at every pixel, send all universes, keep health stats.
+pub async fn run_output(shared: Arc<Shared>) {
+    let mut project_rx = shared.project.subscribe();
+    let mut project = project_rx.borrow_and_update().clone();
+    let mut frame = OutputFrame::new(&project);
+    log_warnings(&frame);
+    let mut period = period_of(&project);
+    let mut ticker = new_ticker(period);
+    let mut stats = FrameStats::new(period);
+    let mut window_start = Instant::now();
+    let mut last_tick: Option<Instant> = None;
+    let mut late_total = 0u64;
+    let mut errors_total = 0u64;
+    let start = Instant::now();
+
+    loop {
+        ticker.tick().await;
+        let now = Instant::now();
+
+        if project_rx.has_changed().unwrap_or(false) {
+            project = project_rx.borrow_and_update().clone();
+            let counters = std::mem::take(&mut frame.counters);
+            let old_ids: Vec<String> = frame.nodes.iter().map(|n| n.id.clone()).collect();
+            frame = OutputFrame::new(&project);
+            // Keep per-node counters across project changes.
+            for (i, n) in frame.nodes.iter().enumerate() {
+                if let Some(j) = old_ids.iter().position(|id| *id == n.id) {
+                    frame.counters[i] = counters[j].clone();
+                }
+            }
+            log_warnings(&frame);
+            if period_of(&project) != period {
+                period = period_of(&project);
+                ticker = new_ticker(period);
+                stats = FrameStats::new(period);
+            }
+        }
+
+        let socket = shared.net.borrow().socket.clone();
+        let (pattern, gain) = {
+            let l = shared.light.borrow();
+            (l.pattern.clone(), l.gain())
+        };
+        let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
+        frame.render(&pattern, start.elapsed().as_secs_f32(), gain * fade);
+        let report = frame.send(&socket);
+        stats.record(
+            last_tick.map(|t| now - t),
+            now.elapsed(),
+            report.packets,
+            report.errors,
+        );
+        last_tick = Some(now);
+
+        if window_start.elapsed() >= Duration::from_secs(1) {
+            let w = stats.take(window_start.elapsed());
+            window_start = Instant::now();
+            late_total += w.late_frames as u64;
+            errors_total += w.errors;
+            publish_health(&shared, &project, &frame, w, late_total, errors_total);
+        }
+    }
+}
+
+fn period_of(p: &Project) -> Duration {
+    Duration::from_secs_f64(1.0 / p.fps.clamp(1, 200) as f64)
+}
+
+fn new_ticker(period: Duration) -> tokio::time::Interval {
+    let mut t = tokio::time::interval(period);
+    // After a stall, carry on at the normal rate instead of bursting to catch up.
+    t.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    t
+}
+
+fn log_warnings(frame: &OutputFrame) {
+    for w in &frame.warnings {
+        tracing::warn!("patch: {w}");
+    }
+    tracing::info!(
+        "output: {} pixels in {} universes",
+        frame.pixel_count(),
+        frame.slots.len()
+    );
+}
+
+fn publish_health(
+    shared: &Shared,
+    project: &Project,
+    frame: &OutputFrame,
+    window: WindowSummary,
+    late_total: u64,
+    errors_total: u64,
+) {
+    let now = Instant::now();
+    let net = shared.net.borrow().clone();
+    let nodes = {
+        let d = shared.discovery.lock().unwrap();
+        project
+            .nodes
+            .iter()
+            .zip(&frame.nodes)
+            .zip(&frame.counters)
+            .map(|((n, target), c)| {
+                let seen = d.last_seen(n.ip).map(|t| now.saturating_duration_since(t));
+                NodeHealth {
+                    id: n.id.clone(),
+                    name: n.name.clone(),
+                    ip: n.ip,
+                    sync: n.sync,
+                    universes: frame.slots_of(target).len(),
+                    packets: c.packets,
+                    errors: c.errors,
+                    last_error: c.last_error.clone(),
+                    online: seen.map(|s| s < crate::discovery::ONLINE_TIMEOUT),
+                    seconds_since_reply: seen.map(|s| s.as_secs_f32()),
+                }
+            })
+            .collect()
+    };
+    let mut warnings = frame.warnings.clone();
+    if let Some(w) = &net.warning {
+        warnings.push(w.clone());
+    }
+    let health = Health {
+        version: env!("CARGO_PKG_VERSION"),
+        uptime_s: shared.started.elapsed().as_secs(),
+        fps_target: project.fps,
+        window,
+        late_frames_total: late_total,
+        send_errors_total: errors_total,
+        memory_mb: crate::health::memory_mb(),
+        pixels: frame.pixel_count(),
+        universes: frame.slots.len(),
+        nodes,
+        network: NetworkHealth {
+            interface: net.interface,
+            local: net.local.to_string(),
+            poll_broadcast: net::poll_broadcast(net.interface),
+            warning: net.warning.clone(),
+        },
+        warnings,
+    };
+    *shared.health.lock().unwrap() = Some(health);
+}
+
+/// Sends ArtPoll every few seconds (broadcast on the chosen card, plus unicast to every project node)
+/// and collects the replies.
+pub async fn run_discovery(shared: Arc<Shared>) {
+    let mut net_rx = shared.net.subscribe();
+    let mut socket = net_rx.borrow_and_update().socket.clone();
+    let mut poll = tokio::time::interval(POLL_INTERVAL);
+    poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let poll_packet = artnet::art_poll();
+    let mut buf = vec![0u8; 1500];
+    loop {
+        tokio::select! {
+            _ = poll.tick() => {
+                let interface = shared.net.borrow().interface;
+                let bcast = SocketAddr::new(net::poll_broadcast(interface).into(), shared.artnet_port);
+                let mut targets = vec![bcast];
+                let project = shared.project.borrow().clone();
+                for n in &project.nodes {
+                    let a = SocketAddr::new(n.ip, n.port);
+                    if !targets.contains(&a) {
+                        targets.push(a);
+                    }
+                }
+                for t in targets {
+                    if let Err(e) = socket.try_send_to(&poll_packet, t) {
+                        tracing::debug!("ArtPoll to {t} failed: {e}");
+                    }
+                }
+            }
+            r = socket.recv_from(&mut buf) => match r {
+                Ok((len, _from)) => {
+                    if let Some(reply) = artnet::parse_poll_reply(&buf[..len]) {
+                        shared.discovery.lock().unwrap().handle(reply, Instant::now());
+                    }
+                }
+                Err(e) => {
+                    // Windows reports ICMP "port unreachable" from an earlier send as a recv error.
+                    tracing::debug!("Art-Net receive: {e}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
+            changed = net_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                socket = net_rx.borrow_and_update().socket.clone();
+                poll.reset_immediately();
+            }
+        }
+    }
+}

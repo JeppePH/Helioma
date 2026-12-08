@@ -1,0 +1,150 @@
+//! The engine against fake LightNodes on loopback: output, per-node ArtSync, discovery, health,
+//! and state restored from disk.
+
+use helioma_engine::app::{self, Options, Shared};
+use helioma_engine::model::{Fixture, Node, Patch, Project, Stage};
+use helioma_engine::state::{save_json, LightState};
+use helioma_fake_node::{Config, FakeNode};
+use std::net::Ipv4Addr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn node(id: &str, ip: Ipv4Addr, port: u16, sync: bool) -> Node {
+    Node {
+        id: id.into(),
+        name: id.into(),
+        ip: ip.into(),
+        universes_per_output: 2,
+        first_universe: 0,
+        sync,
+        port,
+    }
+}
+
+fn strip(id: &str, node: &str, output: u16, pixels: u32) -> Fixture {
+    Fixture {
+        id: id.into(),
+        name: id.into(),
+        points: vec![[0.0, 10.0], [200.0, 10.0]],
+        pixel_count: pixels,
+        patch: Patch {
+            node: node.into(),
+            output,
+            start_pixel: 0,
+        },
+    }
+}
+
+fn fake(ip: Ipv4Addr) -> FakeNode {
+    FakeNode::start(Config {
+        ip,
+        port: 0,
+        universes_per_output: 2,
+        ..Config::default()
+    })
+    .unwrap()
+}
+
+async fn start(dir: &Path, project: &Project) -> Arc<Shared> {
+    let path = dir.join("project.json");
+    save_json(&path, project).unwrap();
+    let shared = Shared::load(Options {
+        data_dir: dir.to_path_buf(),
+        project_path: Some(path),
+        artnet_port: 0,
+    })
+    .unwrap();
+    tokio::spawn(app::run_output(shared.clone()));
+    tokio::spawn(app::run_discovery(shared.clone()));
+    shared
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_to_fake_nodes_with_sync_only_where_enabled() {
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let b = fake(Ipv4Addr::new(127, 0, 0, 2));
+    let project = Project {
+        stage: Stage {
+            width: 200.0,
+            height: 20.0,
+        },
+        nodes: vec![
+            node("a", Ipv4Addr::LOCALHOST, a.local.port(), false),
+            node("b", Ipv4Addr::new(127, 0, 0, 2), b.local.port(), true),
+        ],
+        // 240 px spans two universes on output 1; output 2 starts at universe 2 (UPO 2).
+        fixtures: vec![strip("s1", "a", 1, 240), strip("s2", "b", 2, 100)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+
+    let sa = a.stats();
+    let sb = b.stats();
+    assert_eq!(
+        sa.per_universe.keys().copied().collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    assert_eq!(sb.per_universe.keys().copied().collect::<Vec<_>>(), vec![2]);
+    assert!(sa.dmx > 40, "node a got {} ArtDmx in 2 s", sa.dmx);
+    assert_eq!(sa.syncs, 0, "ArtSync is off by default");
+    assert!(sb.syncs > 20, "node b has sync on, got {}", sb.syncs);
+    assert_eq!(sa.unknown_universe + sb.unknown_universe, 0);
+    // The default pattern is visible after the fade-in.
+    assert!(sa.last_data[&0].iter().any(|&v| v > 0));
+
+    // Discovery found both nodes through unicast ArtPoll.
+    let health = shared
+        .health
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("health published");
+    assert_eq!(health.nodes.len(), 2);
+    assert!(
+        health.nodes.iter().all(|n| n.online == Some(true)),
+        "{:?}",
+        health.nodes
+    );
+    assert_eq!(health.universes, 3);
+    assert_eq!(health.pixels, 340);
+    assert!(health.window.fps > 30.0, "fps {}", health.window.fps);
+    let found = shared
+        .discovery
+        .lock()
+        .unwrap()
+        .list(&project, std::time::Instant::now());
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].universes.len(), 16);
+    assert_eq!(found[0].project_node.as_deref(), Some("a"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restores_saved_state_on_start() {
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let project = Project {
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, a.local.port(), false)],
+        fixtures: vec![strip("s1", "a", 1, 10)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    save_json(
+        &dir.path().join("state.json"),
+        &LightState {
+            on: false,
+            ..LightState::default()
+        },
+    )
+    .unwrap();
+    let shared = start(dir.path(), &project).await;
+    assert!(!shared.light.borrow().on);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let s = a.stats();
+    assert!(s.dmx > 0);
+    assert!(
+        s.last_data[&0].iter().all(|&v| v == 0),
+        "lights stay off after restart"
+    );
+}

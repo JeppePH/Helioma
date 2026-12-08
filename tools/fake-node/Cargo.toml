@@ -1,0 +1,9 @@
+[package]
+name = "helioma-fake-node"
+version = "0.1.0"
+edition = "2021"
+description = "Pretends to be a SkyLight LightNode on any address: answers ArtPoll, counts ArtDmx and ArtSync"
+
+[dependencies]
+helioma-artnet = { path = "../../artnet" }
+socket2 = "0.6.5"

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "Test against a fake node on this PC",
+  "stage": { "width": 500, "height": 300 },
+  "fps": 40,
+  "nodes": [
+    { "id": "node1", "name": "Fake node", "ip": "127.0.0.1", "universes_per_output": 2, "first_universe": 0, "sync": false, "port": 6455 }
+  ],
+  "fixtures": [
+    {
+      "id": "strip-a", "name": "Shelf top", "pixel_count": 240,
+      "points": [[20, 50], [480, 50]],
+      "patch": { "node": "node1", "output": 1 }
+    },
+    {
+      "id": "strip-b", "name": "Window L-shape", "pixel_count": 120,
+      "points": [[20, 120], [300, 120], [300, 280]],
+      "patch": { "node": "node1", "output": 2 }
+    }
+  ]
+}
