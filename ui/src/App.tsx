@@ -3,6 +3,7 @@ import { api, usePoll } from "./api";
 import { CreateWorkspace } from "./create/CreateWorkspace";
 import { HealthPanel } from "./HealthPanel";
 import { useHistory } from "./history";
+import { withLayoutOf } from "./library";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
 import { usePreview } from "./preview";
@@ -13,14 +14,6 @@ import { Dot } from "./ui";
 
 type Workspace = "map" | "create" | "schedule" | "inputs" | "live";
 
-/** Parts of the project that only change on Save (or with Preview on lights): the layout. */
-const LAYOUT_KEYS = ["name", "stage", "fps", "nodes", "fixtures", "zones", "floorplan"] as const;
-/** The draft's scenes, modes and settings on top of `base`'s layout. */
-function withLayoutOf(base: Project, draft: Project): Project {
-  const out: Record<string, unknown> = { ...draft };
-  for (const k of LAYOUT_KEYS) out[k] = base[k];
-  return out as unknown as Project;
-}
 interface Check {
   errors: string[];
   warnings: string[];

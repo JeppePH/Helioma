@@ -2,7 +2,11 @@
 import type { Mode, Project, SavedScene, Scene, Slot, Start, SunEvent } from "./types";
 
 export function uniqueId(prefix: string, taken: string[]): string {
-  const base = prefix.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
+  const base =
+    prefix
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "item";
   let id = base;
   for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
   return id;
@@ -10,7 +14,10 @@ export function uniqueId(prefix: string, taken: string[]): string {
 
 export function addScene(p: Project, name: string, scene: Scene): { project: Project; id: string } {
   const scenes = p.scenes ?? [];
-  const id = uniqueId(name, scenes.map((s) => s.id));
+  const id = uniqueId(
+    name,
+    scenes.map((s) => s.id),
+  );
   return { project: { ...p, scenes: [...scenes, { id, name, layers: structuredClone(scene.layers) }] }, id };
 }
 
@@ -29,7 +36,10 @@ export function removeScene(p: Project, id: string): Project {
 
 export function addMode(p: Project, name: string): { project: Project; id: string } {
   const modes = p.modes ?? [];
-  const id = uniqueId(name, modes.map((m) => m.id));
+  const id = uniqueId(
+    name,
+    modes.map((m) => m.id),
+  );
   return { project: { ...p, modes: [...modes, { id, name, slots: [] }] }, id };
 }
 
@@ -78,9 +88,7 @@ export function describeStart(start: Start): string {
 
 /** Today's slots in time order with their start minute (unknown ones last). */
 export function timeline(m: Mode, sun: Record<SunEvent, string | null> | null | undefined): { slot: Slot; index: number; minute: number | null }[] {
-  return m.slots
-    .map((slot, index) => ({ slot, index, minute: startMinute(slot.start, sun) }))
-    .sort((a, b) => (a.minute ?? 9999) - (b.minute ?? 9999));
+  return m.slots.map((slot, index) => ({ slot, index, minute: startMinute(slot.start, sun) })).sort((a, b) => (a.minute ?? 9999) - (b.minute ?? 9999));
 }
 
 /** A ready-made mode: day at sunrise, evening before sunset, night at 23:00. */
@@ -91,4 +99,14 @@ export function starterSlots(scenes: string[]): Slot[] {
     { start: { kind: "sun", event: "sunset", offset: -30 }, scene: pick(1), fade: 60 },
     { start: { kind: "clock", minute: 23 * 60 }, scene: pick(2), brightness: 0.2, fade: 120 },
   ];
+}
+
+/** Parts of the project that only change on Save (or with Preview on lights): the layout. */
+export const LAYOUT_KEYS = ["name", "stage", "fps", "nodes", "fixtures", "zones", "floorplan"] as const;
+
+/** `draft`'s scenes, modes and settings on top of `base`'s layout. */
+export function withLayoutOf(base: Project, draft: Project): Project {
+  const out: Record<string, unknown> = { ...draft };
+  for (const k of LAYOUT_KEYS) out[k] = base[k];
+  return out as unknown as Project;
 }

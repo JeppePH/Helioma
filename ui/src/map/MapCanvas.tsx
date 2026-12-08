@@ -15,7 +15,7 @@ import {
 } from "../transform";
 import type { Area, Fixture, Layer, Project, Shape } from "../types";
 
-export type Tool = "select" | "strip" | "matrix" | "ring";
+export type Tool = "select" | "strip" | "matrix" | "ring" | "measure";
 
 export interface ToolOptions {
   ledsPerM: number;
@@ -66,6 +66,10 @@ interface Props {
   contentAlpha?: number;
   /** Edit layer areas instead of fixtures (fixtures are locked). */
   layerEdit?: LayerEdit;
+  /** Floor plan picture under everything, placed in cm. */
+  floorplan?: { img: HTMLImageElement; x: number; y: number; w: number; h: number; opacity: number } | null;
+  /** Measure tool: two clicks give a distance (cm). */
+  onMeasure?: (a: [number, number], b: [number, number]) => void;
 }
 
 export interface LayerEdit {
@@ -111,6 +115,8 @@ export function MapCanvas({
   content,
   contentAlpha = 0.5,
   layerEdit,
+  floorplan,
+  onMeasure,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -375,6 +381,15 @@ export function MapCanvas({
       line(ctx, toPx([x0, y]), toPx([x1, y]));
     }
 
+    // Floor plan under everything.
+    if (floorplan && floorplan.img.complete && floorplan.img.naturalWidth > 0) {
+      const [p0, p1] = [toPx([floorplan.x, floorplan.y]), toPx([floorplan.x + floorplan.w, floorplan.y + floorplan.h])];
+      ctx.save();
+      ctx.globalAlpha = floorplan.opacity;
+      ctx.drawImage(floorplan.img, p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1]);
+      ctx.restore();
+    }
+
     // Stage with the generated content on it.
     const [s0, s1] = [toPx([0, 0]), toPx([project.stage.width, project.stage.height])];
     if (contentCanvas) {
@@ -559,6 +574,14 @@ export function MapCanvas({
       const text = `${(len / 100).toFixed(2)} m · ${n} px` + (over ? ` · ${n - capacityLeft} px too many for this output` : "");
       label(ctx, text, lx + 12, ly + 18, over ? "#ff6b6b" : undefined);
     }
+    // Measure: a line from the first click to the cursor, with its length.
+    if (tool === "measure" && draft.length === 1 && cursor) {
+      const [a, b] = [toPx(draft[0]), toPx(cursor)];
+      ctx.strokeStyle = "#4fc3f7";
+      ctx.lineWidth = 2;
+      line(ctx, a, b);
+      label(ctx, `${Math.hypot(cursor[0] - draft[0][0], cursor[1] - draft[0][1]).toFixed(0)} cm on the map`, b[0] + 12, b[1] + 18);
+    }
     // Snap target / ghost.
     if (cursor && tool !== "select") {
       const g = ghost();
@@ -635,6 +658,14 @@ export function MapCanvas({
     if (tool === "matrix" || tool === "ring") {
       const g = ghost();
       if (g && onCreate) onCreate(g);
+      return;
+    }
+    if (tool === "measure") {
+      if (draft.length === 0) setDraft([p]);
+      else {
+        onMeasure?.(draft[0], p);
+        setDraft([]);
+      }
       return;
     }
     const [sx, sy] = screen(e);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addScene, describeStart, modesUsing, parseHhmm, startMinute, timeline, uniqueId } from "./library";
+import { addScene, describeStart, modesUsing, parseHhmm, startMinute, timeline, uniqueId, withLayoutOf } from "./library";
 import type { Mode, Project } from "./types";
 
 const P: Project = { version: 1, name: "", stage: { width: 100, height: 100 }, fps: 40, nodes: [], fixtures: [] };
@@ -38,5 +38,15 @@ describe("library", () => {
     };
     expect(timeline(m, sun).map((t) => t.slot.scene)).toEqual(["day", "night"]);
     expect(modesUsing({ ...P, modes: [m] }, "day").length).toBe(1);
+  });
+});
+
+describe("withLayoutOf", () => {
+  it("keeps the saved layout and takes scenes and modes from the draft", () => {
+    const saved = { version: 1, name: "a", stage: { width: 1, height: 1 }, fps: 40, nodes: [], fixtures: [], scenes: [] } as Project;
+    const draft = { ...saved, fps: 30, scenes: [{ id: "s", name: "S", layers: [] }] } as Project;
+    const out = withLayoutOf(saved, draft);
+    expect(out.fps).toBe(40);
+    expect(out.scenes?.length).toBe(1);
   });
 });

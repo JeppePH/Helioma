@@ -48,15 +48,11 @@ export function HealthPanel({ health }: { health: Health | null }) {
               <td>
                 <Dot ok={n.online} /> {n.name}
                 <div style={hint}>
-                  {n.ip} · {n.universes} universes{n.sync ? " · ArtSync" : ""}
+                  {n.ip} · {n.universes} universes{n.sync ? " · ArtSync" : ""} · {n.amps.toFixed(1)} A{n.power_limited ? " (limited)" : ""}
                 </div>
               </td>
               <td align="right" style={hint}>
-                {n.online === null
-                  ? "no reply yet"
-                  : n.online
-                    ? "online"
-                    : `no reply for ${Math.round(n.seconds_since_reply ?? 0)} s`}
+                {n.online === null ? "no reply yet" : n.online ? "online" : `no reply for ${Math.round(n.seconds_since_reply ?? 0)} s`}
                 {n.errors > 0 && <div style={{ color: "#f77" }}>{n.errors} send errors</div>}
               </td>
             </tr>
