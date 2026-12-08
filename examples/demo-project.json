@@ -1,0 +1,20 @@
+{
+  "name": "Demo: one LightNode, two strips",
+  "stage": { "width": 500, "height": 300 },
+  "fps": 40,
+  "nodes": [
+    { "id": "node1", "name": "SkyLED 1", "ip": "2.0.0.101", "universes_per_output": 1, "first_universe": 0 }
+  ],
+  "fixtures": [
+    {
+      "id": "strip-a", "name": "Shelf top", "pixel_count": 150,
+      "points": [[20, 50], [480, 50]],
+      "patch": { "node": "node1", "output": 1 }
+    },
+    {
+      "id": "strip-b", "name": "Window L-shape", "pixel_count": 120,
+      "points": [[20, 120], [300, 120], [300, 280]],
+      "patch": { "node": "node1", "output": 2 }
+    }
+  ]
+}
