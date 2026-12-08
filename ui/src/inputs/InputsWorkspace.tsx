@@ -1,0 +1,646 @@
+import { useEffect, useState } from "react";
+import { api, usePoll } from "../api";
+import { uniqueId } from "../library";
+import {
+  age,
+  fresh,
+  KNOWN_SIGNALS,
+  mapBinding,
+  signalLabel,
+  signalNames,
+} from "../signals";
+import type {
+  Binding,
+  BindingTarget,
+  MqttSettings,
+  Project,
+  SensorInput,
+  Settings,
+  SignalsView,
+  SourceStatus,
+} from "../types";
+import { Dot, NumberInput } from "../ui";
+
+type SetProject = (
+  p: Project | ((p: Project) => Project),
+  mergeKey?: string,
+) => void;
+
+interface Props {
+  project: Project;
+  setProject: SetProject;
+  signals: SignalsView | null;
+  dirty: boolean;
+  onError: (e: string | null) => void;
+}
+
+const PRESETS: {
+  label: string;
+  help: string;
+  make: (p: Project) => Omit<Binding, "id">;
+}[] = [
+  {
+    label: "Dim when the room is bright",
+    help: "a light sensor: more daylight, dimmer LEDs",
+    make: (p) => ({
+      enabled: true,
+      signal: p.sensors?.[0] ? `sensor.${p.sensors[0].id}` : "sensor.lux",
+      target: { kind: "brightness" },
+      in_min: 20,
+      in_max: 500,
+      out_min: 1,
+      out_max: 0.3,
+    }),
+  },
+  {
+    label: "Dim as the sun goes down",
+    help: "sun height: full at day, softer at night",
+    make: () => ({
+      enabled: true,
+      signal: "sun.elevation",
+      target: { kind: "brightness" },
+      in_min: -10,
+      in_max: 10,
+      out_min: 0.4,
+      out_max: 1,
+    }),
+  },
+  {
+    label: "Warmer white when it's cloudy",
+    help: "cloud cover steers a Kelvin layer",
+    make: (p) => {
+      const sc = (p.scenes ?? []).find((s) =>
+        s.layers.some((l) => l.generator.kind === "kelvin"),
+      );
+      const l = sc?.layers.find((x) => x.generator.kind === "kelvin");
+      return {
+        enabled: true,
+        signal: "weather.cloud_cover",
+        target: {
+          kind: "layer_kelvin",
+          scene: sc?.id ?? "",
+          layer: l?.id ?? "",
+        },
+        in_min: 20,
+        in_max: 100,
+        out_min: 4500,
+        out_max: 2700,
+      };
+    },
+  },
+];
+
+/** Weather, MQTT sensors, live signals and the bindings that let them steer the light. */
+export function InputsWorkspace({
+  project,
+  setProject,
+  signals,
+  dirty,
+  onError,
+}: Props) {
+  const sensors = project.sensors ?? [];
+  const bindings = project.bindings ?? [];
+  const names = signalNames(
+    signals,
+    sensors.map((s) => s.id),
+  );
+  const setBindings = (f: (b: Binding[]) => Binding[], key?: string) =>
+    setProject((p) => ({ ...p, bindings: f(p.bindings ?? []) }), key);
+  const setSensors = (f: (s: SensorInput[]) => SensorInput[], key?: string) =>
+    setProject((p) => ({ ...p, sensors: f(p.sensors ?? []) }), key);
+
+  return (
+    <div className="workspace">
+      <aside className="side" style={{ width: 300, overflow: "auto" }}>
+        <div className="section">
+          <h3>Signals now</h3>
+          <div className="small muted" style={{ marginBottom: 6 }}>
+            Live numbers the light can follow. Grey: no value yet, or older than
+            3 hours (then ignored).
+          </div>
+          {names.map((n) => {
+            const s = signals?.signals[n];
+            const v = fresh(signals, n);
+            return (
+              <div
+                key={n}
+                className="row small"
+                style={{
+                  padding: "3px 0",
+                  borderBottom: "1px solid var(--line)",
+                }}
+                title={n}
+              >
+                <Dot ok={v !== null ? true : null} />
+                <span className="grow">{signalLabel(n)}</span>
+                <span style={{ opacity: v === null ? 0.5 : 1 }}>
+                  {s ? `${round(s.value)}${s.unit ? ` ${s.unit}` : ""}` : "–"}
+                </span>
+                <span
+                  className="muted"
+                  style={{ width: 70, textAlign: "right" }}
+                >
+                  {s && signals ? age(signals.now - s.updated) : ""}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </aside>
+
+      <div className="center" style={{ overflow: "auto", padding: 20 }}>
+        <div style={{ maxWidth: 900, display: "grid", gap: 22 }}>
+          {dirty && (
+            <div className="small warn">
+              Unsaved changes: Save to make sensors, bindings and the weather
+              switch take effect.
+            </div>
+          )}
+
+          <section>
+            <h3>Weather</h3>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={project.weather ?? false}
+                onChange={(e) =>
+                  setProject((p) => ({ ...p, weather: e.target.checked }))
+                }
+              />
+              Use the weather at the location (Open-Meteo, every 10 minutes)
+            </label>
+            <div className="small muted" style={{ marginTop: 4 }}>
+              {project.site
+                ? `Location ${project.site.latitude}, ${project.site.longitude} (set in Modes).`
+                : "Set the location in Modes first."}{" "}
+              Needs internet on the server.
+            </div>
+            <StatusLine s={signals?.inputs.weather} now={signals?.now} />
+          </section>
+
+          <section>
+            <h3>MQTT broker</h3>
+            <Broker
+              onError={onError}
+              status={signals?.inputs.mqtt}
+              now={signals?.now}
+            />
+          </section>
+
+          <section>
+            <div className="row">
+              <h3 className="grow" style={{ margin: 0 }}>
+                Sensors
+              </h3>
+              <button
+                onClick={() =>
+                  setSensors((list) => {
+                    const id = uniqueId(
+                      "sensor",
+                      list.map((s) => s.id),
+                    );
+                    return [...list, { id, name: "Sensor", topic: "" }];
+                  })
+                }
+              >
+                + Sensor
+              </button>
+            </div>
+            <div className="small muted" style={{ margin: "4px 0 8px" }}>
+              Each sensor reads a number from an MQTT topic (a plain number,
+              ON/OFF, or a field in JSON such as Zigbee2MQTT's{" "}
+              <code>illuminance</code>). Wildcards + and # work. Scripts can
+              also push values over HTTP:{" "}
+              <code>PUT /api/signals/sensor.name</code> with{" "}
+              <code>
+                {"{"}"value": 12{"}"}
+              </code>
+              .
+            </div>
+            {sensors.length > 0 && (
+              <div className="sensor-row small muted">
+                <span>Name</span>
+                <span>Topic</span>
+                <span>JSON field</span>
+                <span>Unit</span>
+                <span>Now</span>
+                <span />
+              </div>
+            )}
+            {sensors.map((s, i) => {
+              const v = signals?.signals[`sensor.${s.id}`];
+              const set = (c: Partial<SensorInput>, key: string) =>
+                setSensors(
+                  (list) => list.map((x, j) => (j === i ? { ...x, ...c } : x)),
+                  `${key}-${i}`,
+                );
+              return (
+                <div key={i} className="sensor-row">
+                  <div style={{ display: "grid" }}>
+                    <input
+                      value={s.name}
+                      onChange={(e) => {
+                        // The signal name follows the sensor name until a binding or slot uses it.
+                        const signal = `sensor.${s.id}`;
+                        const used =
+                          bindings.some((b) => b.signal === signal) ||
+                          (project.modes ?? []).some((m) =>
+                            m.slots.some((sl) => sl.instead?.signal === signal),
+                          );
+                        const id = used
+                          ? s.id
+                          : uniqueId(
+                              e.target.value || "sensor",
+                              sensors
+                                .filter((_, j) => j !== i)
+                                .map((x) => x.id),
+                            ).replace(/-/g, "_");
+                        set({ name: e.target.value, id }, "sname");
+                      }}
+                    />
+                    <span className="small muted" title="Signal name">
+                      sensor.{s.id}
+                    </span>
+                  </div>
+                  <input
+                    value={s.topic}
+                    placeholder="zigbee2mqtt/living_sensor"
+                    onChange={(e) => set({ topic: e.target.value }, "topic")}
+                  />
+                  <input
+                    value={s.field ?? ""}
+                    placeholder="(plain value)"
+                    onChange={(e) =>
+                      set({ field: e.target.value || undefined }, "field")
+                    }
+                  />
+                  <input
+                    value={s.unit ?? ""}
+                    placeholder="lx"
+                    onChange={(e) =>
+                      set({ unit: e.target.value || undefined }, "unit")
+                    }
+                  />
+                  <span className="small">{v ? round(v.value) : "–"}</span>
+                  <button
+                    className="ghost small"
+                    onClick={() =>
+                      setSensors((list) => list.filter((_, j) => j !== i))
+                    }
+                    title="Remove"
+                  >
+                    ✕
+                  </button>
+                </div>
+              );
+            })}
+          </section>
+
+          <section>
+            <div className="row">
+              <h3 className="grow" style={{ margin: 0 }}>
+                Bindings
+              </h3>
+              <select
+                value=""
+                onChange={(e) => {
+                  const i = Number(e.target.value);
+                  if (Number.isNaN(i) || e.target.value === "") return;
+                  const b =
+                    i < 0
+                      ? {
+                          enabled: true,
+                          signal: "sun.elevation",
+                          target: { kind: "brightness" } as BindingTarget,
+                          in_min: 0,
+                          in_max: 100,
+                          out_min: 0,
+                          out_max: 1,
+                        }
+                      : PRESETS[i].make(project);
+                  setBindings((list) => [
+                    ...list,
+                    {
+                      ...b,
+                      id: uniqueId(
+                        "binding",
+                        list.map((x) => x.id),
+                      ),
+                    },
+                  ]);
+                }}
+              >
+                <option value="">+ Binding…</option>
+                <option value="-1">Empty</option>
+                {PRESETS.map((p, i) => (
+                  <option key={p.label} value={i}>
+                    {p.label} ({p.help})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="small muted" style={{ margin: "4px 0 8px" }}>
+              A binding maps a signal's range onto the master brightness, a
+              layer's opacity or a white layer's colour temperature. Values
+              outside the range stay at the ends; a missing signal leaves things
+              as they are. To switch scenes on a signal, use "otherwise" on a
+              slot in Modes.
+            </div>
+            {bindings.map((b, i) => (
+              <BindingRow
+                key={b.id}
+                b={b}
+                project={project}
+                names={names}
+                signals={signals}
+                onChange={(nb, key) =>
+                  setBindings(
+                    (list) => list.map((x, j) => (j === i ? nb : x)),
+                    key ? `${key}-${b.id}` : undefined,
+                  )
+                }
+                onRemove={() =>
+                  setBindings((list) => list.filter((_, j) => j !== i))
+                }
+              />
+            ))}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function round(v: number): string {
+  return Math.abs(v) >= 100
+    ? v.toFixed(0)
+    : Math.abs(v) >= 10
+      ? v.toFixed(1)
+      : String(Math.round(v * 100) / 100);
+}
+
+function StatusLine({ s, now }: { s?: SourceStatus; now?: number }) {
+  if (!s || !s.enabled) return null;
+  return (
+    <div className="row small" style={{ marginTop: 6 }}>
+      <Dot ok={s.ok} />
+      {s.ok
+        ? `Working${s.updated && now ? `, last data ${age(now - s.updated)}` : ""}`
+        : (s.error ?? "Connecting…")}
+    </div>
+  );
+}
+
+function Broker({
+  onError,
+  status,
+  now,
+}: {
+  onError: (e: string | null) => void;
+  status?: SourceStatus;
+  now?: number;
+}) {
+  const settings = usePoll<Settings>("/api/settings", 60000);
+  const [m, setM] = useState<MqttSettings>({ host: "", port: 1883 });
+  const [edited, setEdited] = useState(false);
+  useEffect(() => {
+    if (settings.data && !edited)
+      setM(settings.data.mqtt ?? { host: "", port: 1883 });
+  }, [settings.data, edited]);
+  const save = (next: MqttSettings | null) =>
+    api
+      .put<Settings>("/api/settings", { mqtt: next })
+      .then((s) => {
+        settings.setData(s);
+        setEdited(false);
+        onError(null);
+      })
+      .catch((e: unknown) =>
+        onError(e instanceof Error ? e.message : String(e)),
+      );
+  const set = (c: Partial<MqttSettings>) => {
+    setM({ ...m, ...c });
+    setEdited(true);
+  };
+  return (
+    <div>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <input
+          placeholder="Broker host, e.g. 192.168.1.10 or homeassistant.local"
+          value={m.host}
+          onChange={(e) => set({ host: e.target.value })}
+          style={{ width: 300 }}
+        />
+        <NumberInput
+          value={m.port}
+          min={1}
+          max={65535}
+          width={70}
+          onChange={(v) => set({ port: Math.round(v) })}
+        />
+        <input
+          placeholder="User (optional)"
+          value={m.username ?? ""}
+          onChange={(e) => set({ username: e.target.value || undefined })}
+          style={{ width: 140 }}
+        />
+        <input
+          placeholder="Password"
+          type="password"
+          value={m.password ?? ""}
+          onChange={(e) => set({ password: e.target.value || undefined })}
+          style={{ width: 140 }}
+        />
+        <button
+          className="primary"
+          disabled={!edited}
+          onClick={() => void save(m.host.trim() ? m : null)}
+        >
+          Connect
+        </button>
+        {settings.data?.mqtt && (
+          <button className="ghost" onClick={() => void save(null)}>
+            Disconnect
+          </button>
+        )}
+      </div>
+      <div className="small muted" style={{ marginTop: 4 }}>
+        Stored on the server, not in the project. Applies at once (no Save
+        needed).
+      </div>
+      <StatusLine s={status} now={now} />
+    </div>
+  );
+}
+
+function BindingRow({
+  b,
+  project,
+  names,
+  signals,
+  onChange,
+  onRemove,
+}: {
+  b: Binding;
+  project: Project;
+  names: string[];
+  signals: SignalsView | null;
+  onChange: (b: Binding, key?: string) => void;
+  onRemove: () => void;
+}) {
+  const scenes = project.scenes ?? [];
+  const t = b.target;
+  const scene =
+    t.kind !== "brightness" ? scenes.find((s) => s.id === t.scene) : undefined;
+  const isKelvin = t.kind === "layer_kelvin";
+  // Brightness and opacity are shown in %, Kelvin as is.
+  const k = isKelvin ? 1 : 100;
+  const unitOut = isKelvin ? "K" : "%";
+  const unitIn =
+    KNOWN_SIGNALS.find((s) => s.name === b.signal)?.unit ??
+    signals?.signals[b.signal]?.unit ??
+    "";
+  const v = fresh(signals, b.signal);
+  const out = v === null ? null : mapBinding(b, v);
+  const setTarget = (kind: BindingTarget["kind"]) => {
+    if (kind === "brightness")
+      onChange({ ...b, target: { kind }, out_min: 1, out_max: 0.3 });
+    else {
+      const sc = scenes[0];
+      const layer =
+        (kind === "layer_kelvin"
+          ? sc?.layers.find((l) => l.generator.kind === "kelvin")
+          : sc?.layers[0]
+        )?.id ?? "";
+      onChange({
+        ...b,
+        target: { kind, scene: sc?.id ?? "", layer },
+        ...(kind === "layer_kelvin"
+          ? { out_min: 4500, out_max: 2700 }
+          : { out_min: 1, out_max: 0 }),
+      });
+    }
+  };
+  return (
+    <div className="binding">
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <input
+          type="checkbox"
+          checked={b.enabled}
+          onChange={(e) => onChange({ ...b, enabled: e.target.checked })}
+          title="On"
+        />
+        <select
+          value={b.signal}
+          onChange={(e) => onChange({ ...b, signal: e.target.value })}
+        >
+          {!names.includes(b.signal) && (
+            <option value={b.signal}>{b.signal}</option>
+          )}
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {signalLabel(n)}
+            </option>
+          ))}
+        </select>
+        <span className="muted">steers</span>
+        <select
+          value={t.kind}
+          onChange={(e) => setTarget(e.target.value as BindingTarget["kind"])}
+        >
+          <option value="brightness">master brightness</option>
+          <option value="layer_opacity">a layer's opacity</option>
+          <option value="layer_kelvin">a white layer's temperature</option>
+        </select>
+        {t.kind !== "brightness" && (
+          <>
+            <select
+              value={t.scene}
+              onChange={(e) =>
+                onChange({
+                  ...b,
+                  target: {
+                    ...t,
+                    scene: e.target.value,
+                    layer:
+                      scenes.find((s) => s.id === e.target.value)?.layers[0]
+                        ?.id ?? "",
+                  },
+                })
+              }
+            >
+              {!scene && <option value={t.scene}>(pick a scene)</option>}
+              {scenes.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={t.layer}
+              onChange={(e) =>
+                onChange({ ...b, target: { ...t, layer: e.target.value } })
+              }
+            >
+              {!scene?.layers.some((l) => l.id === t.layer) && (
+                <option value={t.layer}>(pick a layer)</option>
+              )}
+              {(scene?.layers ?? [])
+                .filter((l) => !isKelvin || l.generator.kind === "kelvin")
+                .map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+            </select>
+          </>
+        )}
+        <span className="grow" />
+        <button className="ghost small" onClick={onRemove} title="Remove">
+          ✕
+        </button>
+      </div>
+      <div
+        className="row small"
+        style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}
+      >
+        <span className="muted">At</span>
+        <NumberInput
+          value={b.in_min}
+          width={64}
+          onChange={(x) => onChange({ ...b, in_min: x }, "in_min")}
+        />
+        {unitIn}
+        <span className="muted">→</span>
+        <NumberInput
+          value={Math.round(b.out_min * k)}
+          width={64}
+          onChange={(x) => onChange({ ...b, out_min: x / k }, "out_min")}
+        />
+        {unitOut}
+        <span className="muted" style={{ marginLeft: 10 }}>
+          at
+        </span>
+        <NumberInput
+          value={b.in_max}
+          width={64}
+          onChange={(x) => onChange({ ...b, in_max: x }, "in_max")}
+        />
+        {unitIn}
+        <span className="muted">→</span>
+        <NumberInput
+          value={Math.round(b.out_max * k)}
+          width={64}
+          onChange={(x) => onChange({ ...b, out_max: x / k }, "out_max")}
+        />
+        {unitOut}
+        <span className="grow" />
+        <span className={out === null ? "muted" : ""}>
+          {out === null
+            ? "no signal: no effect"
+            : `now ${round(v!)} ${unitIn} → ${Math.round(out * k)} ${unitOut}`}
+        </span>
+      </div>
+    </div>
+  );
+}

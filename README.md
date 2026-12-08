@@ -67,7 +67,7 @@ Off by default for every node: the LightNode runs in timed mode and shows the la
 
 ## Workspaces
 
-The UI has four workspaces, picked at the top: **Map**, **Scenes**, **Modes** and **Live**. The map always shows the real
+The UI has five workspaces, picked at the top: **Map**, **Scenes**, **Modes**, **Inputs** and **Live**. The map always shows the real
 colours the engine sends (polled from `/api/preview`).
 
 ### Map: nodes, outputs and fixtures
@@ -102,6 +102,22 @@ plus or minus minutes) and shows a scene until the next slot starts, with an opt
 time. The day bar shows the whole day with a marker for now. Set the location (latitude, longitude) for sun times.
 **Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or later Home Assistant)
 pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). Priority: off > manual > mode.
+
+### Inputs: weather and sensors
+
+Signals are live numbers the light can follow:
+- **Weather** (switch on in Inputs; needs the location and internet): `weather.cloud_cover`, `temperature`,
+  `precipitation`, `wind_speed`, `humidity`, `code` (WMO), `is_day`, from Open-Meteo every 10 minutes.
+- **Sun height**: `sun.elevation` in degrees, every minute.
+- **Sensors over MQTT**: set the broker in Inputs (stored in settings.json, not the project), then add sensors:
+  topic (wildcards `+` and `#`), optional JSON field (`illuminance`, `battery.level`), unit. Each becomes
+  `sensor.<id>`. Payloads can be a number, ON/OFF/true/false, or JSON.
+- **HTTP**: `PUT /api/signals/sensor.name` with `{"value": 12}` from any script or Home Assistant automation.
+
+A signal older than 3 hours is ignored. **Bindings** map a signal's range onto the master brightness (eased over
+about 1.5 s), a layer's opacity or a white layer's colour temperature, for example "more daylight in the room,
+dimmer LEDs". A mode slot can also show **another scene while a signal is above or below a value** ("if cloud cover
+is above 80 %, show Cozy").
 
 ### Layers and generators (pixel mapping)
 
@@ -138,11 +154,13 @@ once; turning it off with unsaved changes asks to save or revert. ArtSync is per
 | `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
 | `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `resume`, `fade` (s); PUT takes any subset and saves at once |
+| `GET /api/signals` | All signals with value, unit, source and time, plus weather and MQTT status |
+| `PUT /api/signals/{name}` | `{"value": 12, "unit": "lx"}`: push a sensor value |
 | `GET /api/schedule` | The running mode, its current and next slot, a manual hold, today's sun times |
 | `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |
 | `POST /api/content` | `{"scene": …, "cols": 200}`: binary image of the stage content (the scene on the lights when `scene` is left out) |
 | `GET /api/interfaces` | IPv4 network cards |
-| `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards |
+| `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards; `{"mqtt": {"host", "port", "username", "password"}}` or `null` (password masked in GET) |
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
 
 ## Tests
@@ -161,6 +179,7 @@ cd ui && npm test && npm run build
   map with snapping, identify, undo, Save and live edit, live colours on the map
   (next: arrays, floorplan image, walk pixels)
 - [x] Layers and generators with blend modes, opacity and areas on the stage; saved scenes with crossfades
-- [~] Modes: clock and sun slots, manual hold and resume (next: weather, sensors and MQTT inputs)
+- [x] Modes: clock and sun slots, manual hold and resume
+- [x] Inputs: weather, sun height, MQTT and HTTP sensors, bindings, slot alternatives (next: Home Assistant control)
 - [ ] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer
 - [ ] Later: scenes library, colour pipeline and power budget, inputs and modes, Home Assistant

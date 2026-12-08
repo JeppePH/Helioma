@@ -6,11 +6,12 @@ import { useHistory } from "./history";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
 import { usePreview } from "./preview";
+import { InputsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
-import type { Health, LightState, Project, ScheduleStatus } from "./types";
+import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
-type Workspace = "map" | "create" | "schedule" | "live";
+type Workspace = "map" | "create" | "schedule" | "inputs" | "live";
 interface Check {
   errors: string[];
   warnings: string[];
@@ -26,6 +27,7 @@ export function App() {
   const lightPoll = usePoll<LightState>("/api/state", 2000);
   const light = lightPoll.data;
   const schedule = usePoll<ScheduleStatus>("/api/schedule", 2000);
+  const signals = usePoll<SignalsView>("/api/signals", 3000);
   // The scene open in Create (and drawn under the LEDs on the map).
   const [editing, setEditing] = useState<string | null>(() => localStorage.getItem("editingScene"));
   const [live, setLive] = useState(() => localStorage.getItem("liveEdit") === "1");
@@ -150,9 +152,9 @@ export function App() {
       <header className="topbar">
         <span className="brand">Helioma</span>
         <div className="tabs">
-          {(["map", "create", "schedule", "live"] as const).map((w) => (
+          {(["map", "create", "schedule", "inputs", "live"] as const).map((w) => (
             <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
-              {{ map: "Map", create: "Scenes", schedule: "Modes", live: "Live" }[w]}
+              {{ map: "Map", create: "Scenes", schedule: "Modes", inputs: "Inputs", live: "Live" }[w]}
             </button>
           ))}
         </div>
@@ -245,8 +247,9 @@ export function App() {
           />
         )}
         {saved && light && ws === "schedule" && (
-          <ScheduleWorkspace project={project.value} setProject={project.set} savedProject={saved.project} light={light} schedule={schedule.data} onLight={setLightNow} dirty={dirty} />
+          <ScheduleWorkspace project={project.value} setProject={project.set} savedProject={saved.project} light={light} schedule={schedule.data} onLight={setLightNow} dirty={dirty} signals={signals.data} />
         )}
+        {saved && light && ws === "inputs" && <InputsWorkspace project={project.value} setProject={project.set} signals={signals.data} dirty={dirty} onError={setError} />}
         {saved && light && ws === "live" && (
           <LiveWorkspace project={saved.project} light={light} onLight={setLightNow} preview={preview} health={h} schedule={schedule.data} />
         )}

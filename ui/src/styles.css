@@ -116,3 +116,7 @@ input[type="color"] { padding: 0 2px; height: 26px; width: 36px; }
 .dayticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 2px; }
 .slot-row { display: grid; grid-template-columns: 210px 1fr 110px 90px 28px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .status-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--panel-2); }
+.sensor-row { display: grid; grid-template-columns: 170px 1fr 130px 70px 60px 28px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.binding { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; background: var(--panel-2); }
+.slot-alt { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 0 0 8px 12px; border-bottom: 1px solid var(--line); margin-top: -1px; }
+code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px; }

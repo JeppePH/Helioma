@@ -50,6 +50,9 @@ export interface Project {
   modes?: Mode[];
   site?: Site;
   override_minutes?: number;
+  weather?: boolean;
+  sensors?: SensorInput[];
+  bindings?: Binding[];
 }
 
 export interface SavedScene {
@@ -71,6 +74,7 @@ export interface Slot {
   scene: string;
   brightness?: number;
   fade: number;
+  instead?: Instead;
 }
 
 export interface Mode {
@@ -89,6 +93,7 @@ export interface ScheduleStatus {
   next_at: string | null;
   override_until: number | null;
   sun: Record<SunEvent, string | null> | null;
+  instead: boolean;
   problem: string | null;
 }
 
@@ -189,6 +194,62 @@ export interface NetInterface {
 export interface Settings {
   interface: string | null;
   project_path: string | null;
+  mqtt: MqttSettings | null;
+}
+
+export interface MqttSettings {
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+}
+
+export interface Signal {
+  value: number;
+  updated: number;
+  source: string;
+  unit?: string;
+}
+
+export interface SourceStatus {
+  enabled: boolean;
+  ok: boolean;
+  error: string | null;
+  updated: number | null;
+}
+
+export interface SignalsView {
+  signals: Record<string, Signal>;
+  inputs: { weather: SourceStatus; mqtt: SourceStatus };
+  now: number;
+}
+
+export interface SensorInput {
+  id: string;
+  name: string;
+  topic: string;
+  field?: string;
+  unit?: string;
+}
+
+export type BindingTarget = { kind: "brightness" } | { kind: "layer_opacity"; scene: string; layer: string } | { kind: "layer_kelvin"; scene: string; layer: string };
+
+export interface Binding {
+  id: string;
+  enabled: boolean;
+  signal: string;
+  target: BindingTarget;
+  in_min: number;
+  in_max: number;
+  out_min: number;
+  out_max: number;
+}
+
+export interface Instead {
+  signal: string;
+  above: boolean;
+  value: number;
+  scene: string;
 }
 
 export interface DiscoveredNode {

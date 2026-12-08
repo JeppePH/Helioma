@@ -130,13 +130,19 @@ async fn fetch(
     lat: f64,
     lon: f64,
 ) -> anyhow::Result<Vec<(&'static str, f64, &'static str)>> {
+    let short = |e: reqwest::Error| {
+        anyhow::anyhow!("can't get the weather from Open-Meteo: {}", e.without_url())
+    };
     let v: serde_json::Value = client
         .get(url(lat, lon))
         .send()
-        .await?
-        .error_for_status()?
+        .await
+        .map_err(short)?
+        .error_for_status()
+        .map_err(short)?
         .json()
-        .await?;
+        .await
+        .map_err(short)?;
     let out = parse_open_meteo(&v);
     anyhow::ensure!(!out.is_empty(), "no current weather in the answer");
     Ok(out)
