@@ -20,8 +20,9 @@ import {
   updatePatch,
   updateShape,
 } from "../edit";
-import type { PreviewMap } from "../preview";
-import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Settings, Shape } from "../types";
+import { useContent, type PreviewMap } from "../preview";
+import { replaceFixture, rotateFixture, setStripLength } from "../transform";
+import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Settings, Shape } from "../types";
 import { ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
 
@@ -36,6 +37,8 @@ interface Props {
   pending: Set<string>;
   health: Health | null;
   onError: (e: string | null) => void;
+  /** The scene being edited, drawn under the LEDs. */
+  scene: Scene;
 }
 
 type Target = { node: string; output: number };
@@ -44,7 +47,10 @@ type Selection = { kind: "fixture"; id: string } | { kind: "node"; id: string } 
 const DENSITIES = [30, 60, 96, 120, 144];
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, preview, pending, health, onError }: Props) {
+export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, preview, pending, health, onError, scene }: Props) {
+  const [showContent, setShowContent] = useState(() => localStorage.getItem("showContent") !== "0");
+  useEffect(() => localStorage.setItem("showContent", showContent ? "1" : "0"), [showContent]);
+  const content = useContent(scene, showContent);
   const [sel, setSel] = useState<Selection>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const [tool, setTool] = useState<Tool>("select");
@@ -191,6 +197,10 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
             <input type="checkbox" checked={identifyOnSelect} onChange={(e) => setIdentifyOnSelect(e.target.checked)} />
             Identify
           </label>
+          <label className="switch small" title="Show the generated content under the LEDs">
+            <input type="checkbox" checked={showContent} onChange={(e) => setShowContent(e.target.checked)} />
+            Content
+          </label>
         </div>
         {tool !== "select" && <ToolOptionsBar tool={tool} opts={opts} setOpts={setOpts} />}
         {draft.nodes.length === 0 && (
@@ -211,6 +221,9 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           fitSignal={fit}
           pending={pending}
           capacityLeft={capacityLeft}
+          onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
+          content={content}
+          contentAlpha={0.45}
         />
         {activeNode && active && tool !== "select" && (
           <div className="hud" style={{ bottom: 40 }}>
@@ -535,6 +548,36 @@ function FixtureInspector({
           <ColorOrderSelect value={f.color_order ?? "RGB"} onChange={(v) => set({ color_order: v })} />
           <label>LED type</label>
           <input value={f.led_type ?? ""} placeholder="e.g. WS2812B 120/m" onChange={(e) => set({ led_type: e.target.value || undefined }, `led-${f.id}`)} />
+        </div>
+      </div>
+
+      <div className="section">
+        <h3>Place</h3>
+        <div className="grid2">
+          {shape.kind === "polyline" && len > 0 && (
+            <>
+              <label>Length</label>
+              <div className="row">
+                <NumberInput value={Math.round(len) / 100} min={0.01} step={0.05} width={70} onChange={(v) => set({ points: setStripLength(f, v * 100).points }, `len-${f.id}`)} />
+                <span className="small muted">m (keeps the LED count)</span>
+              </div>
+            </>
+          )}
+          <label>Rotate</label>
+          <div className="row">
+            <button className="ghost small" onClick={() => setDraft((p) => replaceFixture(p, rotateFixture(f, -90)))} title="Turn 90° left">
+              ⟲ 90°
+            </button>
+            <button className="ghost small" onClick={() => setDraft((p) => replaceFixture(p, rotateFixture(f, 90)))} title="Turn 90° right">
+              ⟳ 90°
+            </button>
+            <button className="ghost small" onClick={() => setDraft((p) => replaceFixture(p, rotateFixture(f, 180)))}>
+              180°
+            </button>
+          </div>
+        </div>
+        <div className="small muted" style={{ marginTop: 6 }}>
+          On the map: drag to move, pull a corner to resize, the round handle rotates.
         </div>
       </div>
 

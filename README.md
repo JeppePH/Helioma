@@ -79,14 +79,23 @@ colours the engine sends (polled from `/api/preview`).
   degrees, double-click or Enter to finish), **M** matrix, **O** ring, **V** select. The tool options bar sets LEDs/m
   and matrix/ring sizes. A new fixture is patched to the active output and continues after the last pixel on it.
   The draw label turns red when the strip has more pixels than the output has room for.
-- **Select** a fixture to drag it, nudge it with the arrow keys, **R** reverse it, Ctrl+D duplicate, Del delete.
+- **Select** a fixture to drag it, pull a corner handle to resize it (the LED count stays, the spacing changes), turn
+  it with the round handle (Shift: 15° steps), or drag the blue squares to move a strip's corners. The inspector
+  sets the exact length and turns by 90°. Arrow keys nudge, **R** reverses, Ctrl+D duplicates, Del deletes.
+- **Content** (toolbar switch) draws the generated picture under the LEDs, so you can place strips on it.
   With **Identify on select** on, the selected fixture lights white on the real LEDs for 15 s.
 - **Inspector** (right): patch, start pixel, **Pack output** (close gaps), pixel count, colour order, LED type and
   the shape settings. For a node: universes, ArtSync, a fix button when the node reports other universes, light its
   fixtures, flash its LED, rename it, open its web page.
 - Undo/redo (Ctrl+Z / Ctrl+Y) for every edit. Fixtures not yet on the lights are drawn grey.
 
-### Create: layers and generators
+### Create: layers and generators (pixel mapping)
+
+Every layer draws onto the 2D stage, and every LED takes the colour at the spot where it sits: moving a strip on
+the map changes what it shows. A layer covers the whole stage, or a box you place on the stage: drag it to move,
+pull a corner to resize (Shift keeps its shape), turn it with the round handle, or use **Fit to fixture** / **All
+fixtures**. LEDs outside a layer's box don't see that layer. Effects that run along strips (chase, or a gradient or
+rainbow set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max) and an
 opacity. Generators: solid colour, white by colour temperature (Kelvin), gradient, rainbow, noise (clouds), chase,
@@ -116,6 +125,7 @@ once; turning it off with unsaved changes asks to save or revert. ArtSync is per
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
 | `GET/PUT /api/state` | On/off, brightness (0-1), scene (layers); PUT takes any subset and saves at once |
 | `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |
+| `POST /api/content` | `{"scene": …, "cols": 200}`: binary image of the stage content (the scene on the lights when `scene` is left out) |
 | `GET /api/interfaces` | IPv4 network cards |
 | `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards |
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |

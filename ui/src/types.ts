@@ -70,6 +70,16 @@ export interface Layer {
   generator: Generator;
   blend: Blend;
   opacity: number;
+  /** Where on the stage the content is drawn (centre, size in cm, rotation in degrees clockwise). Absent: whole stage. */
+  area?: Area;
+}
+
+export interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
 }
 
 export interface Scene {

@@ -1,6 +1,6 @@
 import { GENERATORS } from "./create/generators";
 import { MapCanvas } from "./map/MapCanvas";
-import type { PreviewMap } from "./preview";
+import { useContent, type PreviewMap } from "./preview";
 import type { Health, LightState, Project, Scene } from "./types";
 import { Dot, Slider } from "./ui";
 
@@ -29,6 +29,7 @@ function layer(name: string, generator: Scene["layers"][number]["generator"]) {
 
 /** Everyday control: on/off, brightness and one-tap looks. Applies at once, like a wall switch. */
 export function LiveWorkspace({ project, light, onLight, preview, health }: Props) {
+  const content = useContent(null, true);
   return (
     <div className="workspace">
       <aside className="side" style={{ width: 320 }}>
@@ -66,7 +67,7 @@ export function LiveWorkspace({ project, light, onLight, preview, health }: Prop
         )}
       </aside>
       <div className="center">
-        <MapCanvas project={project} preview={preview} selected={null} />
+        <MapCanvas project={project} preview={preview} selected={null} content={content} contentAlpha={0.35} />
       </div>
     </div>
   );

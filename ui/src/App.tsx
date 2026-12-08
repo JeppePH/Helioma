@@ -216,6 +216,7 @@ export function App() {
             pending={pending}
             health={h}
             onError={setError}
+            scene={scene.value}
           />
         )}
         {saved && light && ws === "create" && (

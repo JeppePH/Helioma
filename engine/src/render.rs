@@ -504,7 +504,7 @@ pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
     }
 }
 
-/// An image of the stage content (spatial layers only) for the map: `u16 cols, u16 rows` (little
+/// An image of the stage content (spatial layers only, sRGB-encoded for the screen) for the map: `u16 cols, u16 rows` (little
 /// endian), then RGB bytes row by row. Each image pixel is sampled at its centre.
 pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f32) -> Vec<u8> {
     let (sw, sh) = (stage.0.max(1.0), stage.1.max(1.0));
@@ -529,7 +529,8 @@ pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f32) -> Vec
                 ..Default::default()
             };
             let rgb = scene.sample_where(&p, t, |l| l.generator.is_spatial());
-            out.extend(rgb.iter().map(|v| to_u8(*v)));
+            // Screens expect sRGB: encode so warm white looks like warm white, not orange.
+            out.extend(rgb.iter().map(|v| to_u8(v.max(0.0).powf(1.0 / 2.2))));
         }
     }
     out

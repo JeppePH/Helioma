@@ -50,3 +50,48 @@ export function usePreview(enabled: boolean): PreviewMap | null {
   }, [enabled]);
   return data;
 }
+
+/** An image of the stage content (see content_image in engine/src/render.rs). */
+export interface ContentImage {
+  cols: number;
+  rows: number;
+  rgb: Uint8Array;
+}
+
+export function parseContent(buf: ArrayBuffer): ContentImage | null {
+  if (buf.byteLength < 4) return null;
+  const v = new DataView(buf);
+  const cols = v.getUint16(0, true);
+  const rows = v.getUint16(2, true);
+  const rgb = new Uint8Array(buf, 4);
+  return rgb.length === cols * rows * 3 ? { cols, rows, rgb } : null;
+}
+
+/** Poll the content image for `scene` (the draft) about 8 times a second while `enabled`. */
+export function useContent(scene: unknown, enabled: boolean): ContentImage | null {
+  const [img, setImg] = useState<ContentImage | null>(null);
+  const body = enabled ? JSON.stringify({ scene, cols: 200 }) : "";
+  useEffect(() => {
+    if (!enabled) {
+      setImg(null);
+      return;
+    }
+    let stop = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const r = await fetch("/api/content", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        if (r.ok && !stop) setImg(parseContent(await r.arrayBuffer()));
+      } catch {
+        // engine away
+      }
+      if (!stop) timer = window.setTimeout(tick, 120);
+    };
+    void tick();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [body, enabled]);
+  return img;
+}

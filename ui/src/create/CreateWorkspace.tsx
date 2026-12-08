@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { MapCanvas } from "../map/MapCanvas";
-import type { PreviewMap } from "../preview";
-import type { Blend, Generator, Layer, Project, Rgb, Scene, Space } from "../types";
+import { useContent, type PreviewMap } from "../preview";
+import { areaAround, stageArea } from "../transform";
+import type { Area, Blend, Generator, Layer, Project, Rgb, Scene, Space } from "../types";
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
 import { GENERATORS, labelOf } from "./generators";
 
@@ -22,6 +23,7 @@ export function CreateWorkspace({ project, scene, setScene, preview, live, onGoL
   const [adding, setAdding] = useState(false);
   // Shown top-down like an image editor: last layer on top.
   const shown = [...scene.layers].reverse();
+  const content = useContent(scene, true);
 
   const update = (id: string, c: Partial<Layer>, key?: string) =>
     setScene((s) => ({ layers: s.layers.map((l) => (l.id === id ? { ...l, ...c } : l)) }), key);
@@ -98,6 +100,7 @@ export function CreateWorkspace({ project, scene, setScene, preview, live, onGoL
                     <label>Opacity</label>
                     <Slider value={l.opacity} onChange={(v) => update(l.id, { opacity: v }, `op-${l.id}`)} format={(v) => `${Math.round(v * 100)}%`} />
                   </div>
+                  <AreaEditor layer={l} project={project} onChange={(a, key) => update(l.id, { area: a }, key ? `${key}-${l.id}` : undefined)} />
                   <GeneratorEditor g={l.generator} onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)} />
                   <div className="row" style={{ marginTop: 8 }}>
                     <span className="small muted grow">{labelOf(l.generator.kind)}</span>
@@ -114,11 +117,85 @@ export function CreateWorkspace({ project, scene, setScene, preview, live, onGoL
       <div className="center">
         {!live && (
           <div className="banner warn">
-            The map shows what the lights show now. Your layer changes reach the lights when you Save, or at once with Live on.
+            The picture shows your layers; the LEDs show what the lights show now. Changes reach the lights when you Save, or at once with Live on.
             <button onClick={onGoLive}>Turn on Live</button>
           </div>
         )}
-        <MapCanvas project={project} preview={preview} selected={null} />
+        <MapCanvas
+          project={project}
+          preview={preview}
+          selected={null}
+          content={content}
+          contentAlpha={0.9}
+          layerEdit={{
+            layers: scene.layers.filter((l) => l.enabled),
+            selected: open,
+            onSelect: setOpen,
+            onArea: (id, area, key) => update(id, { area }, key),
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Where the layer's content sits on the stage. */
+function AreaEditor({ layer, project, onChange }: { layer: Layer; project: Project; onChange: (a: Area | undefined, key?: string) => void }) {
+  const a = layer.area;
+  const [fitTo, setFitTo] = useState("");
+  const fit = (ids: string[]) => {
+    const fs = project.fixtures.filter((f) => ids.includes(f.id));
+    const r = areaAround(fs);
+    if (r) onChange(r);
+  };
+  const num = (k: keyof Area, label: string) => (
+    <>
+      <label>{label}</label>
+      <NumberInput value={a ? a[k] : 0} step={k === "rotation" ? 1 : 5} width={72} onChange={(v) => a && onChange({ ...a, [k]: v }, `area-${k}`)} />
+    </>
+  );
+  return (
+    <div style={{ marginBottom: 8 }}>
+      <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
+        <span className="small muted">Covers</span>
+        <button className={`small ${a ? "ghost" : "primary"}`} onClick={() => onChange(undefined)} title="The content fills the whole stage">
+          Whole stage
+        </button>
+        <button className="ghost small" onClick={() => fit(project.fixtures.map((f) => f.id))} title="Fit the content around all fixtures">
+          All fixtures
+        </button>
+        <select
+          value={fitTo}
+          onChange={(e) => {
+            setFitTo("");
+            if (e.target.value) fit([e.target.value]);
+          }}
+          title="Fit the content around one fixture"
+        >
+          <option value="">Fit to fixture…</option>
+          {project.fixtures.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+        {!a && (
+          <button className="ghost small" onClick={() => onChange(stageArea(project))} title="Place the content as a box you can move, resize and rotate">
+            Custom box
+          </button>
+        )}
+      </div>
+      {a && (
+        <div className="grid2" style={{ marginTop: 6 }}>
+          {num("x", "Centre X (cm)")}
+          {num("y", "Centre Y (cm)")}
+          {num("w", "Width (cm)")}
+          {num("h", "Height (cm)")}
+          {num("rotation", "Rotation (°)")}
+        </div>
+      )}
+      <div className="small muted" style={{ marginTop: 4 }}>
+        Or drag the box on the map: corners resize, the round handle rotates.
       </div>
     </div>
   );

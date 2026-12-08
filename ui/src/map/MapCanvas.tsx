@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { pixelPositions, type Pt } from "../geometry";
-import type { PreviewMap } from "../preview";
-import type { Fixture, Project, Shape } from "../types";
+import type { ContentImage, PreviewMap } from "../preview";
+import { areaCorners, bounds, dragCorner, inArea, movePoint, rotateFixture, rotatePt, scaleFixture, stageArea, stripLength as fixtureLength } from "../transform";
+import type { Area, Fixture, Layer, Project, Shape } from "../types";
 
 export type Tool = "select" | "strip" | "matrix" | "ring";
 
@@ -33,7 +34,32 @@ interface Props {
   pending?: Set<string>;
   /** Pixels left on the output new fixtures go to; the draw label turns red past it. */
   capacityLeft?: number;
+  /** Handle edits (resize, rotate, move a point) of the selected fixture. */
+  onReplace?: (f: Fixture, mergeKey: string) => void;
+  /** The generated content, drawn over the stage under the LEDs. */
+  content?: ContentImage | null;
+  contentAlpha?: number;
+  /** Edit layer areas instead of fixtures (fixtures are locked). */
+  layerEdit?: LayerEdit;
 }
+
+export interface LayerEdit {
+  layers: Layer[];
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  onArea: (id: string, area: Area, mergeKey: string) => void;
+}
+
+type Drag =
+  | { kind: "pan"; last: Pt; moved: boolean }
+  | { kind: "move"; id: string; last: Pt; key: string }
+  | { kind: "scale" | "rotate"; orig: Fixture; c: Pt; start: Pt; key: string }
+  | { kind: "point"; orig: Fixture; i: number; key: string }
+  | { kind: "area-move"; id: string; orig: Area; start: Pt; key: string }
+  | { kind: "area-corner"; id: string; orig: Area; i: number; key: string }
+  | { kind: "area-rotate"; id: string; orig: Area; start: Pt; key: string };
+
+type Handle = { kind: "rotate" } | { kind: "corner"; i: number } | { kind: "point"; i: number };
 
 const GRID_SNAP = 5; // cm
 const SNAP_PX = 12;
@@ -52,6 +78,10 @@ export function MapCanvas({
   fitSignal = 0,
   capacityLeft,
   pending,
+  onReplace,
+  content,
+  contentAlpha = 0.5,
+  layerEdit,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -60,10 +90,33 @@ export function MapCanvas({
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [draft, setDraft] = useState<Pt[]>([]);
   const [shift, setShift] = useState(false);
-  const drag = useRef<{ kind: "move" | "pan"; id?: string; start: Pt; last: Pt; key: string; moved: boolean } | null>(null);
+  const drag = useRef<Drag | null>(null);
+  const [dragLabel, setDragLabel] = useState<string | null>(null);
   const fitted = useRef(false);
 
   const positions = useMemo(() => project.fixtures.map((f) => ({ f, px: pixelPositions(f) })), [project.fixtures]);
+  const selFixture = !layerEdit && tool === "select" && onReplace ? (project.fixtures.find((f) => f.id === selected) ?? null) : null;
+
+  // The content image as a small canvas, scaled up over the stage when drawing.
+  const contentCanvas = useMemo(() => {
+    if (!content) return null;
+    const c = document.createElement("canvas");
+    c.width = content.cols;
+    c.height = content.rows;
+    const img = new ImageData(content.cols, content.rows);
+    for (let i = 0; i < content.cols * content.rows; i++) {
+      img.data[i * 4] = content.rgb[i * 3];
+      img.data[i * 4 + 1] = content.rgb[i * 3 + 1];
+      img.data[i * 4 + 2] = content.rgb[i * 3 + 2];
+      img.data[i * 4 + 3] = 255;
+    }
+    c.getContext("2d")!.putImageData(img, 0, 0);
+    return c;
+  }, [content]);
+
+  /** The selected layer's area; a layer without one covers the stage. */
+  const selLayer = layerEdit?.layers.find((l) => l.id === layerEdit.selected) ?? null;
+  const selArea: Area | null = selLayer ? (selLayer.area ?? stageArea(project)) : null;
 
   useEffect(() => {
     const el = wrap.current!;
@@ -99,7 +152,7 @@ export function MapCanvas({
   };
 
   /** Snap to ends of other strips, else to the grid; with Shift, keep 0/45/90 degrees from `from`. */
-  const snap = (p: Pt, from?: Pt): Pt => {
+  const snap = (p: Pt, from?: Pt, exclude?: string): Pt => {
     if (from && shift) {
       const dx = p[0] - from[0];
       const dy = p[1] - from[1];
@@ -110,7 +163,7 @@ export function MapCanvas({
     let best: Pt | null = null;
     let bestD = SNAP_PX / view.scale;
     for (const { f } of positions) {
-      if ((f.shape?.kind ?? "polyline") !== "polyline") continue;
+      if ((f.shape?.kind ?? "polyline") !== "polyline" || f.id === exclude) continue;
       for (const q of [f.points[0], f.points[f.points.length - 1]]) {
         const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
         if (d < bestD) [best, bestD] = [q, d];
@@ -145,6 +198,40 @@ export function MapCanvas({
       onCreate({ points: clean, pixel_count: Math.max(1, Math.round((len / 100) * options.ledsPerM)), shape: { kind: "polyline" } });
     }
     setDraft([]);
+  };
+
+  /** Handle positions in screen pixels for the selected fixture or layer area. */
+  const handles = (): { corners: Pt[]; rotate: Pt; anchor: Pt; points: Pt[] } | null => {
+    if (selArea) {
+      const corners = areaCorners(selArea).map(toPx);
+      const anchor: Pt = [(corners[0][0] + corners[1][0]) / 2, (corners[0][1] + corners[1][1]) / 2];
+      const up = rotatePt([0, -28], [0, 0], selArea.rotation);
+      return { corners, anchor, rotate: [anchor[0] + up[0], anchor[1] + up[1]], points: [] };
+    }
+    if (!selFixture) return null;
+    const b = bounds([selFixture]);
+    if (!b) return null;
+    const [a, z] = [toPx([b[0], b[1]]), toPx([b[2], b[3]])];
+    const pad = 12;
+    const corners: Pt[] = [
+      [a[0] - pad, a[1] - pad],
+      [z[0] + pad, a[1] - pad],
+      [z[0] + pad, z[1] + pad],
+      [a[0] - pad, z[1] + pad],
+    ];
+    const anchor: Pt = [(corners[0][0] + corners[1][0]) / 2, corners[0][1]];
+    const isStrip = (selFixture.shape?.kind ?? "polyline") === "polyline";
+    return { corners, anchor, rotate: [anchor[0], anchor[1] - 28], points: isStrip ? selFixture.points.map(toPx) : [] };
+  };
+
+  const hitHandle = (sx: number, sy: number): Handle | null => {
+    const h = handles();
+    if (!h) return null;
+    const near = (q: Pt, r = 8) => Math.hypot(sx - q[0], sy - q[1]) <= r;
+    if (near(h.rotate, 10)) return { kind: "rotate" };
+    for (let i = 0; i < h.points.length; i++) if (near(h.points[i])) return { kind: "point", i };
+    for (let i = 0; i < 4; i++) if (near(h.corners[i])) return { kind: "corner", i };
+    return null;
   };
 
   // Keys for drawing.
@@ -193,8 +280,34 @@ export function MapCanvas({
       line(ctx, toPx([x0, y]), toPx([x1, y]));
     }
 
+    // Stage with the generated content on it.
+    const [s0, s1] = [toPx([0, 0]), toPx([project.stage.width, project.stage.height])];
+    if (contentCanvas) {
+      ctx.save();
+      ctx.globalAlpha = contentAlpha;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(contentCanvas, s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
+      ctx.restore();
+    }
+    ctx.strokeStyle = "#2c313a";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
+    ctx.setLineDash([]);
+
+    // Layer areas: all faint, the selected one bright.
+    if (layerEdit) {
+      for (const l of layerEdit.layers) {
+        if (!l.area || l.id === layerEdit.selected) continue;
+        ctx.strokeStyle = "rgba(200,200,220,0.35)";
+        ctx.setLineDash([3, 5]);
+        poly(ctx, areaCorners(l.area).map(toPx));
+        ctx.setLineDash([]);
+      }
+    }
+
     for (const { f, px } of positions) {
-      const sel = f.id === selected;
+      const sel = f.id === selected && !layerEdit;
       const live = preview?.get(f.id);
       const colors = live && live.length === px.length * 3 ? live : null;
       const isPending = pending?.has(f.id) ?? false;
@@ -234,6 +347,11 @@ export function MapCanvas({
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
+        if (contentCanvas && r > 2) {
+          ctx.strokeStyle = "rgba(0,0,0,0.6)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
       }
 
       if (px.length > 0) {
@@ -244,11 +362,50 @@ export function MapCanvas({
         ctx.arc(sx, sy, r + 3, 0, Math.PI * 2);
         ctx.stroke();
         if (view.scale > 0.8 || sel) {
-          ctx.fillStyle = sel ? "#cfe2ff" : "#7d838e";
+          ctx.fillStyle = sel ? "#cfe2ff" : contentCanvas ? "#e6e8ec" : "#7d838e";
           ctx.font = "11px system-ui";
+          ctx.shadowColor = "rgba(0,0,0,0.9)";
+          ctx.shadowBlur = contentCanvas ? 3 : 0;
           ctx.fillText(f.name + (isPending ? "  (not on lights)" : ""), sx + r + 6, sy - r - 4);
+          ctx.shadowBlur = 0;
         }
       }
+    }
+
+    // Transform handles.
+    const h = handles();
+    if (h) {
+      ctx.strokeStyle = "#5aa0ff";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(selArea ? [] : [5, 4]);
+      poly(ctx, h.corners);
+      ctx.setLineDash([]);
+      line(ctx, h.anchor, h.rotate);
+      ctx.fillStyle = "#0b0c0e";
+      ctx.beginPath();
+      ctx.arc(h.rotate[0], h.rotate[1], 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      for (const c of h.corners) {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(c[0] - 4, c[1] - 4, 8, 8);
+        ctx.strokeRect(c[0] - 4, c[1] - 4, 8, 8);
+      }
+      for (const q of h.points) {
+        ctx.fillStyle = "#5aa0ff";
+        ctx.fillRect(q[0] - 4, q[1] - 4, 8, 8);
+        ctx.strokeStyle = "#fff";
+        ctx.strokeRect(q[0] - 4, q[1] - 4, 8, 8);
+      }
+      if (selLayer) {
+        ctx.fillStyle = "#cfe2ff";
+        ctx.font = "11px system-ui";
+        ctx.fillText(selLayer.name + (selLayer.area ? "" : " (whole stage)"), h.corners[3][0], h.corners[3][1] + 14);
+      }
+    }
+    if (dragLabel && cursor) {
+      const [x, y] = toPx(cursor);
+      label(ctx, dragLabel, x + 14, y + 22);
     }
 
     // Strip being drawn.
@@ -310,10 +467,17 @@ export function MapCanvas({
     return best?.id ?? null;
   };
 
+  const screen = (e: React.MouseEvent): Pt => {
+    const r = canvas.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const key = () => `drag-${Date.now()}`;
+  const startPan = (e: React.MouseEvent) => (drag.current = { kind: "pan", last: [e.clientX, e.clientY], moved: false });
+
   const onDown = (e: React.MouseEvent) => {
     const p = mouseCm(e);
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
-      drag.current = { kind: "pan", start: [e.clientX, e.clientY], last: [e.clientX, e.clientY], key: "", moved: false };
+      startPan(e);
       return;
     }
     if (e.button !== 0) return;
@@ -328,30 +492,119 @@ export function MapCanvas({
       if (g && onCreate) onCreate(g);
       return;
     }
+    const [sx, sy] = screen(e);
+    const handle = hitHandle(sx, sy);
+
+    if (layerEdit) {
+      if (selLayer && selArea) {
+        if (handle?.kind === "rotate") {
+          drag.current = { kind: "area-rotate", id: selLayer.id, orig: selArea, start: p, key: key() };
+          return;
+        }
+        if (handle?.kind === "corner") {
+          drag.current = { kind: "area-corner", id: selLayer.id, orig: selArea, i: handle.i, key: key() };
+          return;
+        }
+      }
+      // Topmost layer with an area under the mouse, else keep the selection.
+      const under = [...layerEdit.layers].reverse().find((l) => l.area && inArea(l.area, p));
+      // The selected box wins where boxes overlap; a whole-stage layer moves only by its handles.
+      const target = selLayer?.area && inArea(selLayer.area, p) ? selLayer : under;
+      if (target) {
+        if (target.id !== layerEdit.selected) layerEdit.onSelect(target.id);
+        drag.current = { kind: "area-move", id: target.id, orig: target.area ?? stageArea(project), start: p, key: key() };
+      } else startPan(e);
+      return;
+    }
+
+    if (selFixture && handle) {
+      const b = bounds([selFixture])!;
+      const c: Pt = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+      if (handle.kind === "rotate") drag.current = { kind: "rotate", orig: selFixture, c, start: p, key: key() };
+      else if (handle.kind === "corner") drag.current = { kind: "scale", orig: selFixture, c, start: p, key: key() };
+      else drag.current = { kind: "point", orig: selFixture, i: handle.i, key: key() };
+      return;
+    }
     const id = hit(p);
     onSelect?.(id);
-    drag.current = id
-      ? { kind: "move", id, start: snap(p), last: snap(p), key: `drag-${Date.now()}`, moved: false }
-      : { kind: "pan", start: [e.clientX, e.clientY], last: [e.clientX, e.clientY], key: "", moved: false };
+    if (id) drag.current = { kind: "move", id, last: snap(p), key: key() };
+    else startPan(e);
   };
 
   const onMoveMouse = (e: React.MouseEvent) => {
-    setCursor(mouseCm(e));
+    const p = mouseCm(e);
+    setCursor(p);
     const d = drag.current;
     if (!d || e.buttons === 0) return;
-    if (d.kind === "pan") {
-      const [dx, dy] = [e.clientX - d.last[0], e.clientY - d.last[1]];
-      d.last = [e.clientX, e.clientY];
-      setView((v) => ({ ...v, ox: v.ox + dx, oy: v.oy + dy }));
-      return;
+    switch (d.kind) {
+      case "pan": {
+        const [dx, dy] = [e.clientX - d.last[0], e.clientY - d.last[1]];
+        d.last = [e.clientX, e.clientY];
+        d.moved = true;
+        setView((v) => ({ ...v, ox: v.ox + dx, oy: v.oy + dy }));
+        return;
+      }
+      case "move": {
+        if (!onMove) return;
+        const s = snap(p);
+        const [dx, dy] = [s[0] - d.last[0], s[1] - d.last[1]];
+        if (dx !== 0 || dy !== 0) {
+          onMove(d.id, dx, dy, d.key);
+          d.last = s;
+        }
+        return;
+      }
+      case "scale": {
+        const k0 = Math.hypot(d.start[0] - d.c[0], d.start[1] - d.c[1]);
+        let k = k0 > 0 ? Math.hypot(p[0] - d.c[0], p[1] - d.c[1]) / k0 : 1;
+        k = Math.round(k * 100) / 100;
+        const f = scaleFixture(d.orig, k, d.c);
+        const len = fixtureLength(f);
+        setDragLabel(`${Math.round(k * 100)}%` + (len > 0 ? ` · ${(len / 100).toFixed(2)} m · ${Math.round(f.pixel_count / (len / 100))} LEDs/m` : ""));
+        onReplace?.(f, d.key);
+        return;
+      }
+      case "rotate": {
+        const deg = angleDelta(d.c, d.start, p, shift);
+        setDragLabel(`${deg}°`);
+        onReplace?.(rotateFixture(d.orig, deg, d.c), d.key);
+        return;
+      }
+      case "point": {
+        const q = snap(p, undefined, d.orig.id);
+        const f = movePoint(d.orig, d.i, q);
+        const len = fixtureLength(f);
+        setDragLabel(`${(len / 100).toFixed(2)} m · ${f.pixel_count} px`);
+        onReplace?.(f, d.key);
+        return;
+      }
+      case "area-move": {
+        const [dx, dy] = [Math.round(p[0] - d.start[0]), Math.round(p[1] - d.start[1])];
+        layerEdit?.onArea(d.id, { ...d.orig, x: d.orig.x + dx, y: d.orig.y + dy }, d.key);
+        return;
+      }
+      case "area-corner": {
+        const a = dragCorner(d.orig, d.i, p, shift);
+        setDragLabel(`${Math.round(a.w)} × ${Math.round(a.h)} cm`);
+        layerEdit?.onArea(d.id, a, d.key);
+        return;
+      }
+      case "area-rotate": {
+        const deg = angleDelta([d.orig.x, d.orig.y], d.start, p, shift);
+        const rotation = (((d.orig.rotation + deg) % 360) + 360) % 360;
+        setDragLabel(`${rotation}°`);
+        layerEdit?.onArea(d.id, { ...d.orig, rotation }, d.key);
+        return;
+      }
     }
-    if (!onMove || !d.id) return;
-    const s = snap(mouseCm(e));
-    const [dx, dy] = [s[0] - d.last[0], s[1] - d.last[1]];
-    if (dx !== 0 || dy !== 0) {
-      onMove(d.id, dx, dy, d.key);
-      d.last = s;
-    }
+  };
+
+  const endDrag = () => {
+    const d = drag.current;
+    // A click (no drag) on empty space clears the selection.
+    if (d?.kind === "pan" && !d.moved && !layerEdit && tool === "select") onSelect?.(null);
+    drag.current = null;
+    setDragLabel(null);
   };
 
   const onWheel = (e: React.WheelEvent) => {
@@ -380,7 +633,11 @@ export function MapCanvas({
         : "Click to add corners · double-click or Enter to finish · Backspace undoes a point · Shift for 45° · Esc cancels"
       : tool === "matrix" || tool === "ring"
         ? "Click to place · Esc to stop"
-        : "Click to select · drag to move · drag empty space or Alt-drag to pan · wheel to zoom";
+        : layerEdit
+          ? "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · drag outside to pan"
+          : selFixture
+            ? "Drag to move · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
+            : "Click to select · drag to move · drag empty space or Alt-drag to pan · wheel to zoom";
 
   return (
     <div ref={wrap} style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
@@ -389,9 +646,9 @@ export function MapCanvas({
         style={{ width: size.w, height: size.h, display: "block", cursor: cursorStyle }}
         onMouseDown={onDown}
         onMouseMove={onMoveMouse}
-        onMouseUp={() => (drag.current = null)}
+        onMouseUp={endDrag}
         onMouseLeave={() => {
-          drag.current = null;
+          endDrag();
           setCursor(null);
         }}
         onWheel={onWheel}
@@ -417,6 +674,19 @@ function line(ctx: CanvasRenderingContext2D, a: Pt, b: Pt) {
   ctx.beginPath();
   ctx.moveTo(...a);
   ctx.lineTo(...b);
+  ctx.stroke();
+}
+
+/** Degrees turned around `c` from `a` to `b`, whole degrees; 15° steps with Shift. */
+function angleDelta(c: Pt, a: Pt, b: Pt, coarse: boolean): number {
+  const d = ((Math.atan2(b[1] - c[1], b[0] - c[0]) - Math.atan2(a[1] - c[1], a[0] - c[0])) * 180) / Math.PI;
+  return coarse ? Math.round(d / 15) * 15 : Math.round(d);
+}
+
+function poly(ctx: CanvasRenderingContext2D, pts: Pt[]) {
+  ctx.beginPath();
+  pts.forEach((p, i) => (i === 0 ? ctx.moveTo(...p) : ctx.lineTo(...p)));
+  ctx.closePath();
   ctx.stroke();
 }
 
