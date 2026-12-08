@@ -503,7 +503,7 @@ impl Noise {
         let seed = self.seed as f32 * 17.13;
         let z = t * self.evolve + seed;
         let octaves = self.detail.clamp(1, 8);
-        let (mut sum, mut amp, mut freq, mut norm) = (0.0, 1.0, 1.0, 0.0);
+        let (mut sum, mut amp, mut freq, mut norm, mut norm2) = (0.0, 1.0, 1.0, 0.0, 0.0);
         for i in 0..octaves {
             let o = i as f32 * 7.31;
             let n = value_noise(
@@ -521,17 +521,22 @@ impl Noise {
             };
             sum += n * amp;
             norm += amp;
+            norm2 += amp * amp;
             amp *= self.roughness.clamp(0.0, 1.0);
             freq *= self.lacunarity.clamp(1.1, 4.0);
         }
-        let mut v = if norm > 0.0 { sum / norm } else { 0.0 };
-        // Value noise bunches up around the middle; spread it before the user's contrast.
-        let mid = match self.style {
-            NoiseStyle::Smooth => 0.5,
-            NoiseStyle::Turbulent => 0.3,
-            NoiseStyle::Ridged => 0.55,
+        let v = if norm > 0.0 { sum / norm } else { 0.0 };
+        // Spread the values evenly whatever the style and detail: centre on the style's mean and
+        // scale by its spread (octaves average out, so the spread shrinks with detail).
+        let (mean, sd) = match self.style {
+            NoiseStyle::Smooth => (0.51, 0.136),
+            NoiseStyle::Turbulent => (0.23, 0.15),
+            NoiseStyle::Ridged => (0.62, 0.22),
         };
-        v = (v - mid) * 2.0 * self.contrast.max(0.0) + 0.5 + self.balance.clamp(-1.0, 1.0) * 0.5;
+        let sd = sd * if norm > 0.0 { norm2.sqrt() / norm } else { 1.0 };
+        let mut v = (v - mean) / sd * 0.2 * self.contrast.max(0.0)
+            + 0.5
+            + self.balance.clamp(-1.0, 1.0) * 0.5;
         if self.fade > 0.0 && self.space == Space::Stage {
             let g = along(p, self.fade_angle, Space::Stage);
             v -= self.fade.clamp(0.0, 1.0) * g * 1.2;
@@ -619,28 +624,61 @@ pub fn hash01(seed: u32, salt: u32) -> f32 {
     (hash(seed.wrapping_mul(31).wrapping_add(salt)) & 0xff_ffff) as f32 / 16_777_216.0
 }
 
-fn lattice(x: i32, y: i32, z: i32) -> f32 {
+/// Dot product of the offset with one of 12 edge gradients picked by hashing the lattice point.
+fn grad(xi: i32, yi: i32, zi: i32, x: f32, y: f32, z: f32) -> f32 {
     let h = hash(
-        (x as u32).wrapping_mul(73_856_093)
-            ^ (y as u32).wrapping_mul(19_349_663)
-            ^ (z as u32).wrapping_mul(83_492_791),
-    );
-    (h & 0xffff) as f32 / 65535.0
+        (xi as u32).wrapping_mul(73_856_093)
+            ^ (yi as u32).wrapping_mul(19_349_663)
+            ^ (zi as u32).wrapping_mul(83_492_791),
+    ) % 12;
+    match h {
+        0 => x + y,
+        1 => -x + y,
+        2 => x - y,
+        3 => -x - y,
+        4 => x + z,
+        5 => -x + z,
+        6 => x - z,
+        7 => -x - z,
+        8 => y + z,
+        9 => -y + z,
+        10 => y - z,
+        _ => -y - z,
+    }
 }
 
-/// Smooth 3D value noise, 0..1.
+/// 3D gradient (Perlin) noise mapped to 0..1. Gradient noise has no blocky grid look.
 fn value_noise(x: f32, y: f32, z: f32) -> f32 {
     let (xf, yf, zf) = (x.floor(), y.floor(), z.floor());
     let (xi, yi, zi) = (xf as i32, yf as i32, zf as i32);
-    let (u, v, w) = (fade5(x - xf), fade5(y - yf), fade5(z - zf));
-    let l = |dx, dy, dz| lattice(xi + dx, yi + dy, zi + dz);
-    let x00 = l(0, 0, 0) + (l(1, 0, 0) - l(0, 0, 0)) * u;
-    let x10 = l(0, 1, 0) + (l(1, 1, 0) - l(0, 1, 0)) * u;
-    let x01 = l(0, 0, 1) + (l(1, 0, 1) - l(0, 0, 1)) * u;
-    let x11 = l(0, 1, 1) + (l(1, 1, 1) - l(0, 1, 1)) * u;
-    let y0 = x00 + (x10 - x00) * v;
-    let y1 = x01 + (x11 - x01) * v;
-    y0 + (y1 - y0) * w
+    let (fx, fy, fz) = (x - xf, y - yf, z - zf);
+    let (u, v, w) = (fade5(fx), fade5(fy), fade5(fz));
+    let g = |dx: i32, dy: i32, dz: i32| {
+        grad(
+            xi + dx,
+            yi + dy,
+            zi + dz,
+            fx - dx as f32,
+            fy - dy as f32,
+            fz - dz as f32,
+        )
+    };
+    let lerp1 = |a: f32, b: f32, k: f32| a + (b - a) * k;
+    let n = lerp1(
+        lerp1(
+            lerp1(g(0, 0, 0), g(1, 0, 0), u),
+            lerp1(g(0, 1, 0), g(1, 1, 0), u),
+            v,
+        ),
+        lerp1(
+            lerp1(g(0, 0, 1), g(1, 0, 1), u),
+            lerp1(g(0, 1, 1), g(1, 1, 1), u),
+            v,
+        ),
+        w,
+    );
+    // Perlin noise stays within about ±1; most values fall well inside.
+    (n * 0.5 + 0.5).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -890,5 +928,33 @@ mod bench {
             "7200 px x 40 frames, 8 octaves: {:?} per frame ({acc})",
             start.elapsed() / 40
         );
+    }
+}
+
+#[cfg(test)]
+mod stats {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn noise_stats() {
+        for style in [
+            NoiseStyle::Smooth,
+            NoiseStyle::Turbulent,
+            NoiseStyle::Ridged,
+        ] {
+            let mut v = vec![];
+            for i in 0..20000 {
+                let (x, y) = ((i % 200) as f32 * 0.037, (i / 200) as f32 * 0.041);
+                let n = value_noise(x, y, 0.3);
+                v.push(match style {
+                    NoiseStyle::Smooth => n,
+                    NoiseStyle::Turbulent => (n * 2.0 - 1.0).abs(),
+                    NoiseStyle::Ridged => (1.0 - (n * 2.0 - 1.0).abs()).powi(2),
+                });
+            }
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            let sd = (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt();
+            println!("{style:?} mean {m:.3} sd {sd:.3}");
+        }
     }
 }

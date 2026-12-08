@@ -125,11 +125,22 @@ Every layer draws onto the 2D stage, and every LED takes the colour at the spot 
 the map changes what it shows. A layer covers the whole stage, or a box you place on the stage: drag it to move,
 pull a corner to resize (Shift keeps its shape), turn it with the round handle, or use **Fit to fixture** / **All
 fixtures**. LEDs outside a layer's box don't see that layer. Effects that run along strips (chase, or a gradient or
-rainbow set to run along the strip) follow the wiring instead, limited to the box.
+noise set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max) and an
-opacity. Generators: solid colour, white by colour temperature (Kelvin), gradient, rainbow, noise (clouds), chase,
-sparkle, fire and breathe. Gradients, noise and chase can run along each fixture or across the whole stage.
+opacity. There are six basic generators, each with many settings; **+ Layer** offers each with ready presets.
+
+- **Solid** colour, and **White** by colour temperature (Kelvin).
+- **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
+  hard edges), shape linear / radial / angular / diamond, direction, centre, size, offset, repeat
+  (clamp / repeat / mirror), speed, and across the area or along each strip. Rainbow is a gradient preset.
+- **Noise** (was Clouds): colour palette, style (smooth / turbulent / ridged), size, detail (octaves), roughness,
+  detail step, stretch, contrast, balance, variation (seed), evolve speed, drift direction and speed, and a fade
+  towards one side. Fire, aurora, water, lava and candle flicker are noise presets.
+- **Chase**: colour, background, speed, width, count, softness, direction.
+- **Sparkle**: colour, background, density, speed, decay.
+
+Projects saved with the old generators (rainbow, clouds, fire, breathe) still load, converted to the new ones.
 
 ### Live
 

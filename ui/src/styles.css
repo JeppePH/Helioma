@@ -120,3 +120,10 @@ input[type="color"] { padding: 0 2px; height: 26px; width: 36px; }
 .binding { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; background: var(--panel-2); }
 .slot-alt { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 0 0 8px 12px; border-bottom: 1px solid var(--line); margin-top: -1px; }
 code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px; }
+.gen-group { grid-column: 1 / -1; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+.seg-choice { display: flex; flex-wrap: wrap; gap: 2px; }
+.seg-choice button { padding: 2px 7px; }
+.palette-bar { position: relative; height: 22px; border-radius: 4px; border: 1px solid var(--line); cursor: copy; margin: 4px 7px 0; }
+.palette-stop { position: absolute; top: 14px; width: 12px; height: 12px; margin-left: -7px; border: 2px solid #ddd; border-radius: 3px; cursor: ew-resize; box-shadow: 0 1px 3px #000; touch-action: none; }
+.palette-stop.sel { border-color: var(--accent-2); outline: 2px solid var(--accent-2); }
+.preset-menu { margin-top: 6px; max-height: 60vh; overflow: auto; }

@@ -1,0 +1,739 @@
+import { useRef, useState, type ReactNode } from "react";
+import type {
+  Generator,
+  GradientShape,
+  NoiseStyle,
+  Repeat,
+  Rgb,
+  Space,
+  Stop,
+} from "../types";
+import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
+import { colorAt, PALETTES, stopsCss } from "./generators";
+
+type OnChange = (g: Generator, key: string) => void;
+
+/** A small preview of what the generator looks like, for layer lists and the day bar. */
+export function swatch(g: Generator): string {
+  switch (g.kind) {
+    case "solid":
+    case "chase":
+    case "sparkle":
+      return rgbCss(g.color);
+    case "kelvin":
+      return g.kelvin < 3500
+        ? "#ffb46b"
+        : g.kelvin < 5000
+          ? "#ffd9b0"
+          : "#f4f6ff";
+    case "gradient":
+      return stopsCss(g.stops, g.hard, rgbCss);
+    case "noise":
+      return stopsCss(g.palette, false, rgbCss);
+  }
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const deg = (v: number) => `${Math.round(v)}°`;
+
+function Row({
+  label,
+  children,
+  hint,
+}: {
+  label: string;
+  children: ReactNode;
+  hint?: string;
+}) {
+  return (
+    <>
+      <label title={hint}>{label}</label>
+      {children}
+    </>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <>
+      <div className="gen-group">{title}</div>
+      {children}
+    </>
+  );
+}
+
+function Choice<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: [T, string][];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="seg-choice">
+      {options.map(([v, label]) => (
+        <button
+          key={v}
+          className={v === value ? "on small" : "small"}
+          onClick={() => onChange(v)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Every setting of one generator, grouped into colours, shape, motion and detail. */
+export function GeneratorEditor({
+  g,
+  onChange,
+}: {
+  g: Generator;
+  onChange: OnChange;
+}) {
+  const set = (c: Partial<Generator>, key: string) =>
+    onChange({ ...g, ...c } as Generator, key);
+  const space = (v: Space, key = "space") => (
+    <Row label="Runs">
+      <Choice<Space>
+        value={v}
+        options={[
+          ["stage", "across the area"],
+          ["strip", "along each strip"],
+        ]}
+        onChange={(s) => set({ space: s }, key)}
+      />
+    </Row>
+  );
+
+  switch (g.kind) {
+    case "solid":
+      return (
+        <div className="grid2">
+          <Row label="Colour">
+            <ColorInput
+              value={g.color}
+              onChange={(c) => set({ color: c }, "c")}
+            />
+          </Row>
+        </div>
+      );
+    case "kelvin":
+      return (
+        <div className="grid2">
+          <Row label="Temperature">
+            <Slider
+              value={g.kelvin}
+              min={1800}
+              max={6500}
+              step={50}
+              onChange={(v) => set({ kelvin: v }, "k")}
+              format={(v) => `${v} K`}
+            />
+          </Row>
+        </div>
+      );
+    case "gradient":
+      return (
+        <div className="grid2">
+          <Group title="Colours">
+            <div style={{ gridColumn: "1 / -1" }}>
+              <PaletteEditor
+                stops={g.stops}
+                hard={g.hard}
+                onChange={(stops, key) => set({ stops }, key)}
+              />
+            </div>
+            <Row label="Edges">
+              <Choice<"soft" | "hard">
+                value={g.hard ? "hard" : "soft"}
+                options={[
+                  ["soft", "blended"],
+                  ["hard", "hard bands"],
+                ]}
+                onChange={(v) => set({ hard: v === "hard" }, "hard")}
+              />
+            </Row>
+          </Group>
+          <Group title="Shape">
+            {space(g.space)}
+            {g.space === "stage" && (
+              <Row label="Type">
+                <Choice<GradientShape>
+                  value={g.shape}
+                  options={[
+                    ["linear", "linear"],
+                    ["radial", "radial"],
+                    ["angular", "angular"],
+                    ["diamond", "diamond"],
+                  ]}
+                  onChange={(v) => set({ shape: v }, "shape")}
+                />
+              </Row>
+            )}
+            {g.space === "stage" && g.shape !== "radial" && (
+              <Row label={g.shape === "angular" ? "Start angle" : "Direction"}>
+                <Slider
+                  value={g.angle}
+                  min={0}
+                  max={360}
+                  step={1}
+                  onChange={(v) => set({ angle: v }, "angle")}
+                  format={deg}
+                />
+              </Row>
+            )}
+            {g.space === "stage" && g.shape !== "linear" && (
+              <>
+                <Row label="Centre X">
+                  <Slider
+                    value={g.center[0]}
+                    min={0}
+                    max={1}
+                    onChange={(v) => set({ center: [v, g.center[1]] }, "cx")}
+                    format={pct}
+                  />
+                </Row>
+                <Row label="Centre Y">
+                  <Slider
+                    value={g.center[1]}
+                    min={0}
+                    max={1}
+                    onChange={(v) => set({ center: [g.center[0], v] }, "cy")}
+                    format={pct}
+                  />
+                </Row>
+              </>
+            )}
+            <Row label="Repeats" hint="How many times the colours fit across">
+              <Slider
+                value={g.scale}
+                min={0.1}
+                max={10}
+                step={0.05}
+                onChange={(v) => set({ scale: v }, "scale")}
+                format={(v) => `${v.toFixed(2)}×`}
+              />
+            </Row>
+            <Row label="Past the end">
+              <Choice<Repeat>
+                value={g.repeat}
+                options={[
+                  ["clamp", "hold"],
+                  ["repeat", "repeat"],
+                  ["mirror", "mirror"],
+                ]}
+                onChange={(v) => set({ repeat: v }, "repeat")}
+              />
+            </Row>
+            <Row label="Shift">
+              <Slider
+                value={g.offset}
+                min={-1}
+                max={1}
+                onChange={(v) => set({ offset: v }, "offset")}
+                format={pct}
+              />
+            </Row>
+          </Group>
+          <Group title="Motion">
+            <Row
+              label="Speed"
+              hint="Repeats per second; negative runs the other way"
+            >
+              <Slider
+                value={g.speed}
+                min={-2}
+                max={2}
+                step={0.01}
+                onChange={(v) => set({ speed: v }, "speed")}
+                format={(v) => (v === 0 ? "still" : `${v.toFixed(2)}/s`)}
+              />
+            </Row>
+            {g.speed !== 0 && g.repeat === "clamp" && (
+              <div className="small warn" style={{ gridColumn: "1 / -1" }}>
+                Moving with "hold" slides the colours off: pick repeat or
+                mirror.
+              </div>
+            )}
+          </Group>
+        </div>
+      );
+    case "noise":
+      return (
+        <div className="grid2">
+          <Group title="Colours">
+            <div style={{ gridColumn: "1 / -1" }}>
+              <PaletteEditor
+                stops={g.palette}
+                onChange={(palette, key) => set({ palette }, key)}
+              />
+            </div>
+            <Row label="Contrast">
+              <Slider
+                value={g.contrast}
+                min={0}
+                max={4}
+                step={0.05}
+                onChange={(v) => set({ contrast: v }, "contrast")}
+                format={(v) => v.toFixed(2)}
+              />
+            </Row>
+            <Row label="Balance" hint="More of the left or the right colours">
+              <Slider
+                value={g.balance}
+                min={-1}
+                max={1}
+                onChange={(v) => set({ balance: v }, "balance")}
+                format={(v) =>
+                  v === 0
+                    ? "even"
+                    : v < 0
+                      ? `${Math.round(-v * 100)}% low`
+                      : `${Math.round(v * 100)}% high`
+                }
+              />
+            </Row>
+          </Group>
+          <Group title="Pattern">
+            <Row label="Style">
+              <Choice<NoiseStyle>
+                value={g.style}
+                options={[
+                  ["smooth", "smooth"],
+                  ["turbulent", "turbulent"],
+                  ["ridged", "ridged"],
+                ]}
+                onChange={(v) => set({ style: v }, "style")}
+              />
+            </Row>
+            {space(g.space)}
+            <Row label="Size" hint="How many features fit across">
+              <Slider
+                value={g.scale}
+                min={0.2}
+                max={30}
+                step={0.1}
+                onChange={(v) => set({ scale: v }, "scale")}
+                format={(v) =>
+                  v < 2 ? "huge" : v < 5 ? "large" : v < 12 ? "medium" : "fine"
+                }
+              />
+            </Row>
+            <Row label="Detail" hint="Octaves: layers of finer noise">
+              <Slider
+                value={g.detail}
+                min={1}
+                max={8}
+                step={1}
+                onChange={(v) => set({ detail: v }, "detail")}
+                format={(v) => `${v}`}
+              />
+            </Row>
+            <Row label="Roughness" hint="How strong the finer layers are">
+              <Slider
+                value={g.roughness}
+                min={0}
+                max={1}
+                onChange={(v) => set({ roughness: v }, "rough")}
+                format={pct}
+              />
+            </Row>
+            <Row
+              label="Detail step"
+              hint="Size step between layers (lacunarity)"
+            >
+              <Slider
+                value={g.lacunarity}
+                min={1.2}
+                max={4}
+                step={0.05}
+                onChange={(v) => set({ lacunarity: v }, "lac")}
+                format={(v) => `${v.toFixed(2)}×`}
+              />
+            </Row>
+            {g.space === "stage" && (
+              <Row
+                label="Stretch"
+                hint="Above 1: wide features; below 1: tall features"
+              >
+                <Slider
+                  value={g.stretch}
+                  min={0.2}
+                  max={6}
+                  step={0.05}
+                  onChange={(v) => set({ stretch: v }, "stretch")}
+                  format={(v) => `${v.toFixed(2)}×`}
+                />
+              </Row>
+            )}
+            <Row label="Variation">
+              <div className="row">
+                <NumberInput
+                  value={g.seed}
+                  min={0}
+                  step={1}
+                  width={64}
+                  onChange={(v) => set({ seed: Math.round(v) }, "seed")}
+                />
+                <button
+                  className="ghost small"
+                  onClick={() =>
+                    set({ seed: Math.floor(Math.random() * 10000) }, "seed-r")
+                  }
+                >
+                  New
+                </button>
+              </div>
+            </Row>
+          </Group>
+          <Group title="Motion">
+            <Row label="Change" hint="How fast the pattern changes shape">
+              <Slider
+                value={g.evolve}
+                min={0}
+                max={3}
+                step={0.01}
+                onChange={(v) => set({ evolve: v }, "evolve")}
+                format={(v) => (v === 0 ? "frozen" : v.toFixed(2))}
+              />
+            </Row>
+            <Row label="Drift">
+              <Slider
+                value={g.drift_speed}
+                min={0}
+                max={3}
+                step={0.01}
+                onChange={(v) => set({ drift_speed: v }, "drift")}
+                format={(v) => (v === 0 ? "none" : v.toFixed(2))}
+              />
+            </Row>
+            {g.drift_speed > 0 && g.space === "stage" && (
+              <Row label="Drift direction">
+                <DirectionInput
+                  value={g.drift_angle}
+                  onChange={(v) => set({ drift_angle: v }, "dir")}
+                />
+              </Row>
+            )}
+          </Group>
+          {g.space === "stage" && (
+            <Group title="Fade">
+              <Row
+                label="Fade out"
+                hint="Darken toward one side, like flames fading upward"
+              >
+                <Slider
+                  value={g.fade}
+                  min={0}
+                  max={1}
+                  onChange={(v) => set({ fade: v }, "fade")}
+                  format={(v) => (v === 0 ? "none" : pct(v))}
+                />
+              </Row>
+              {g.fade > 0 && (
+                <Row label="Toward">
+                  <DirectionInput
+                    value={g.fade_angle}
+                    onChange={(v) => set({ fade_angle: v }, "fdir")}
+                  />
+                </Row>
+              )}
+            </Group>
+          )}
+        </div>
+      );
+    case "chase":
+      return (
+        <div className="grid2">
+          <Group title="Colours">
+            <Row label="Colour">
+              <ColorInput
+                value={g.color}
+                onChange={(c) => set({ color: c }, "c")}
+              />
+            </Row>
+            <Row label="Background">
+              <ColorInput
+                value={g.background}
+                onChange={(c) => set({ background: c }, "bg")}
+              />
+            </Row>
+          </Group>
+          <Group title="Segments">
+            <Row label="Count">
+              <Slider
+                value={g.count}
+                min={1}
+                max={20}
+                step={1}
+                onChange={(v) => set({ count: v }, "n")}
+                format={(v) => `${v}`}
+              />
+            </Row>
+            <Row label="Length">
+              <Slider
+                value={g.width}
+                min={0.01}
+                max={1}
+                onChange={(v) => set({ width: v }, "w")}
+                format={pct}
+              />
+            </Row>
+            <Row label="Tail" hint="0: hard block; 100%: fades out behind">
+              <Slider
+                value={g.softness}
+                min={0}
+                max={1}
+                onChange={(v) => set({ softness: v }, "soft")}
+                format={pct}
+              />
+            </Row>
+          </Group>
+          <Group title="Motion">
+            <Row label="Speed" hint="Laps per second">
+              <Slider
+                value={g.speed}
+                min={-2}
+                max={2}
+                step={0.01}
+                onChange={(v) => set({ speed: v }, "v")}
+                format={(v) => `${v.toFixed(2)}/s`}
+              />
+            </Row>
+            <Row label="Direction">
+              <Choice<"f" | "r">
+                value={g.reverse ? "r" : "f"}
+                options={[
+                  ["f", "from data in"],
+                  ["r", "toward data in"],
+                ]}
+                onChange={(v) => set({ reverse: v === "r" }, "rev")}
+              />
+            </Row>
+          </Group>
+        </div>
+      );
+    case "sparkle":
+      return (
+        <div className="grid2">
+          <Group title="Colours">
+            <Row label="Flash">
+              <ColorInput
+                value={g.color}
+                onChange={(c) => set({ color: c }, "c")}
+              />
+            </Row>
+            <Row label="Background">
+              <ColorInput
+                value={g.background}
+                onChange={(c) => set({ background: c }, "bg")}
+              />
+            </Row>
+          </Group>
+          <Group title="Flashes">
+            <Row label="Density">
+              <Slider
+                value={g.density}
+                min={0}
+                max={0.5}
+                onChange={(v) => set({ density: v }, "d")}
+                format={pct}
+              />
+            </Row>
+            <Row label="Rate">
+              <Slider
+                value={g.speed}
+                min={0.05}
+                max={8}
+                step={0.05}
+                onChange={(v) => set({ speed: v }, "v")}
+                format={(v) => `${v.toFixed(2)}/s`}
+              />
+            </Row>
+            <Row label="Length" hint="How long each flash glows">
+              <Slider
+                value={g.decay}
+                min={0.05}
+                max={1}
+                onChange={(v) => set({ decay: v }, "decay")}
+                format={pct}
+              />
+            </Row>
+          </Group>
+        </div>
+      );
+  }
+}
+
+/** Angle with arrow buttons for the common directions. */
+function DirectionInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  const dirs: [number, string][] = [
+    [270, "↑"],
+    [0, "→"],
+    [90, "↓"],
+    [180, "←"],
+  ];
+  return (
+    <div className="row" style={{ gap: 4 }}>
+      {dirs.map(([a, l]) => (
+        <button
+          key={a}
+          className={Math.round(value) === a ? "on small" : "ghost small"}
+          onClick={() => onChange(a)}
+        >
+          {l}
+        </button>
+      ))}
+      <NumberInput
+        value={Math.round(value)}
+        min={0}
+        max={360}
+        step={5}
+        width={56}
+        onChange={onChange}
+      />
+      °
+    </div>
+  );
+}
+
+/**
+ * Colour stops on a bar: click the bar to add a stop, drag a marker to move it, click a marker
+ * to pick its colour. Presets and reverse below.
+ */
+export function PaletteEditor({
+  stops,
+  hard = false,
+  onChange,
+}: {
+  stops: Stop[];
+  hard?: boolean;
+  onChange: (s: Stop[], key: string) => void;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [sel, setSel] = useState(0);
+  const drag = useRef<{ i: number; key: string } | null>(null);
+  const cur = stops[Math.min(sel, stops.length - 1)];
+  const posAt = (clientX: number) => {
+    const r = bar.current!.getBoundingClientRect();
+    return (
+      Math.round(
+        Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * 1000,
+      ) / 1000
+    );
+  };
+  const setStop = (i: number, c: Partial<Stop>, key: string) =>
+    onChange(
+      stops.map((s, j) => (j === i ? { ...s, ...c } : s)),
+      key,
+    );
+  return (
+    <div className="palette">
+      <div
+        ref={bar}
+        className="palette-bar"
+        style={{ background: stopsCss(stops, hard, rgbCss) }}
+        title="Click to add a colour"
+        onPointerDown={(e) => {
+          if (e.target !== bar.current) return;
+          const pos = posAt(e.clientX);
+          onChange(
+            [...stops, { pos, color: colorAt(stops, pos) as Rgb }],
+            "add",
+          );
+          setSel(stops.length);
+        }}
+      >
+        {stops.map((s, i) => (
+          <div
+            key={i}
+            className={`palette-stop ${i === sel ? "sel" : ""}`}
+            style={{ left: `${s.pos * 100}%`, background: rgbCss(s.color) }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setSel(i);
+              (e.target as HTMLElement).setPointerCapture(e.pointerId);
+              drag.current = { i, key: `drag-${Date.now()}` };
+            }}
+            onPointerMove={(e) => {
+              if (drag.current?.i === i)
+                setStop(i, { pos: posAt(e.clientX) }, drag.current.key);
+            }}
+            onPointerUp={() => (drag.current = null)}
+          />
+        ))}
+      </div>
+      {cur && (
+        <div
+          className="row small"
+          style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}
+        >
+          <ColorInput
+            value={cur.color}
+            onChange={(c) => setStop(sel, { color: c }, `c${sel}`)}
+          />
+          <span className="muted">at</span>
+          <NumberInput
+            value={Math.round(cur.pos * 100)}
+            min={0}
+            max={100}
+            width={54}
+            onChange={(v) => setStop(sel, { pos: v / 100 }, `p${sel}`)}
+          />
+          %
+          <button
+            className="ghost small"
+            disabled={stops.length <= 2}
+            onClick={() => {
+              onChange(
+                stops.filter((_, j) => j !== sel),
+                "rm",
+              );
+              setSel(0);
+            }}
+          >
+            Remove
+          </button>
+          <span className="grow" />
+          <button
+            className="ghost small"
+            title="Reverse the colours"
+            onClick={() =>
+              onChange(
+                stops.map((s) => ({ ...s, pos: 1 - s.pos })),
+                "rev",
+              )
+            }
+          >
+            ⇄
+          </button>
+          <select
+            value=""
+            onChange={(e) => {
+              const p = PALETTES.find((x) => x.name === e.target.value);
+              if (p) {
+                onChange(structuredClone(p.stops), "preset");
+                setSel(0);
+              }
+            }}
+          >
+            <option value="">Palette…</option>
+            {PALETTES.map((p) => (
+              <option key={p.name}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
+    </div>
+  );
+}

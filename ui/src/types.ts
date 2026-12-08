@@ -101,16 +101,73 @@ export type Rgb = [number, number, number];
 export type Space = "stage" | "strip";
 export type Blend = "normal" | "add" | "multiply" | "screen" | "max";
 
+export interface Stop {
+  pos: number;
+  color: Rgb;
+}
+
+export type GradientShape = "linear" | "radial" | "angular" | "diamond";
+export type Repeat = "clamp" | "repeat" | "mirror";
+export type NoiseStyle = "smooth" | "turbulent" | "ridged";
+
+export interface GradientParams {
+  stops: Stop[];
+  shape: GradientShape;
+  angle: number;
+  center: [number, number];
+  scale: number;
+  offset: number;
+  repeat: Repeat;
+  speed: number;
+  space: Space;
+  hard: boolean;
+}
+
+export interface NoiseParams {
+  palette: Stop[];
+  style: NoiseStyle;
+  scale: number;
+  detail: number;
+  roughness: number;
+  lacunarity: number;
+  evolve: number;
+  drift_angle: number;
+  drift_speed: number;
+  stretch: number;
+  contrast: number;
+  balance: number;
+  fade: number;
+  fade_angle: number;
+  seed: number;
+  space: Space;
+}
+
+export interface ChaseParams {
+  color: Rgb;
+  background: Rgb;
+  speed: number;
+  width: number;
+  count: number;
+  softness: number;
+  reverse: boolean;
+}
+
+export interface SparkleParams {
+  color: Rgb;
+  background: Rgb;
+  density: number;
+  speed: number;
+  decay: number;
+}
+
+// Mirrors engine/src/generators.rs.
 export type Generator =
   | { kind: "solid"; color: Rgb }
   | { kind: "kelvin"; kelvin: number }
-  | { kind: "gradient"; stops: { pos: number; color: Rgb }[]; angle: number; speed: number; space: Space }
-  | { kind: "rainbow"; speed: number; scale: number; angle: number; space: Space }
-  | { kind: "noise"; color_a: Rgb; color_b: Rgb; scale: number; speed: number }
-  | { kind: "chase"; color: Rgb; speed: number; width: number; count: number }
-  | { kind: "sparkle"; color: Rgb; density: number; speed: number }
-  | { kind: "fire"; intensity: number; speed: number }
-  | { kind: "breathe"; color: Rgb; period: number; min: number };
+  | ({ kind: "gradient" } & GradientParams)
+  | ({ kind: "noise" } & NoiseParams)
+  | ({ kind: "chase" } & ChaseParams)
+  | ({ kind: "sparkle" } & SparkleParams);
 
 export interface Layer {
   id: string;

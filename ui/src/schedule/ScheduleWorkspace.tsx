@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { swatch } from "../create/CreateWorkspace";
+import { swatch } from "../create/GeneratorEditor";
 import {
   addMode,
   describeStart,
