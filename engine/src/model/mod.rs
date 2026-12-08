@@ -49,6 +49,25 @@ pub struct Project {
     /// Power and output quality.
     #[serde(default)]
     pub power: Power,
+    /// Where the floor plan picture lies on the stage (the picture itself is stored next to the
+    /// settings, `GET/PUT /api/floorplan`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floorplan: Option<Floorplan>,
+}
+
+/// Placement of the floor plan picture, in centimetres on the stage.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Floorplan {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    #[serde(default = "half")]
+    pub opacity: f32,
+}
+
+fn half() -> f32 {
+    0.5
 }
 
 /// Output settings that keep power supplies safe and low light smooth.
@@ -293,6 +312,7 @@ impl Project {
             sensors: vec![],
             bindings: vec![],
             power: Power::default(),
+            floorplan: None,
         }
     }
 }

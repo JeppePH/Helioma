@@ -38,6 +38,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/discovery", get(discovery))
+        .route("/api/floorplan", get(get_floorplan).put(put_floorplan))
+        .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024))
         .route("/api/backups", get(list_backups))
         .route("/api/backups/{name}", get(get_backup))
         .with_state(shared)
@@ -268,6 +270,49 @@ fn same_secret(a: &str, b: &str) -> bool {
             .zip(b.bytes())
             .fold(0u8, |acc, (x, y)| acc | (x ^ y))
             == 0
+}
+
+/// The floor plan picture (PNG, JPEG, SVG or WebP), stored in the data folder.
+async fn get_floorplan(State(s): S) -> Response {
+    let dir = &s.data_dir;
+    let kind = std::fs::read_to_string(dir.join("floorplan.type")).unwrap_or_default();
+    match std::fs::read(dir.join("floorplan.bin")) {
+        Ok(bytes) => (
+            [
+                (axum::http::header::CONTENT_TYPE, kind.trim().to_string()),
+                (axum::http::header::CACHE_CONTROL, "no-cache".to_string()),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => err(StatusCode::NOT_FOUND, "no floor plan".to_string()),
+    }
+}
+
+async fn put_floorplan(
+    State(s): S,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let kind = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if !["image/png", "image/jpeg", "image/svg+xml", "image/webp"].contains(&kind.as_str()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            format!("{kind} is not a PNG, JPEG, SVG or WebP picture"),
+        );
+    }
+    let dir = &s.data_dir;
+    let res = std::fs::create_dir_all(dir)
+        .and_then(|_| std::fs::write(dir.join("floorplan.bin"), &body))
+        .and_then(|_| std::fs::write(dir.join("floorplan.type"), &kind));
+    match res {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 /// Copies of the project made before each Save, newest first.
