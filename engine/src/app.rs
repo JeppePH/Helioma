@@ -10,7 +10,7 @@ use crate::schedule::{active_slot, sun_today, ScheduleStatus};
 use crate::state::{self, LightState, Settings};
 use helioma_artnet as artnet;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
@@ -254,6 +254,207 @@ impl Shared {
         self.discovery.lock().unwrap().clear();
         self.net.send_replace(net);
         Ok(())
+    }
+}
+
+/// The session as the File menu shows it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionInfo {
+    /// The session file, if it has been saved to or opened from one.
+    pub path: Option<PathBuf>,
+    /// Its name (file name without extension), or "Untitled".
+    pub name: String,
+    /// Changed since it was last saved to or opened from a file (map, scenes, modes, inputs,
+    /// floor plan; what the lights show now does not count).
+    pub changed: bool,
+    pub recent: Vec<RecentSession>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecentSession {
+    pub path: PathBuf,
+    pub name: String,
+    /// The file is still there.
+    pub exists: bool,
+}
+
+impl Shared {
+    fn floorplan_files(&self) -> (PathBuf, PathBuf) {
+        (
+            self.data_dir.join("floorplan.bin"),
+            self.data_dir.join("floorplan.type"),
+        )
+    }
+
+    /// The floor plan picture: (MIME type, bytes).
+    pub fn floorplan(&self) -> Option<(String, Vec<u8>)> {
+        let (bin, kind) = self.floorplan_files();
+        let bytes = std::fs::read(bin).ok()?;
+        let kind = std::fs::read_to_string(kind).unwrap_or_default();
+        Some((kind.trim().to_string(), bytes))
+    }
+
+    /// Replace the floor plan picture (None: remove it).
+    pub fn set_floorplan(&self, picture: Option<(&str, &[u8])>) -> std::io::Result<()> {
+        let (bin, kind) = self.floorplan_files();
+        match picture {
+            Some((k, bytes)) => {
+                std::fs::create_dir_all(&self.data_dir)?;
+                std::fs::write(&bin, bytes)?;
+                std::fs::write(&kind, k)
+            }
+            None => {
+                for f in [bin, kind] {
+                    match std::fs::remove_file(f) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Fingerprint of the saved project and the floor plan picture (by size and time, so it is
+    /// cheap to ask often).
+    fn session_digest_now(&self) -> String {
+        let project = self.saved.lock().unwrap().clone();
+        let (bin, kind) = self.floorplan_files();
+        let meta = std::fs::metadata(&bin).ok().map(|m| {
+            let t = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            let k = std::fs::read_to_string(&kind).unwrap_or_default();
+            format!("{}:{}:{t}", k.trim(), m.len())
+        });
+        crate::session::digest(&project, meta.as_deref().map(|m| ("meta", m.as_bytes())))
+    }
+
+    pub fn session_info(&self) -> SessionInfo {
+        let st = self.settings.lock().unwrap().clone();
+        let changed = st.session_digest.as_deref() != Some(&self.session_digest_now());
+        SessionInfo {
+            name: st
+                .session_path
+                .as_deref()
+                .map(crate::session::display_name)
+                .unwrap_or_else(|| "Untitled".into()),
+            path: st.session_path,
+            changed,
+            recent: st
+                .recent_sessions
+                .iter()
+                .map(|p| RecentSession {
+                    path: p.clone(),
+                    name: crate::session::display_name(p),
+                    exists: p.is_file(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The whole session as a file: the saved project (not unsaved map changes), what the lights
+    /// do, and the floor plan picture. No settings, so no passwords.
+    pub fn session_file(&self) -> crate::session::SessionFile {
+        crate::session::SessionFile {
+            format: crate::session::FORMAT.into(),
+            version: crate::session::VERSION,
+            saved_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            project: (**self.saved.lock().unwrap()).clone(),
+            light: Some(self.light.borrow().clone()),
+            floorplan_image: self
+                .floorplan()
+                .map(|(k, b)| crate::session::Picture::new(&k, &b)),
+        }
+    }
+
+    /// File > Save (`path` None: the current session file) and Save As (`path` given).
+    pub fn save_session(&self, path: Option<PathBuf>) -> Result<SessionInfo, String> {
+        let path = match path {
+            Some(p) => crate::session::with_extension(std::path::absolute(&p).unwrap_or(p)),
+            None => self
+                .settings
+                .lock()
+                .unwrap()
+                .session_path
+                .clone()
+                .ok_or("the session has no file yet: use Save as")?,
+        };
+        let file = self.session_file();
+        state::save_json(&path, &file)
+            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        tracing::info!("session saved to {}", path.display());
+        self.remember_session(Some(&path))?;
+        Ok(self.session_info())
+    }
+
+    /// File > Open: read a session (or plain project) file and make it the running one.
+    pub fn open_session(&self, path: PathBuf) -> Result<SessionInfo, String> {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        self.load_session(&text, Some(&path))
+    }
+
+    /// Make the session in `text` the running one: the current project goes to the backups,
+    /// then the project, floor plan and light state are replaced. `path`: the file it came from
+    /// (None for an uploaded copy: it then has no file until Save as).
+    pub fn load_session(&self, text: &str, path: Option<&Path>) -> Result<SessionInfo, String> {
+        let loaded = crate::session::parse(text)?;
+        let project = loaded.project;
+        match self.apply_project(project.clone(), true) {
+            Ok(()) => {}
+            Err(ProjectError::Invalid(errors)) => {
+                return Err(format!("the session cannot run: {}", errors.join("; ")))
+            }
+            Err(ProjectError::Save(e)) => return Err(format!("not opened: {e}")),
+        }
+        if let Some(pic) = loaded.floorplan {
+            if let Err(e) = self.set_floorplan(pic.as_ref().map(|(k, b)| (k.as_str(), &b[..]))) {
+                tracing::warn!("session floor plan: {e}");
+            }
+        }
+        let current = self.light.borrow().clone();
+        let light = crate::session::fit_light(loaded.light.unwrap_or(current), &project);
+        self.light.send_replace(LightState { fade: 1.0, ..light });
+        if let Err(e) = self.save_light() {
+            tracing::error!("saving state: {e}");
+        }
+        match path {
+            Some(p) => tracing::info!("session opened from {}", p.display()),
+            None => tracing::info!("session loaded from an uploaded file"),
+        }
+        self.remember_session(path)?;
+        Ok(self.session_info())
+    }
+
+    /// The session now matches `path` (None: no file).
+    fn remember_session(&self, path: Option<&Path>) -> Result<(), String> {
+        let digest = self.session_digest_now();
+        {
+            let mut st = self.settings.lock().unwrap();
+            st.session_path = path.map(Path::to_path_buf);
+            if let Some(p) = path {
+                crate::session::push_recent(&mut st.recent_sessions, p);
+            }
+            st.session_digest = Some(digest);
+        }
+        self.save_settings()
+            .map_err(|e| format!("could not save settings: {e}"))
+    }
+
+    /// Take a file off the recent list.
+    pub fn forget_recent(&self, path: &Path) -> Result<SessionInfo, String> {
+        self.settings
+            .lock()
+            .unwrap()
+            .recent_sessions
+            .retain(|p| p != path);
+        self.save_settings()
+            .map_err(|e| format!("could not save settings: {e}"))?;
+        Ok(self.session_info())
     }
 }
 

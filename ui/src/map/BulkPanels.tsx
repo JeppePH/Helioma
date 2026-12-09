@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { freeSpot, outputCapacity, repackOutput } from "../edit";
 import { bounds } from "../transform";
 import type { Fixture, Project } from "../types";
-import { ColorOrderSelect, NumberInput } from "../ui";
+import { ColorOrderSelect, Modal, NumberInput } from "../ui";
 import {
   addStripRow,
   addZone,
@@ -336,24 +336,6 @@ export function MultiInspector({
 // ---------- Dialogs ----------
 
 export type Dialog = { kind: "rows" } | { kind: "autopatch"; ids: string[] } | { kind: "array"; ids: string[] } | { kind: "files" };
-
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label={title}>
-        <div className="row" style={{ marginBottom: 10 }}>
-          <h3 className="grow" style={{ margin: 0 }}>
-            {title}
-          </h3>
-          <button className="ghost" onClick={onClose}>
-            ✕
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 function PatchOptions({ draft, o, setO }: { draft: Project; o: AutoPatch; setO: (o: AutoPatch) => void }) {
   return (

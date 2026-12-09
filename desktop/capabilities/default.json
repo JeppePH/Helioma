@@ -1,7 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The splash page needs no access to the app; the UI is served by the engine and uses only its HTTP API.",
+  "description": "The UI is served by the engine on this PC and uses its HTTP API. The only thing it asks the app for is the native Open and Save dialogs of the File menu; the engine then reads or writes the chosen file.",
   "windows": ["main"],
-  "permissions": []
+  "remote": {
+    "urls": ["http://127.0.0.1:8080/*", "http://localhost:8080/*", "http://localhost:5173/*"]
+  },
+  "permissions": ["dialog:allow-open", "dialog:allow-save"]
 }

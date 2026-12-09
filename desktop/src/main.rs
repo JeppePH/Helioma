@@ -5,7 +5,8 @@
 //! - a window that shows the UI, served by the engine on http://127.0.0.1:8080;
 //! - a tray icon (closing the window only hides it) with the engine's state;
 //! - a watchdog that starts the engine if it is not running and restarts it if it stops answering;
-//! - start at login (on by default) so lights come back after a reboot.
+//! - start at login (off by default, a tray option) so lights come back after a reboot;
+//! - native Open and Save dialogs for the UI's File menu (the engine reads and writes the file).
 //!
 //! Options: `--hidden` starts in the tray (used at login); `--dev` shows the Vite dev server on
 //! :5173 and leaves the engine to dev.ps1; `--url URL` shows another address.
@@ -230,6 +231,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show(app)
         }))
+        // Native Open and Save dialogs for the UI's File menu (sessions).
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
