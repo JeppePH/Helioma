@@ -193,6 +193,24 @@ are stored encrypted for the Windows user (DPAPI).
 **Backups** (Settings): a copy of the project from before every map Save, and every 30 minutes while scenes and modes
 change, in `%APPDATA%\Helioma\backups` (the last 20). **Restore…** puts one back on the lights and in the editor.
 
+### Sessions (File menu)
+
+A session file (`*.helioma`) is the whole setup in one file: map, patch and zones, scenes, modes, inputs and follows,
+power, the floor plan picture, and what the lights are doing (on, brightness, scene, mode). This PC's settings (network
+card, MQTT broker and passwords, remote access) are not in it, so a session file never carries a secret and can be
+moved to another PC.
+
+- **File > Open session…** (Ctrl+O) and **Recent**: the native Open dialog. The current project goes to Backups first,
+  then the lights switch to the opened session. A plain project `.json` (an old `project.json`, a backup, an example)
+  opens too. Helioma asks first when the session has changes not in its file, or the map has unsaved changes.
+- **Save session** writes to the open session's file; **Save session as…** picks a new one (native Save dialog).
+- The dot after the session name in the top bar (and the window title) means it changed since it was saved to its file.
+- Helioma always runs from its working copy in `%APPDATA%\Helioma`, saved on every change; the session file is only
+  written on Save. So after a restart Helioma is exactly where it left off, with the same session name, even if the
+  session file sits on a USB stick that is gone.
+- In a browser on another computer the menu offers **Download session file** and **Load session file…** instead: other
+  computers cannot pick file paths on the Helioma PC.
+
 ### Home Assistant
 
 Turn on **Home Assistant** under the MQTT broker in Settings (use the broker Home Assistant uses, with its MQTT
@@ -260,6 +278,11 @@ On/off, brightness, what runs now and why (with Resume), the mode, the saved sce
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
 | `GET/PUT /api/floorplan` | The floor plan picture (PUT the file with its content type) |
 | `GET /api/backups`, `GET /api/backups/{name}` | Project backups, newest first, and one of them |
+| `GET /api/session` | The session: file path, name, `changed` since saved to the file, recent files |
+| `POST /api/session/save` | `{}` saves to the session's file; `{"path": "…"}` saves as (this PC only) |
+| `POST /api/session/open` | `{"path": "…"}`: open a session or project file (this PC only) |
+| `GET /api/session/file`, `POST /api/session/load` | Download the session file; upload one (the body is the file) |
+| `POST /api/session/forget` | `{"path": "…"}`: take a file off the recent list |
 
 `PUT /api/project?backup=false` saves without a backup (scenes and modes saving on their own; a backup is still made every
 30 minutes). `PUT /api/settings` also takes `{"remote": "open" | "password" | "off"}` and `{"remote_password": "…"}`.

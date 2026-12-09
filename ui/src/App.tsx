@@ -9,6 +9,7 @@ import { MapWorkspace } from "./map/MapWorkspace";
 import { usePreview } from "./preview";
 import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
+import { FileMenu, useSession, useSessionTitle } from "./session";
 import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
@@ -49,21 +50,38 @@ export function App() {
   const [askLeave, setAskLeave] = useState(false);
   const health = usePoll<Health>("/api/health", 1000);
   const preview = usePreview(true);
+  const session = useSession();
+  useSessionTitle(session.data);
+  // Bumped when another session is opened, so every workspace starts fresh.
+  const [generation, setGeneration] = useState(0);
 
   useEffect(() => localStorage.setItem("liveEdit", live ? "1" : "0"), [live]);
   useEffect(() => localStorage.setItem("workspace", ws), [ws]);
   useEffect(() => localStorage.setItem("editingScene", editing ?? ""), [editing]);
 
-  useEffect(() => {
-    api
-      .get<Project>("/api/project/saved")
-      .then((p) => {
-        project.reset(p);
-        setSaved({ project: p });
-      })
-      .catch((e: unknown) => setError(`Engine not reachable: ${message(e)}`));
+  const loadSaved = useCallback(
+    () =>
+      api
+        .get<Project>("/api/project/saved")
+        .then((p) => {
+          project.reset(p);
+          setSaved({ project: p });
+        })
+        .catch((e: unknown) => setError(`Engine not reachable: ${message(e)}`)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    [],
+  );
+  useEffect(() => void loadSaved(), [loadSaved]);
+
+  /** Another session is now the running one: load it into the editor. */
+  const sessionLoaded = () =>
+    void loadSaved().then(() => {
+      setAskLeave(false);
+      lightPoll.reload();
+      schedule.reload();
+      signals.reload();
+      setGeneration((g) => g + 1);
+    });
 
   const projectDirty = saved !== null && !same(project.value, saved.project);
   // Scenes, modes and settings save on their own; only the layout waits for Save.
@@ -141,6 +159,7 @@ export function App() {
       setSaved({ project: project.value });
       setError(null);
       setAskLeave(false);
+      session.reload();
     } catch (e) {
       setError(message(e));
     }
@@ -204,6 +223,7 @@ export function App() {
     <div className="app">
       <header className="topbar">
         <span className="brand">Helioma</span>
+        <FileMenu session={session} mapDirty={dirty} onLoaded={sessionLoaded} onError={setError} />
         <div className="tabs">
           {(["live", "map", "create", "schedule", "inputs"] as const).map((w) => (
             <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
@@ -308,7 +328,7 @@ export function App() {
       {check.errors.length > 0 && <div className="banner bad">Can't save yet: {check.errors.join(" · ")}</div>}
       {check.warnings.length > 0 && ws === "map" && <div className="banner warn">{check.warnings.join(" · ")}</div>}
 
-      <div style={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
+      <div key={generation} style={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
         {saved && light && ws === "map" && (
           <MapWorkspace
             draft={project.value}

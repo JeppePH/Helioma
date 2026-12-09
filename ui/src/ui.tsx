@@ -1,4 +1,5 @@
 // Small shared controls.
+import type { ReactNode } from "react";
 import type { ColorOrder, Corner, Rgb } from "./types";
 import { COLOR_ORDERS } from "./templates";
 
@@ -98,6 +99,25 @@ export function Slider({
       <span className="small muted" style={{ width: 48, textAlign: "right" }}>
         {format ? format(value) : value.toFixed(2)}
       </span>
+    </div>
+  );
+}
+
+/** A dialog over the page; a click outside or ✕ closes it. */
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-label={title}>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <h3 className="grow" style={{ margin: 0 }}>
+            {title}
+          </h3>
+          <button className="ghost" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        {children}
+      </div>
     </div>
   );
 }

@@ -170,6 +170,16 @@ pub struct Settings {
     /// Password for `RemoteAccess::Password` (any user name).
     #[serde(with = "crate::secret::field", skip_serializing_if = "Option::is_none")]
     pub remote_password: Option<String>,
+    /// The session file last saved or opened (File > Save writes here). None: not saved to a
+    /// file yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_path: Option<PathBuf>,
+    /// Session files used lately, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_sessions: Vec<PathBuf>,
+    /// Fingerprint of the session when it was last saved to or opened from a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

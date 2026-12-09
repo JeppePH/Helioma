@@ -13,6 +13,7 @@ pub mod output;
 pub mod render;
 pub mod schedule;
 pub mod secret;
+pub mod session;
 pub mod signals;
 pub mod state;
 pub mod sun;

@@ -39,8 +39,15 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/discovery", get(discovery))
         .route("/api/floorplan", get(get_floorplan).put(put_floorplan))
+        // A session file can carry a floor plan picture.
+        .route("/api/session/load", post(load_session))
         .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024))
         .route("/api/backups", get(list_backups))
+        .route("/api/session", get(session))
+        .route("/api/session/file", get(session_file))
+        .route("/api/session/save", post(save_session))
+        .route("/api/session/open", post(open_session))
+        .route("/api/session/forget", post(forget_session))
         .route("/api/backups/{name}", get(get_backup))
         .with_state(shared)
 }
@@ -313,6 +320,117 @@ async fn put_floorplan(
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+async fn session(State(s): S) -> Response {
+    Json(s.session_info()).into_response()
+}
+
+/// Reading and writing files by path is for this PC only (the desktop app's File menu): another
+/// computer must not pick paths on the server. Other computers download and upload instead.
+fn from_this_pc(parts: &axum::http::request::Parts) -> bool {
+    parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        // No address: called in-process (tests), not over the network.
+        .is_none_or(|c| c.0.ip().is_loopback())
+}
+
+#[derive(Deserialize)]
+struct SessionPathBody {
+    #[serde(default)]
+    path: Option<std::path::PathBuf>,
+}
+
+fn session_result(r: Result<crate::app::SessionInfo, String>) -> Response {
+    match r {
+        Ok(info) => Json(info).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// File > Save (no path: the current file) and Save as (a path).
+async fn save_session(
+    State(s): S,
+    parts: axum::http::request::Parts,
+    Json(b): Json<SessionPathBody>,
+) -> Response {
+    if b.path.is_some() && !from_this_pc(&parts) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Save as works on the Helioma PC only; download the session file instead",
+        );
+    }
+    let r = tokio::task::spawn_blocking(move || s.save_session(b.path)).await;
+    session_result(r.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+/// File > Open and Open recent.
+async fn open_session(
+    State(s): S,
+    parts: axum::http::request::Parts,
+    Json(b): Json<SessionPathBody>,
+) -> Response {
+    if !from_this_pc(&parts) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Open works on the Helioma PC only; load a session file instead",
+        );
+    }
+    let Some(path) = b.path else {
+        return err(StatusCode::BAD_REQUEST, "which file?");
+    };
+    let r = tokio::task::spawn_blocking(move || s.open_session(path)).await;
+    session_result(r.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+/// A session file uploaded from a browser (the body is the file).
+async fn load_session(State(s): S, body: String) -> Response {
+    let r = tokio::task::spawn_blocking(move || s.load_session(&body, None)).await;
+    session_result(r.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+/// The session as a file to download.
+async fn session_file(State(s): S) -> Response {
+    let name = s.session_info().name;
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || " -_.".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let text = match serde_json::to_string_pretty(&s.session_file()) {
+        Ok(t) => t,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/json".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!(
+                    "attachment; filename=\"{safe}.{}\"",
+                    crate::session::EXTENSION
+                ),
+            ),
+        ],
+        text,
+    )
+        .into_response()
+}
+
+async fn forget_session(State(s): S, Json(b): Json<SessionPathBody>) -> Response {
+    let Some(path) = b.path else {
+        return err(StatusCode::BAD_REQUEST, "which file?");
+    };
+    session_result(s.forget_recent(&path))
 }
 
 /// Copies of the project made before each Save, newest first.
