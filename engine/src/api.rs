@@ -38,6 +38,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/discovery", get(discovery))
+        .route("/api/discovery/scan", post(discovery_scan))
         .route("/api/floorplan", get(get_floorplan).put(put_floorplan))
         .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024))
         .route("/api/backups", get(list_backups))
@@ -348,6 +349,13 @@ async fn get_backup(State(s): S, Path(name): Path<String>) -> Response {
         },
         Err(e) => err(StatusCode::NOT_FOUND, e.to_string()),
     }
+}
+
+/// Send ArtPoll now, starting the list afresh.
+async fn discovery_scan(State(s): S) -> Response {
+    s.discovery.lock().unwrap().clear();
+    s.poll_now.notify_one();
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn discovery(State(s): S) -> Response {
