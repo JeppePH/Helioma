@@ -55,6 +55,10 @@ pub struct DiscoveredNode {
 }
 
 impl Discovery {
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+    }
+
     pub fn handle(&mut self, reply: PollReply, now: Instant) {
         let e = self.nodes.entry(reply.ip).or_insert_with(|| Entry {
             short_name: String::new(),

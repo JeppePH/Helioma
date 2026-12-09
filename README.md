@@ -78,7 +78,8 @@ pattern) and settings (network card) are saved on every change in `%APPDATA%\Hel
 and restored after a restart, with a 1.5 s fade back in.
 
 Your PC needs an address on the node network (LightNodes default to 2.0.0.x / 255.0.0.0). Pick that card under
-**Nodes > Network card** so ArtPoll goes out on it.
+**Map > Network and wiring > Network** so ArtPoll and output go out on it. With **All cards**, ArtPoll goes to
+the broadcast address of every card.
 
 ### ArtSync
 
@@ -103,9 +104,11 @@ lights while editing** to only see it on the map); like any scene picked by hand
 - **Walk the strips** (toolbar): each strip in turn (by zone, then wiring) lights white on the real LEDs for up to two
   minutes. Click where its data enters and along it to its end; the strip takes that shape, keeps its LED count and patch,
   and the next one lights. Back, Skip and Done in the bar.
-- **Left: Rooms and zones** first (one zone per room or area), **Wiring** second.
-- **Wiring: outputs tree.** **+ Node** lists the nodes that answered ArtPoll (one click adds one with its own universe
-  settings) or adds one by IP. Each node lists its 8 outputs with a fill bar (pixels used of the output's
+- **Left: Rooms and zones** first (one zone per room or area), **Network and wiring** second.
+- **Network and wiring: Network** at the top: the network card picker, **Scan now**, and every node that answers
+  ArtPoll on that card with its IP, name and universes. **Add** puts a found node in the project with its own
+  universe settings; nodes already in it show their name. **+ Node by IP** adds one that does not answer.
+- **Network and wiring: outputs tree.** Each node lists its 8 outputs with a fill bar (pixels used of the output's
   capacity) and the fixtures on it. Click an output to make new fixtures go there.
 - **Draw tools** (toolbar or keys): **S** strip (click points, snaps to 5 cm and to other strips' ends, Shift for 45
   degrees, double-click or Enter to finish), **M** matrix (under ⋯), **V** select. Rings in older projects still load and
@@ -258,6 +261,7 @@ On/off, brightness, what runs now and why (with Resume), the mode, the saved sce
 | `GET /api/interfaces` | IPv4 network cards |
 | `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards; `{"mqtt": {"host", "port", "username", "password"}}` or `null` (password masked in GET) |
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
+| `POST /api/discovery/scan` | Clear the list and send ArtPoll now |
 | `GET/PUT /api/floorplan` | The floor plan picture (PUT the file with its content type) |
 | `GET /api/backups`, `GET /api/backups/{name}` | Project backups, newest first, and one of them |
 

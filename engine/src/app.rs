@@ -83,6 +83,8 @@ pub struct Shared {
     pub settings: Mutex<Settings>,
     pub net: watch::Sender<NetState>,
     pub discovery: Mutex<Discovery>,
+    /// Wakes the discovery task to send ArtPoll at once ("Scan now").
+    pub poll_now: tokio::sync::Notify,
     pub health: Mutex<Option<Health>>,
     pub preview: Mutex<Preview>,
     pub schedule: Mutex<crate::schedule::ScheduleStatus>,
@@ -161,6 +163,7 @@ impl Shared {
             settings: Mutex::new(settings),
             net: watch::Sender::new(net),
             discovery: Mutex::new(Discovery::default()),
+            poll_now: tokio::sync::Notify::new(),
             health: Mutex::new(None),
             preview: Mutex::new(Preview::default()),
             schedule: Mutex::new(Default::default()),
@@ -247,6 +250,8 @@ impl Shared {
         let net = bind_net(interface, self.artnet_port)?;
         self.settings.lock().unwrap().interface = interface;
         self.save_settings()?;
+        // Nodes found on the old card would linger as "No reply"; start the list afresh.
+        self.discovery.lock().unwrap().clear();
         self.net.send_replace(net);
         Ok(())
     }
@@ -704,8 +709,10 @@ pub async fn run_discovery(shared: Arc<Shared>) {
         tokio::select! {
             _ = poll.tick() => {
                 let interface = shared.net.borrow().interface;
-                let bcast = SocketAddr::new(net::poll_broadcast(interface).into(), shared.artnet_port);
-                let mut targets = vec![bcast];
+                let mut targets: Vec<SocketAddr> = net::poll_broadcasts(interface)
+                    .into_iter()
+                    .map(|b| SocketAddr::new(b.into(), shared.artnet_port))
+                    .collect();
                 let project = shared.project.borrow().clone();
                 for n in &project.nodes {
                     let a = SocketAddr::new(n.ip, n.port);
@@ -731,6 +738,9 @@ pub async fn run_discovery(shared: Arc<Shared>) {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             },
+            _ = shared.poll_now.notified() => {
+                poll.reset_immediately();
+            }
             changed = net_rx.changed() => {
                 if changed.is_err() {
                     return;

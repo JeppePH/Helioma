@@ -23,11 +23,12 @@ import {
 } from "../edit";
 import { useContent, type PreviewMap } from "../preview";
 import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
-import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Settings, Shape } from "../types";
+import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Shape } from "../types";
 import { ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
 import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
+import { cardFor, NetworkPanel } from "./NetworkPanel";
 
 interface Props {
   draft: Project;
@@ -172,7 +173,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
       return;
     }
     if (!active) {
-      onError("Add a node first: + Node in the left panel.");
+      onError("Add a node first: Network and wiring in the left panel lists the nodes found on the network.");
       return;
     }
     const r = addFixture(draft, {
@@ -253,8 +254,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
             Rooms and zones ({zonesOf(draft).length})
           </button>
-          <button className={leftTab === "outputs" ? "on" : ""} onClick={() => setLeftTab("outputs")} title="Nodes, outputs and the strips wired to them">
-            Wiring
+          <button className={leftTab === "outputs" ? "on" : ""} onClick={() => setLeftTab("outputs")} title="Network card, nodes found on it, and the strips wired to each output">
+            Network and wiring
           </button>
         </div>
         {leftTab === "outputs" ? (
@@ -277,6 +278,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
             }}
             found={found.data ?? []}
             health={health}
+            onScanned={found.reload}
+            onError={onError}
           />
         ) : (
           <ZonesPanel
@@ -417,7 +420,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
                   pointerEvents: "none",
                 }}
               >
-                Start by adding a node: <b>+ Node</b> on the left. Then pick an output and draw strips here, or add many with <b>+ Strips…</b>
+                Start by adding a node: open <b>Network and wiring</b> on the left, pick the network card and <b>Add</b> a found node. Then pick an output and draw strips here, or add many with <b>+ Strips…</b>
               </div>
             )}
             <MapCanvas
@@ -612,6 +615,8 @@ function OutputsTree({
   onSel,
   found,
   health,
+  onScanned,
+  onError,
 }: {
   draft: Project;
   setDraft: Props["setDraft"];
@@ -622,36 +627,42 @@ function OutputsTree({
   onSel: (s: Selection, additive?: boolean) => void;
   found: DiscoveredNode[];
   health: Health | null;
+  onScanned: () => void;
+  onError: (e: string | null) => void;
 }) {
-  const [adding, setAdding] = useState(draft.nodes.length === 0);
+  const [adding, setAdding] = useState(false);
   const [showEmpty, setShowEmpty] = useState<Record<string, boolean>>({});
-  const newFound = found.filter((d) => !draft.nodes.some((n) => n.ip === d.ip));
   const zoneColor = new Map(zonesOf(draft).map((z) => [z.id, z.color]));
 
   return (
     <>
+      <NetworkPanel
+        draft={draft}
+        found={found}
+        onAdd={(n) => setDraft((p) => addNode(p, n))}
+        onSelectNode={(id) => onSel({ kind: "node", id })}
+        onScanned={onScanned}
+        onError={onError}
+      />
       <div className="section">
         <div className="row" style={{ marginBottom: 6 }}>
           <h3 className="grow" style={{ margin: 0 }}>
             Nodes and outputs
           </h3>
-          <button onClick={() => setAdding(!adding)}>{adding ? "Close" : "+ Node"}</button>
+          <button onClick={() => setAdding(!adding)} title="Add a node that does not answer ArtPoll, by its IP">
+            {adding ? "Close" : "+ Node by IP"}
+          </button>
         </div>
         {adding && (
           <AddNode
             draft={draft}
-            found={newFound}
             onAdd={(n) => {
               setDraft((p) => addNode(p, n));
               setAdding(false);
             }}
           />
         )}
-        {!adding && newFound.length > 0 && (
-          <div className="small warn" style={{ cursor: "pointer" }} onClick={() => setAdding(true)}>
-            {newFound.length} node(s) found on the network. Click to add.
-          </div>
-        )}
+        {draft.nodes.length === 0 && !adding && <div className="small muted">Add nodes from the Network list above, or by IP.</div>}
       </div>
       {draft.nodes.map((n) => {
         const h = health?.nodes.find((x) => x.id === n.id);
@@ -718,7 +729,7 @@ function OutputsTree({
   );
 }
 
-function AddNode({ draft, found, onAdd }: { draft: Project; found: DiscoveredNode[]; onAdd: (n: Omit<Node, "id">) => void }) {
+function AddNode({ draft, onAdd }: { draft: Project; onAdd: (n: Omit<Node, "id">) => void }) {
   const [ip, setIp] = useState("");
   const [name, setName] = useState("");
   const [upo, setUpo] = useState(2);
@@ -727,36 +738,7 @@ function AddNode({ draft, found, onAdd }: { draft: Project; found: DiscoveredNod
   const ok = IPV4.test(ip) && !taken;
   return (
     <div className="card" style={{ display: "grid", gap: 8 }}>
-      {found.length > 0 && (
-        <div>
-          <div className="small muted" style={{ marginBottom: 4 }}>
-            Found on the network
-          </div>
-          {found.map((d) => (
-            <div key={d.ip} className="row" style={{ marginBottom: 4 }}>
-              <Dot ok={d.online} />
-              <span className="grow">
-                {d.short_name || d.ip} <span className="small muted">{d.ip}</span>
-              </span>
-              <button
-                className="primary"
-                onClick={() =>
-                  onAdd({
-                    name: d.short_name || d.ip,
-                    ip: d.ip,
-                    universes_per_output: d.suggested_universes_per_output,
-                    first_universe: d.suggested_first_universe,
-                    sync: false,
-                  })
-                }
-              >
-                Add
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="small muted">Or by IP address</div>
+      <div className="small muted">IP address of the node</div>
       <input
         autoFocus
         placeholder="192.168.1.201"
@@ -1095,16 +1077,7 @@ function NodeInspector({
   const fixtures = draft.fixtures.filter((f) => f.patch.node === node.id).length;
   const online = found?.online ?? health?.online ?? null;
   const interfaces = usePoll<NetInterface[]>("/api/interfaces", 30000);
-  const settings = usePoll<Settings>("/api/settings", 30000);
-  const reachable = useMemo(() => {
-    const ip = node.ip.split(".").map(Number);
-    const ifs = interfaces.data ?? [];
-    return ifs.some((i) => {
-      const a = i.ip.split(".").map(Number);
-      const m = i.netmask.split(".").map(Number);
-      return a.every((v, k) => (v & m[k]) === (ip[k] & m[k]));
-    });
-  }, [interfaces.data, node.ip]);
+  const reachable = useMemo(() => !!cardFor(node.ip, interfaces.data ?? []), [interfaces.data, node.ip]);
 
   return (
     <>
@@ -1244,32 +1217,6 @@ function NodeInspector({
         )}
       </div>
       <div className="section">
-        <h3>Network card</h3>
-        <select
-          style={{ width: "100%" }}
-          value={settings.data?.interface ?? ""}
-          onChange={(e) =>
-            call(
-              api
-                .put<Settings>("/api/settings", {
-                  interface: e.target.value || null,
-                })
-                .then(settings.setData),
-            )
-          }
-        >
-          <option value="">All cards (let Windows choose)</option>
-          {interfaces.data?.map((i) => (
-            <option key={i.ip} value={i.ip}>
-              {i.name}: {i.ip}
-            </option>
-          ))}
-        </select>
-        <div className="small muted" style={{ marginTop: 4 }}>
-          ArtPoll discovery goes out on this card. Applies at once to all nodes.
-        </div>
-      </div>
-      <div className="section">
         <button
           className="danger"
           onClick={() => {
@@ -1301,7 +1248,7 @@ function Help({ draft }: { draft: Project }) {
           <b>Floor plan</b>: put a drawing of the room under the map and measure a wall to give it its real scale.
         </li>
         <li>
-          <b>Rooms and zones</b> (left): one zone per room or area. <b>+ Node</b> is under <b>Wiring</b> (found nodes appear there).
+          <b>Rooms and zones</b> (left): one zone per room or area. <b>Network and wiring</b>: pick the network card, see every node that answers on it and add them; <b>+ Node by IP</b> for one that does not answer.
         </li>
         <li>
           Add the strips: <b>+ Strips…</b> adds a row and patches it over the nodes, or draw one with <b>Strip</b> (<span className="kbd">S</span>) from the
