@@ -111,7 +111,11 @@ export function LocationFinder({ setProject }: { setProject: SetProject }) {
           <Icon name="pin" size={14} />
         </button>
       </div>
-      {busy && <div className="small muted" style={{ marginTop: 4 }}>{busy === "search" ? "Searching…" : "Finding this PC…"}</div>}
+      {busy && (
+        <div className="small muted" style={{ marginTop: 4 }}>
+          {busy === "search" ? "Searching…" : "Finding this PC…"}
+        </div>
+      )}
       {results && results.length > 0 && (
         <div style={{ display: "grid", gap: 2, marginTop: 4 }}>
           {results.map((p, i) => (

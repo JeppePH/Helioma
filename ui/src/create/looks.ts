@@ -21,8 +21,11 @@ export const LOOKS: { name: string; scene: Scene }[] = [
     scene: { layers: [layer("Warm white", { kind: "kelvin", kelvin: 2700 })] },
   },
   {
+    // Bright, cool white with a slow, faint drift like light from a cloudy sky.
     name: "Daylight",
-    scene: { layers: [layer("Daylight", { kind: "kelvin", kelvin: 5000 })] },
+    scene: {
+      layers: [layer("Daylight", { kind: "kelvin", kelvin: 5500 }), { ...layer("Sky drift", gen("Clouds")), blend: "multiply", opacity: 0.2 }],
+    },
   },
   {
     // Colour temperature follows the clock: warm at night, cool white at midday.
@@ -72,7 +75,8 @@ export const LOOKS: { name: string; scene: Scene }[] = [
   { name: "Sunset", scene: { layers: [layer("Sunset", gen("Sunset"))] } },
   { name: "Aurora", scene: { layers: [layer("Aurora", gen("Aurora"))] } },
   {
+    // A very dim deep amber glow: enough to find your way, not enough to wake you.
     name: "Night light",
-    scene: { layers: [layer("Night light", { kind: "kelvin", kelvin: 1800 })] },
+    scene: { layers: [{ ...layer("Night light", { kind: "solid", color: [1, 0.35, 0.05] }), opacity: 0.12 }] },
   },
 ];
