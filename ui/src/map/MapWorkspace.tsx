@@ -781,6 +781,14 @@ function FixtureInspector({
   const firstUni = node ? node.first_universe + (f.patch.output - 1) * node.universes_per_output + Math.floor(start / 170) : 0;
   const lastUni = node ? node.first_universe + (f.patch.output - 1) * node.universes_per_output + Math.floor((start + f.pixel_count - 1) / 170) : 0;
   const over = node ? start + f.pixel_count > outputCapacity(node) : false;
+  const onOutput = draft.fixtures.filter((x) => x.patch.node === f.patch.node && x.patch.output === f.patch.output);
+  const used = (o: number) => draft.fixtures.filter((x) => x.patch.node === f.patch.node && x.patch.output === o).reduce((n, x) => n + x.pixel_count, 0);
+  // Other strips on this output whose pixel range runs into this one.
+  const overlaps = onOutput.filter((x) => {
+    if (x.id === f.id) return false;
+    const a = x.patch.start_pixel ?? 0;
+    return a < start + f.pixel_count && start < a + x.pixel_count;
+  });
 
   return (
     <>
@@ -802,14 +810,53 @@ function FixtureInspector({
 
       <div className="section">
         <div className="grid2">
-          <label>Zone</label>
-          <ZoneSelect draft={draft} value={f.zone} onChange={(z) => setDraft((p) => setZone(p, [f.id], z))} />
-        </div>
-      </div>
-
-      <div className="section">
-        <h3>Patch</h3>
-        <div className="grid2">
+          <label>Pixels</label>
+          {shape.kind === "matrix" ? (
+            <span>
+              {f.pixel_count} <span className="small muted">(set the size below)</span>
+            </span>
+          ) : (
+            <div className="row">
+              <NumberInput
+                value={f.pixel_count}
+                min={1}
+                width={72}
+                onChange={(v) => {
+                  set({ pixel_count: Math.round(v) }, `px-${f.id}`);
+                  if (shape.kind === "polyline" && len > 0) onDensity(Math.round((v / len) * 100));
+                }}
+              />
+              {shape.kind === "polyline" && len > 0 && (
+                <>
+                  <NumberInput
+                    value={Math.round((f.pixel_count / len) * 100)}
+                    min={1}
+                    width={56}
+                    onChange={(d) => {
+                      set({ pixel_count: Math.max(1, Math.round((len / 100) * d)) }, `px-${f.id}`);
+                      onDensity(Math.round(d));
+                    }}
+                  />
+                  <span className="small muted">/m</span>
+                </>
+              )}
+            </div>
+          )}
+          {shape.kind === "polyline" && len > 0 && (
+            <>
+              <label>Length</label>
+              <div className="row">
+                <NumberInput
+                  value={Math.round(len) / 100}
+                  min={0.01}
+                  step={0.05}
+                  width={72}
+                  onChange={(v) => set({ points: setStripLength(f, v * 100).points }, `len-${f.id}`)}
+                />
+                <span className="small muted">m, same pixels</span>
+              </div>
+            </>
+          )}
           <label>Node</label>
           <select
             value={f.patch.node}
@@ -817,14 +864,14 @@ function FixtureInspector({
               setDraft((p) =>
                 updatePatch(p, f.id, {
                   node: e.target.value,
-                  start_pixel: nextStartPixel(p, e.target.value, f.patch.output),
+                  start_pixel: nextStartPixel(removeFixture(p, f.id), e.target.value, f.patch.output),
                 }),
               )
             }
           >
             {draft.nodes.map((n) => (
               <option key={n.id} value={n.id}>
-                {n.name}
+                {n.name} ({n.ip})
               </option>
             ))}
           </select>
@@ -843,36 +890,51 @@ function FixtureInspector({
             {[1, 2, 3, 4, 5, 6, 7, 8].map((o) => (
               <option key={o} value={o}>
                 Out {o}
+                {node ? ` (${used(o)}/${outputCapacity(node)} px used)` : ""}
               </option>
             ))}
           </select>
           <label>Start pixel</label>
           <div className="row">
-            <NumberInput value={start} min={0} onChange={(v) => setDraft((p) => updatePatch(p, f.id, { start_pixel: Math.round(v) }), `start-${f.id}`)} />
+            <NumberInput
+              value={start}
+              min={0}
+              width={72}
+              onChange={(v) => setDraft((p) => updatePatch(p, f.id, { start_pixel: Math.round(v) }), `start-${f.id}`)}
+            />
             <button
               className="ghost small"
-              title="Close gaps: fixtures on this output follow each other"
+              title="Close gaps and overlaps: the strips on this output follow each other"
               onClick={() => setDraft((p) => repackOutput(p, f.patch.node, f.patch.output))}
             >
               Pack output
             </button>
           </div>
-          <label>Pixels</label>
-          {shape.kind === "matrix" ? (
-            <span>{f.pixel_count}</span>
-          ) : (
-            <div className="row">
-              <NumberInput
-                value={f.pixel_count}
-                min={1}
-                onChange={(v) => {
-                  set({ pixel_count: Math.round(v) }, `px-${f.id}`);
-                  if (shape.kind === "polyline" && len > 0) onDensity(Math.round((v / len) * 100));
-                }}
-              />
-              {shape.kind === "polyline" && len > 0 && <span className="small muted">{((f.pixel_count / len) * 100).toFixed(0)}/m</span>}
-            </div>
+          <label>Room</label>
+          <ZoneSelect draft={draft} value={f.zone} onChange={(z) => setDraft((p) => setZone(p, [f.id], z))} />
+          {shape.kind !== "matrix" && (
+            <>
+              <label>Direction</label>
+              <div className="row">
+                <button className="ghost small" onClick={() => setDraft((p) => reverseFixture(p, f.id))} title="Pixel 0 at the other end (R)">
+                  Reverse
+                </button>
+                <span className="small muted">data enters at the green end</span>
+              </div>
+            </>
           )}
+        </div>
+        {overlaps.length > 0 && (
+          <div className="small bad" style={{ marginTop: 6 }}>
+            Shares pixels with {overlaps.map((o) => `${o.name} (${o.patch.start_pixel ?? 0}–${(o.patch.start_pixel ?? 0) + o.pixel_count - 1})`).join(", ")} on
+            this output. <b>Pack output</b> puts them after each other.
+          </div>
+        )}
+      </div>
+
+      <div className="section">
+        <h3>More</h3>
+        <div className="grid2">
           <label>Colour order</label>
           <ColorOrderSelect value={f.color_order ?? "RGB"} onChange={(v) => set({ color_order: v })} />
           <label>LED type</label>
@@ -883,21 +945,6 @@ function FixtureInspector({
       <div className="section">
         <h3>Place</h3>
         <div className="grid2">
-          {shape.kind === "polyline" && len > 0 && (
-            <>
-              <label>Length</label>
-              <div className="row">
-                <NumberInput
-                  value={Math.round(len) / 100}
-                  min={0.01}
-                  step={0.05}
-                  width={70}
-                  onChange={(v) => set({ points: setStripLength(f, v * 100).points }, `len-${f.id}`)}
-                />
-                <span className="small muted">m (keeps the LED count)</span>
-              </div>
-            </>
-          )}
           <label>Rotate</label>
           <div className="row">
             <button className="ghost small" onClick={() => setDraft((p) => replaceFixture(p, rotateFixture(f, -90)))} title="Turn 90° left">
@@ -985,11 +1032,6 @@ function FixtureInspector({
             }
           >
             Add corner
-          </button>
-        )}
-        {shape.kind !== "matrix" && (
-          <button onClick={() => setDraft((p) => reverseFixture(p, f.id))} title="R">
-            Reverse
           </button>
         )}
         <button
