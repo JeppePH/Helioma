@@ -284,6 +284,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
             measured={measured}
             onClose={() => setLeftTab("zones")}
             onError={onError}
+            onFit={() => window.setTimeout(() => setFit((n) => n + 1), 50)}
           />
         ) : leftTab === "outputs" ? (
           <OutputsTree

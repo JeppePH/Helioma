@@ -88,6 +88,7 @@ export function FloorplanPanel({
   measured,
   onClose,
   onError,
+  onFit,
 }: {
   draft: Project;
   setDraft: SetDraft;
@@ -99,9 +100,18 @@ export function FloorplanPanel({
   measured: { a: [number, number]; b: [number, number] } | null;
   onClose: () => void;
   onError: (e: string | null) => void;
+  /** Fit the map view to the content. */
+  onFit?: () => void;
 }) {
   const fp = draft.floorplan;
   const [real, setReal] = useState(100);
+  // Plans are often dimensioned in mm; the scale accepts mm, cm or m.
+  const [unit, setUnit] = useState<"mm" | "cm" | "m">(() => {
+    const u = localStorage.getItem("planUnit");
+    return u === "mm" || u === "m" ? u : "cm";
+  });
+  useEffect(() => localStorage.setItem("planUnit", unit), [unit]);
+  const realCm = real * (unit === "mm" ? 0.1 : unit === "m" ? 100 : 1);
   const set = (c: Partial<Floorplan>, key?: string) => setDraft((p) => (p.floorplan ? { ...p, floorplan: { ...p.floorplan, ...c } } : p), key);
 
   const upload = async (file: File) => {
@@ -127,8 +137,8 @@ export function FloorplanPanel({
 
   const len = measured ? Math.hypot(measured.b[0] - measured.a[0], measured.b[1] - measured.a[1]) : 0;
   const applyScale = () => {
-    if (!fp || !measured || len < 1 || real <= 0) return;
-    const f = real / len;
+    if (!fp || !measured || len < 1 || realCm <= 0) return;
+    const f = realCm / len;
     const [ax, ay] = measured.a;
     setDraft((p) => {
       if (!p.floorplan) return p;
@@ -202,31 +212,34 @@ export function FloorplanPanel({
             {measured && (
               <>
                 <span className="small">{len.toFixed(0)} cm on the map is really</span>
-                <NumberInput value={real} min={1} width={64} onChange={setReal} />
-                <span className="small">cm</span>
+                <NumberInput value={real} min={0.01} width={70} onChange={setReal} />
+                <select value={unit} onChange={(e) => setUnit(e.target.value as "mm" | "cm" | "m")} style={{ width: 64 }}>
+                  <option value="mm">mm</option>
+                  <option value="cm">cm</option>
+                  <option value="m">m</option>
+                </select>
                 <button className="primary" onClick={applyScale}>
                   Scale the plan
                 </button>
               </>
             )}
           </div>
+          {measured && len >= 1 && (fp.w * realCm) / len > 10000 && (
+            <div className="small warn" style={{ marginTop: 4 }}>
+              That makes the plan {((fp.w * realCm) / len / 100).toFixed(0)} m wide. Building plans are usually in mm: pick mm.
+            </div>
+          )}
+          <div className="small muted" style={{ marginTop: 4 }}>
+            Plan is {(fp.w / 100).toFixed(2)} × {(fp.h / 100).toFixed(2)} m.
+          </div>
           <div className="row" style={{ gap: 6, marginTop: 10 }}>
             <button
               className="ghost small"
-              onClick={() =>
-                setDraft((p) =>
-                  p.floorplan
-                    ? {
-                        ...p,
-                        stage: {
-                          width: Math.ceil(p.floorplan.x + p.floorplan.w),
-                          height: Math.ceil(p.floorplan.y + p.floorplan.h),
-                        },
-                      }
-                    : p,
-                )
-              }
-              title="Make the stage (the area content is drawn on) cover the plan"
+              onClick={() => {
+                setDraft((p) => (p.floorplan ? stageToPlan(p, p.floorplan) : p));
+                onFit?.();
+              }}
+              title="The stage (where content is drawn) becomes exactly the plan: the plan moves to 0,0 and the strips move with it"
             >
               Stage to plan size
             </button>
@@ -314,4 +327,17 @@ function toHex(c: [number, number, number]): string {
 function fromHex(h: string): [number, number, number] {
   const n = parseInt(h.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Make the stage exactly the plan: the plan's corner becomes 0,0, and strips and layer boxes move with it so nothing shifts against the plan. */
+export function stageToPlan(p: Project, fp: Floorplan): Project {
+  const [dx, dy] = [-fp.x, -fp.y];
+  const shift = (q: [number, number]): [number, number] => [q[0] + dx, q[1] + dy];
+  return {
+    ...p,
+    floorplan: { ...fp, x: 0, y: 0 },
+    stage: { width: Math.ceil(fp.w), height: Math.ceil(fp.h) },
+    fixtures: p.fixtures.map((f) => ({ ...f, points: f.points.map(shift) })),
+    scenes: p.scenes?.map((sc) => ({ ...sc, layers: sc.layers.map((l) => (l.area ? { ...l, area: { ...l.area, x: l.area.x + dx, y: l.area.y + dy } } : l)) })),
+  };
 }
