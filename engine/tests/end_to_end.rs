@@ -436,3 +436,38 @@ async fn session_saves_and_opens_the_whole_setup_without_secrets() {
     assert!(again.open_session(bad).is_err());
     assert_eq!(again.project.borrow().name, "Plain");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_session_starts_empty_or_keeps_the_map() {
+    let project = Project {
+        name: "Living room".into(),
+        fixtures: vec![strip("s1", "a", 1, 10)],
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, 6455, false)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    shared.set_floorplan(Some(("image/png", &[1]))).unwrap();
+    let file = dir.path().join("living.helioma");
+    shared.save_session(Some(file.clone())).unwrap();
+
+    // Keep the map: same strips and picture, no file, nothing changed yet.
+    let info = shared.new_session(true).unwrap();
+    assert_eq!(
+        (info.path.as_ref(), info.name.as_str(), info.changed),
+        (None, "Untitled", false)
+    );
+    assert_eq!(shared.saved.lock().unwrap().fixtures.len(), 1);
+    assert!(shared.floorplan().is_some());
+    assert_eq!(info.recent[0].path, file, "the old session stays in Recent");
+
+    // Empty: nothing left, and Save needs Save as.
+    let info = shared.new_session(false).unwrap();
+    assert!(!info.changed);
+    assert!(shared.saved.lock().unwrap().fixtures.is_empty());
+    assert!(shared.floorplan().is_none());
+    assert!(shared.save_session(None).is_err());
+    // The old session is still on disk and opens again.
+    shared.open_session(file).unwrap();
+    assert_eq!(shared.project.borrow().name, "Living room");
+}

@@ -54,7 +54,7 @@ export function useSessionTitle(info: SessionInfo | null) {
   }, [info?.name, info?.changed]);
 }
 
-type Pending = { kind: "path"; path: string } | { kind: "upload"; file: File };
+type Pending = { kind: "path"; path: string } | { kind: "upload"; file: File } | { kind: "new"; keepMap: boolean };
 
 /**
  * The File menu. `onLoaded` runs after another session became the running one (reload the editor).
@@ -139,13 +139,15 @@ export function FileMenu({
   /** Ask before replacing a session with changes, then load. */
   const want = (p: Pending) => {
     setOpen(false);
-    if (info?.changed || mapDirty) setAsk(p);
+    // New always asks: it needs the "keep the map" choice, and the lights change.
+    if (p.kind === "new" || info?.changed || mapDirty) setAsk(p);
     else void load(p);
   };
 
   const load = async (p: Pending) => {
     setAsk(null);
     const ok = await run(async () => {
+      if (p.kind === "new") return api.post<SessionInfo>("/api/session/new", { keep_map: p.keepMap });
       if (p.kind === "path") return api.post<SessionInfo>("/api/session/open", { path: p.path });
       const r = await fetch("/api/session/load", { method: "POST", headers: { "Content-Type": "text/plain" }, body: await p.file.text() });
       const text = await r.text();
@@ -159,7 +161,7 @@ export function FileMenu({
         throw new Error(msg);
       }
       return JSON.parse(text) as SessionInfo;
-    }, "Session opened");
+    }, p.kind === "new" ? "New session" : "Session opened");
     if (ok) onLoaded();
     else session.reload();
   };
@@ -200,6 +202,7 @@ export function FileMenu({
       </span>
       {open && (
         <div className="menu">
+          <button onClick={() => want({ kind: "new", keepMap: false })}>New session…</button>
           <button onClick={() => void pick()}>
             {dialogs ? "Open session…" : "Load session file…"}
             <span className="kbd">Ctrl+O</span>
@@ -264,15 +267,26 @@ export function FileMenu({
         }}
       />
       {ask && (
-        <Modal title="Open another session?" onClose={() => setAsk(null)}>
-          <p style={{ marginTop: 0 }}>
+        <Modal title={ask.kind === "new" ? "Start a new session?" : "Open another session?"} onClose={() => setAsk(null)}>
+          {ask.kind === "new" && (
+            <>
+              <p style={{ marginTop: 0 }}>A new session starts with no scenes, modes, inputs or follows, and is not saved to a file until you Save it.</p>
+              <label className="row" style={{ marginBottom: 10 }}>
+                <input type="checkbox" checked={ask.keepMap} onChange={(e) => setAsk({ kind: "new", keepMap: e.target.checked })} />
+                Keep the map: nodes, strips, zones, floor plan, location and power
+              </label>
+              {!ask.keepMap && <p className="small warn">Without the map the lights go dark until strips are added again.</p>}
+            </>
+          )}
+          <p style={{ marginTop: ask.kind === "new" ? 6 : 0 }}>
             {info?.changed && (
               <>
                 <b>{info.name}</b> has changes that are not in its session file.{" "}
               </>
             )}
             {mapDirty && "The map has changes that are not saved; they will be dropped. "}
-            The current project stays in Backups (Settings) either way, and the lights switch to the other session.
+            The current project stays in Backups (Settings) either way
+            {ask.kind === "new" ? "." : ", and the lights switch to the other session."}
           </p>
           <div className="row" style={{ justifyContent: "flex-end" }}>
             <button className="ghost" onClick={() => setAsk(null)}>
@@ -288,11 +302,11 @@ export function FileMenu({
                   })()
                 }
               >
-                {dialogs ? "Save, then open" : "Download, then open"}
+                {ask.kind === "new" ? (dialogs ? "Save, then start new" : "Download, then start new") : dialogs ? "Save, then open" : "Download, then open"}
               </button>
             )}
             <button className="primary" onClick={() => void load(ask)}>
-              Open without saving
+              {ask.kind === "new" ? (info?.changed ? "Start new without saving" : "Start new session") : "Open without saving"}
             </button>
           </div>
         </Modal>

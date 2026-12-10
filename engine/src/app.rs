@@ -405,6 +405,51 @@ impl Shared {
     /// (None for an uploaded copy: it then has no file until Save as).
     pub fn load_session(&self, text: &str, path: Option<&Path>) -> Result<SessionInfo, String> {
         let loaded = crate::session::parse(text)?;
+        self.replace_session(loaded, path)?;
+        match path {
+            Some(p) => tracing::info!("session opened from {}", p.display()),
+            None => tracing::info!("session loaded from an uploaded file"),
+        }
+        Ok(self.session_info())
+    }
+
+    /// File > New session: an empty project with no file. `keep_map`: keep the nodes, strips,
+    /// zones, stage, floor plan, location and power (a new show on the same lights); scenes,
+    /// modes, inputs and follows start empty. The current project goes to the backups first.
+    pub fn new_session(&self, keep_map: bool) -> Result<SessionInfo, String> {
+        let mut project = Project::empty();
+        let mut floorplan = Some(None);
+        if keep_map {
+            let old = self.saved.lock().unwrap().clone();
+            project.stage = old.stage.clone();
+            project.nodes = old.nodes.clone();
+            project.fixtures = old.fixtures.clone();
+            project.zones = old.zones.clone();
+            project.fps = old.fps;
+            project.site = old.site;
+            project.timezone = old.timezone.clone();
+            project.power = old.power.clone();
+            project.floorplan = old.floorplan;
+            floorplan = None; // keep the picture
+        }
+        self.replace_session(
+            crate::session::Loaded {
+                project,
+                light: None,
+                floorplan,
+            },
+            None,
+        )?;
+        tracing::info!("new session (map kept: {keep_map})");
+        Ok(self.session_info())
+    }
+
+    /// Make `loaded` the running session; see `load_session`.
+    fn replace_session(
+        &self,
+        loaded: crate::session::Loaded,
+        path: Option<&Path>,
+    ) -> Result<(), String> {
         let project = loaded.project;
         match self.apply_project(project.clone(), true) {
             Ok(()) => {}
@@ -424,12 +469,7 @@ impl Shared {
         if let Err(e) = self.save_light() {
             tracing::error!("saving state: {e}");
         }
-        match path {
-            Some(p) => tracing::info!("session opened from {}", p.display()),
-            None => tracing::info!("session loaded from an uploaded file"),
-        }
-        self.remember_session(path)?;
-        Ok(self.session_info())
+        self.remember_session(path)
     }
 
     /// The session now matches `path` (None: no file).
