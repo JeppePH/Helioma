@@ -972,7 +972,11 @@ export function MapCanvas({
     >
       <canvas
         ref={canvas}
+        // Absolute, so the canvas never holds its box open: the side panels always fit in the window.
         style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
           width: size.w,
           height: size.h,
           display: "block",
