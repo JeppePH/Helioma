@@ -43,6 +43,7 @@ export function usePoll<T>(path: string, ms: number) {
   }, [path]);
   useEffect(() => {
     reload();
+    if (ms <= 0) return; // load once
     const t = setInterval(reload, ms);
     return () => clearInterval(t);
   }, [reload, ms]);

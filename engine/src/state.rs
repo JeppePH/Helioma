@@ -41,6 +41,11 @@ impl Default for LightState {
     }
 }
 
+/// Perceived brightness (0..1) to light output (0..1).
+pub fn brightness_curve(b: f32) -> f32 {
+    b.clamp(0.0, 1.0).powf(2.2)
+}
+
 impl LightState {
     /// The scene to show: the picked saved scene, else the free look.
     pub fn resolve<'a>(&'a self, project: &'a crate::model::Project) -> &'a Scene {
@@ -51,9 +56,11 @@ impl LightState {
             .unwrap_or(&self.scene)
     }
 
+    /// Light output for the brightness setting. The setting is perceptual: half way looks half as
+    /// bright, which is about a fifth of the light, and the low end gets most of the slider.
     pub fn gain(&self) -> f32 {
         if self.on {
-            self.brightness.clamp(0.0, 1.0)
+            brightness_curve(self.brightness)
         } else {
             0.0
         }
@@ -158,6 +165,33 @@ pub struct Settings {
     pub project_path: Option<PathBuf>,
     /// MQTT broker for sensors and Home Assistant.
     pub mqtt: Option<MqttSettings>,
+    /// Who else on the network may open the UI and use the HTTP API. This PC always may.
+    pub remote: RemoteAccess,
+    /// Password for `RemoteAccess::Password` (any user name).
+    #[serde(with = "crate::secret::field", skip_serializing_if = "Option::is_none")]
+    pub remote_password: Option<String>,
+    /// The session file last saved or opened (File > Save writes here). None: not saved to a
+    /// file yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_path: Option<PathBuf>,
+    /// Session files used lately, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_sessions: Vec<PathBuf>,
+    /// Fingerprint of the session when it was last saved to or opened from a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteAccess {
+    /// Anyone on the network.
+    #[default]
+    Open,
+    /// With the password (HTTP basic auth, so scripts can send it too).
+    Password,
+    /// Only this PC.
+    Off,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,7 +201,11 @@ pub struct MqttSettings {
     pub port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        with = "crate::secret::field",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub password: Option<String>,
     /// Let Home Assistant find Helioma (MQTT discovery) and set on/off, brightness, scene and mode.
     #[serde(default)]
@@ -236,8 +274,57 @@ pub fn default_data_dir() -> PathBuf {
     PathBuf::from("helioma-data")
 }
 
+/// Copy `file` into `dir` as `project-<UTC time>.json` before it is overwritten, and keep only
+/// the newest `keep` copies. Does nothing when the file does not exist yet.
+pub fn backup(file: &Path, dir: &Path, keep: usize) -> std::io::Result<Option<PathBuf>> {
+    if !file.exists() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(dir)?;
+    let name = format!(
+        "project-{}.json",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S%.3f")
+    );
+    let to = dir.join(name);
+    std::fs::copy(file, &to)?;
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("project-") && n.ends_with(".json"))
+        })
+        .collect();
+    all.sort();
+    let extra = all.len().saturating_sub(keep);
+    for old in &all[..extra] {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(Some(to))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn backups_keep_the_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project.json");
+        let backups = dir.path().join("backups");
+        assert!(super::backup(&file, &backups, 3).unwrap().is_none());
+        for i in 0..5 {
+            std::fs::write(&file, format!("{i}")).unwrap();
+            super::backup(&file, &backups, 3).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&backups)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 3);
+        assert_eq!(std::fs::read_to_string(&names[2]).unwrap(), "4");
+    }
+
     use super::*;
 
     #[test]

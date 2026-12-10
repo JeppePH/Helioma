@@ -1,4 +1,3 @@
-import { LOOKS } from "./create/looks";
 import { MapCanvas } from "./map/MapCanvas";
 import { useContent, type PreviewMap } from "./preview";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
@@ -44,7 +43,11 @@ export function LiveWorkspace({ project, light, onLight, preview, health, schedu
               </option>
             ))}
           </select>
-          {modes.length === 0 && <div className="small muted" style={{ marginTop: 6 }}>Make modes in the Modes tab.</div>}
+          {modes.length === 0 && (
+            <div className="small muted" style={{ marginTop: 6 }}>
+              Make modes in the Modes tab.
+            </div>
+          )}
         </div>
         <div className="section">
           <h3>Scenes</h3>
@@ -56,20 +59,12 @@ export function LiveWorkspace({ project, light, onLight, preview, health, schedu
               </button>
             ))}
           </div>
-          {light.mode && scenes.length > 0 && <div className="small muted" style={{ marginTop: 6 }}>Picking a scene pauses the mode for a while.</div>}
+          {light.mode && scenes.length > 0 && (
+            <div className="small muted" style={{ marginTop: 6 }}>
+              Picking a scene pauses the mode for a while.
+            </div>
+          )}
         </div>
-        <details className="section">
-          <summary className="small muted" style={{ cursor: "pointer" }}>
-            Quick looks (not saved)
-          </summary>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
-            {LOOKS.map((l) => (
-              <button key={l.name} onClick={() => onLight({ scene: l.scene, on: true })}>
-                {l.name}
-              </button>
-            ))}
-          </div>
-        </details>
         {health && (
           <div className="section small">
             <div className="row">

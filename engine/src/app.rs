@@ -10,7 +10,7 @@ use crate::schedule::{active_slot, sun_today, ScheduleStatus};
 use crate::state::{self, LightState, Settings};
 use helioma_artnet as artnet;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
@@ -72,6 +72,8 @@ pub struct Shared {
     pub project: watch::Sender<Arc<Project>>,
     /// The project as last saved to disk.
     pub saved: Mutex<Arc<Project>>,
+    /// When the project file was last copied to the backups folder.
+    pub last_backup: Mutex<Option<std::time::Instant>>,
     /// Why the project file could not be loaded at start, until the next Save.
     pub project_error: Mutex<Option<String>>,
     /// Light one fixture or every fixture on one node in white until the given time; everything
@@ -81,6 +83,8 @@ pub struct Shared {
     pub settings: Mutex<Settings>,
     pub net: watch::Sender<NetState>,
     pub discovery: Mutex<Discovery>,
+    /// Wakes the discovery task to send ArtPoll at once ("Scan now").
+    pub poll_now: tokio::sync::Notify,
     pub health: Mutex<Option<Health>>,
     pub preview: Mutex<Preview>,
     pub schedule: Mutex<crate::schedule::ScheduleStatus>,
@@ -151,6 +155,7 @@ impl Shared {
             data_dir: opts.data_dir,
             project_path,
             saved: Mutex::new(project.clone()),
+            last_backup: Mutex::new(None),
             project_error: Mutex::new(project_error),
             identify: watch::Sender::new(None),
             project: watch::Sender::new(project),
@@ -158,6 +163,7 @@ impl Shared {
             settings: Mutex::new(settings),
             net: watch::Sender::new(net),
             discovery: Mutex::new(Discovery::default()),
+            poll_now: tokio::sync::Notify::new(),
             health: Mutex::new(None),
             preview: Mutex::new(Preview::default()),
             schedule: Mutex::new(Default::default()),
@@ -195,6 +201,17 @@ impl Shared {
     /// Validate `project` and send it to the lights. With `save`, also write it to disk
     /// (Save); without, it is a live-edit change that Revert can undo.
     pub fn apply_project(&self, project: Project, save: bool) -> Result<(), ProjectError> {
+        self.apply_project_with(project, save, true)
+    }
+
+    /// Like `apply_project`. `backup`: copy the old file to the backups first (a Save). Without
+    /// it (scenes and modes saving on their own) a copy is still made every 30 minutes.
+    pub fn apply_project_with(
+        &self,
+        project: Project,
+        save: bool,
+        backup: bool,
+    ) -> Result<(), ProjectError> {
         project.validate().map_err(ProjectError::Invalid)?;
         let project = Arc::new(project);
         if save {
@@ -203,6 +220,16 @@ impl Shared {
                 let bad = self.project_path.with_extension("json.bad");
                 std::fs::copy(&self.project_path, &bad).map_err(ProjectError::Save)?;
                 tracing::warn!("kept the unreadable project as {}", bad.display());
+            }
+            let due = {
+                let last = self.last_backup.lock().unwrap();
+                backup || last.is_none_or(|t| t.elapsed() > Duration::from_secs(30 * 60))
+            };
+            if due {
+                match state::backup(&self.project_path, &self.data_dir.join("backups"), 20) {
+                    Ok(_) => *self.last_backup.lock().unwrap() = Some(std::time::Instant::now()),
+                    Err(e) => tracing::warn!("project backup: {e}"),
+                }
             }
             state::save_json(&self.project_path, &*project).map_err(ProjectError::Save)?;
             *self.project_error.lock().unwrap() = None;
@@ -223,8 +250,211 @@ impl Shared {
         let net = bind_net(interface, self.artnet_port)?;
         self.settings.lock().unwrap().interface = interface;
         self.save_settings()?;
+        // Nodes found on the old card would linger as "No reply"; start the list afresh.
+        self.discovery.lock().unwrap().clear();
         self.net.send_replace(net);
         Ok(())
+    }
+}
+
+/// The session as the File menu shows it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionInfo {
+    /// The session file, if it has been saved to or opened from one.
+    pub path: Option<PathBuf>,
+    /// Its name (file name without extension), or "Untitled".
+    pub name: String,
+    /// Changed since it was last saved to or opened from a file (map, scenes, modes, inputs,
+    /// floor plan; what the lights show now does not count).
+    pub changed: bool,
+    pub recent: Vec<RecentSession>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecentSession {
+    pub path: PathBuf,
+    pub name: String,
+    /// The file is still there.
+    pub exists: bool,
+}
+
+impl Shared {
+    fn floorplan_files(&self) -> (PathBuf, PathBuf) {
+        (
+            self.data_dir.join("floorplan.bin"),
+            self.data_dir.join("floorplan.type"),
+        )
+    }
+
+    /// The floor plan picture: (MIME type, bytes).
+    pub fn floorplan(&self) -> Option<(String, Vec<u8>)> {
+        let (bin, kind) = self.floorplan_files();
+        let bytes = std::fs::read(bin).ok()?;
+        let kind = std::fs::read_to_string(kind).unwrap_or_default();
+        Some((kind.trim().to_string(), bytes))
+    }
+
+    /// Replace the floor plan picture (None: remove it).
+    pub fn set_floorplan(&self, picture: Option<(&str, &[u8])>) -> std::io::Result<()> {
+        let (bin, kind) = self.floorplan_files();
+        match picture {
+            Some((k, bytes)) => {
+                std::fs::create_dir_all(&self.data_dir)?;
+                std::fs::write(&bin, bytes)?;
+                std::fs::write(&kind, k)
+            }
+            None => {
+                for f in [bin, kind] {
+                    match std::fs::remove_file(f) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Fingerprint of the saved project and the floor plan picture (by size and time, so it is
+    /// cheap to ask often).
+    fn session_digest_now(&self) -> String {
+        let project = self.saved.lock().unwrap().clone();
+        let (bin, kind) = self.floorplan_files();
+        let meta = std::fs::metadata(&bin).ok().map(|m| {
+            let t = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            let k = std::fs::read_to_string(&kind).unwrap_or_default();
+            format!("{}:{}:{t}", k.trim(), m.len())
+        });
+        crate::session::digest(&project, meta.as_deref().map(|m| ("meta", m.as_bytes())))
+    }
+
+    pub fn session_info(&self) -> SessionInfo {
+        let st = self.settings.lock().unwrap().clone();
+        let changed = st.session_digest.as_deref() != Some(&self.session_digest_now());
+        SessionInfo {
+            name: st
+                .session_path
+                .as_deref()
+                .map(crate::session::display_name)
+                .unwrap_or_else(|| "Untitled".into()),
+            path: st.session_path,
+            changed,
+            recent: st
+                .recent_sessions
+                .iter()
+                .map(|p| RecentSession {
+                    path: p.clone(),
+                    name: crate::session::display_name(p),
+                    exists: p.is_file(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The whole session as a file: the saved project (not unsaved map changes), what the lights
+    /// do, and the floor plan picture. No settings, so no passwords.
+    pub fn session_file(&self) -> crate::session::SessionFile {
+        crate::session::SessionFile {
+            format: crate::session::FORMAT.into(),
+            version: crate::session::VERSION,
+            saved_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            project: (**self.saved.lock().unwrap()).clone(),
+            light: Some(self.light.borrow().clone()),
+            floorplan_image: self
+                .floorplan()
+                .map(|(k, b)| crate::session::Picture::new(&k, &b)),
+        }
+    }
+
+    /// File > Save (`path` None: the current session file) and Save As (`path` given).
+    pub fn save_session(&self, path: Option<PathBuf>) -> Result<SessionInfo, String> {
+        let path = match path {
+            Some(p) => crate::session::with_extension(std::path::absolute(&p).unwrap_or(p)),
+            None => self
+                .settings
+                .lock()
+                .unwrap()
+                .session_path
+                .clone()
+                .ok_or("the session has no file yet: use Save as")?,
+        };
+        let file = self.session_file();
+        state::save_json(&path, &file)
+            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        tracing::info!("session saved to {}", path.display());
+        self.remember_session(Some(&path))?;
+        Ok(self.session_info())
+    }
+
+    /// File > Open: read a session (or plain project) file and make it the running one.
+    pub fn open_session(&self, path: PathBuf) -> Result<SessionInfo, String> {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        self.load_session(&text, Some(&path))
+    }
+
+    /// Make the session in `text` the running one: the current project goes to the backups,
+    /// then the project, floor plan and light state are replaced. `path`: the file it came from
+    /// (None for an uploaded copy: it then has no file until Save as).
+    pub fn load_session(&self, text: &str, path: Option<&Path>) -> Result<SessionInfo, String> {
+        let loaded = crate::session::parse(text)?;
+        let project = loaded.project;
+        match self.apply_project(project.clone(), true) {
+            Ok(()) => {}
+            Err(ProjectError::Invalid(errors)) => {
+                return Err(format!("the session cannot run: {}", errors.join("; ")))
+            }
+            Err(ProjectError::Save(e)) => return Err(format!("not opened: {e}")),
+        }
+        if let Some(pic) = loaded.floorplan {
+            if let Err(e) = self.set_floorplan(pic.as_ref().map(|(k, b)| (k.as_str(), &b[..]))) {
+                tracing::warn!("session floor plan: {e}");
+            }
+        }
+        let current = self.light.borrow().clone();
+        let light = crate::session::fit_light(loaded.light.unwrap_or(current), &project);
+        self.light.send_replace(LightState { fade: 1.0, ..light });
+        if let Err(e) = self.save_light() {
+            tracing::error!("saving state: {e}");
+        }
+        match path {
+            Some(p) => tracing::info!("session opened from {}", p.display()),
+            None => tracing::info!("session loaded from an uploaded file"),
+        }
+        self.remember_session(path)?;
+        Ok(self.session_info())
+    }
+
+    /// The session now matches `path` (None: no file).
+    fn remember_session(&self, path: Option<&Path>) -> Result<(), String> {
+        let digest = self.session_digest_now();
+        {
+            let mut st = self.settings.lock().unwrap();
+            st.session_path = path.map(Path::to_path_buf);
+            if let Some(p) = path {
+                crate::session::push_recent(&mut st.recent_sessions, p);
+            }
+            st.session_digest = Some(digest);
+        }
+        self.save_settings()
+            .map_err(|e| format!("could not save settings: {e}"))
+    }
+
+    /// Take a file off the recent list.
+    pub fn forget_recent(&self, path: &Path) -> Result<SessionInfo, String> {
+        self.settings
+            .lock()
+            .unwrap()
+            .recent_sessions
+            .retain(|p| p != path);
+        self.save_settings()
+            .map_err(|e| format!("could not save settings: {e}"))?;
+        Ok(self.session_info())
     }
 }
 
@@ -237,7 +467,7 @@ pub enum ProjectError {
 fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
-            let p: Project = serde_json::from_str(&text)
+            let mut p: Project = serde_json::from_str(&text)
                 .map_err(|e| anyhow::anyhow!("project {} is not valid: {e}", path.display()))?;
             if p.version > crate::model::PROJECT_VERSION {
                 anyhow::bail!(
@@ -247,6 +477,7 @@ fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
                     crate::model::PROJECT_VERSION
                 );
             }
+            crate::signals::migrate_layer_bindings(&mut p);
             // Keep running with what can be sent; the problems show up as patch warnings.
             if let Err(errors) = p.validate() {
                 for e in errors {
@@ -465,14 +696,15 @@ fn publish_health(
 ) {
     let now = Instant::now();
     let net = shared.net.borrow().clone();
-    let nodes = {
+    let nodes: Vec<NodeHealth> = {
         let d = shared.discovery.lock().unwrap();
         project
             .nodes
             .iter()
             .zip(&frame.nodes)
             .zip(&frame.counters)
-            .map(|((n, target), c)| {
+            .enumerate()
+            .map(|(i, ((n, target), c))| {
                 let seen = d.last_seen(n.ip).map(|t| now.saturating_duration_since(t));
                 NodeHealth {
                     id: n.id.clone(),
@@ -485,11 +717,19 @@ fn publish_health(
                     last_error: c.last_error.clone(),
                     online: seen.map(|s| s < crate::discovery::ONLINE_TIMEOUT),
                     seconds_since_reply: seen.map(|s| s.as_secs_f32()),
+                    amps: frame.node_amps.get(i).copied().unwrap_or(0.0),
+                    power_limited: frame.node_limited.get(i).copied().unwrap_or(false),
                 }
             })
             .collect()
     };
     let mut warnings = frame.warnings.clone();
+    for n in nodes.iter().filter(|n| n.power_limited) {
+        warnings.push(format!(
+            "{}: dimmed to stay under its power limit ({:.1} A)",
+            n.name, n.amps
+        ));
+    }
     if let Some(w) = &net.warning {
         warnings.push(w.clone());
     }
@@ -526,14 +766,18 @@ pub fn shown_scene(
     signals: &crate::signals::Signals,
 ) -> Scene {
     let base = light.resolve(project);
-    crate::signals::bound_scene(
+    let now = chrono::Utc::now().timestamp();
+    let bound = crate::signals::bound_scene(
         base,
         light.scene_id.as_deref(),
         &project.bindings,
         signals,
-        chrono::Utc::now().timestamp(),
-    )
-    .unwrap_or_else(|| base.clone())
+        now,
+    );
+    let scene = bound.as_ref().unwrap_or(base);
+    crate::signals::followed_scene(scene, signals, now)
+        .or(bound)
+        .unwrap_or_else(|| base.clone())
 }
 
 /// Scheduler: once a second (and whenever the state or project changes), end an expired manual
@@ -543,7 +787,11 @@ pub async fn run_scheduler(shared: Arc<Shared>) {
     let mut project_rx = shared.project.subscribe();
     let mut applied: Option<(String, usize, chrono::NaiveDateTime)> = None;
     loop {
-        schedule_tick(&shared, chrono::Local::now(), &mut applied);
+        let tz = crate::schedule::site_tz(&shared.project.borrow());
+        match tz {
+            Some(tz) => schedule_tick(&shared, chrono::Utc::now().with_timezone(&tz), &mut applied),
+            None => schedule_tick(&shared, chrono::Local::now(), &mut applied),
+        }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
             _ = light_rx.changed() => {}
@@ -662,8 +910,10 @@ pub async fn run_discovery(shared: Arc<Shared>) {
         tokio::select! {
             _ = poll.tick() => {
                 let interface = shared.net.borrow().interface;
-                let bcast = SocketAddr::new(net::poll_broadcast(interface).into(), shared.artnet_port);
-                let mut targets = vec![bcast];
+                let mut targets: Vec<SocketAddr> = net::poll_broadcasts(interface)
+                    .into_iter()
+                    .map(|b| SocketAddr::new(b.into(), shared.artnet_port))
+                    .collect();
                 let project = shared.project.borrow().clone();
                 for n in &project.nodes {
                     let a = SocketAddr::new(n.ip, n.port);
@@ -689,6 +939,9 @@ pub async fn run_discovery(shared: Arc<Shared>) {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             },
+            _ = shared.poll_now.notified() => {
+                poll.reset_immediately();
+            }
             changed = net_rx.changed() => {
                 if changed.is_err() {
                     return;

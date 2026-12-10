@@ -38,6 +38,18 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/discovery", get(discovery))
+        .route("/api/discovery/scan", post(discovery_scan))
+        .route("/api/floorplan", get(get_floorplan).put(put_floorplan))
+        // A session file can carry a floor plan picture.
+        .route("/api/session/load", post(load_session))
+        .layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024))
+        .route("/api/backups", get(list_backups))
+        .route("/api/session", get(session))
+        .route("/api/session/file", get(session_file))
+        .route("/api/session/save", post(save_session))
+        .route("/api/session/open", post(open_session))
+        .route("/api/session/forget", post(forget_session))
+        .route("/api/backups/{name}", get(get_backup))
         .with_state(shared)
 }
 
@@ -79,12 +91,29 @@ async fn interfaces() -> Response {
 const MASK: &str = "********";
 
 /// Settings for the UI, with the MQTT password masked.
-fn settings_view(s: &Shared) -> crate::state::Settings {
-    let mut v = s.settings.lock().unwrap().clone();
-    if let Some(m) = &mut v.mqtt {
-        if m.password.as_deref().is_some_and(|p| !p.is_empty()) {
-            m.password = Some(MASK.into());
-        }
+/// Settings for the UI: passwords masked, never sent back.
+fn settings_view(s: &Shared) -> serde_json::Value {
+    let st = s.settings.lock().unwrap().clone();
+    let has_mqtt_password = st
+        .mqtt
+        .as_ref()
+        .and_then(|m| m.password.as_deref())
+        .is_some_and(|p| !p.is_empty());
+    let has_remote_password = st.remote_password.as_deref().is_some_and(|p| !p.is_empty());
+    let mut v = serde_json::json!({
+        "interface": st.interface,
+        "project_path": st.project_path,
+        "mqtt": st.mqtt.as_ref().map(|m| serde_json::json!({
+            "host": m.host,
+            "port": m.port,
+            "username": m.username,
+            "home_assistant": m.home_assistant,
+        })),
+        "remote": st.remote,
+        "has_remote_password": has_remote_password,
+    });
+    if has_mqtt_password {
+        v["mqtt"]["password"] = MASK.into();
     }
     v
 }
@@ -101,6 +130,12 @@ struct SettingsPatch {
     /// Present and null: no broker. Absent: unchanged. A masked password keeps the old one.
     #[serde(default, with = "double_option")]
     mqtt: Option<Option<crate::state::MqttSettings>>,
+    /// Who else on the network may use the UI and API.
+    #[serde(default)]
+    remote: Option<crate::state::RemoteAccess>,
+    /// New password for remote access. Absent: unchanged.
+    #[serde(default)]
+    remote_password: Option<String>,
 }
 
 mod double_option {
@@ -142,7 +177,303 @@ async fn put_settings(State(s): S, Json(p): Json<SettingsPatch>) -> Response {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         }
     }
+    if p.remote.is_some() || p.remote_password.is_some() {
+        {
+            let mut st = s.settings.lock().unwrap();
+            if let Some(pw) = p.remote_password {
+                st.remote_password = Some(pw).filter(|p| !p.is_empty());
+            }
+            if let Some(r) = p.remote {
+                if r == crate::state::RemoteAccess::Password && st.remote_password.is_none() {
+                    return err(StatusCode::BAD_REQUEST, "set a password first".to_string());
+                }
+                st.remote = r;
+            }
+        }
+        if let Err(e) = s.save_settings() {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+    }
     Json(settings_view(&s)).into_response()
+}
+
+/// Requests from other computers: allowed, asked for the password, or refused, as the settings
+/// say. This PC (the desktop window, scripts on the server) is always let in.
+pub async fn remote_guard(
+    State(s): S,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if peer.ip().is_loopback() {
+        return next.run(req).await;
+    }
+    let (mode, password) = {
+        let st = s.settings.lock().unwrap();
+        (st.remote, st.remote_password.clone())
+    };
+    match mode {
+        crate::state::RemoteAccess::Open => next.run(req).await,
+        crate::state::RemoteAccess::Off => (
+            StatusCode::FORBIDDEN,
+            "Helioma only accepts this PC. Allow other computers under Settings.",
+        )
+            .into_response(),
+        crate::state::RemoteAccess::Password => {
+            let given = req
+                .headers()
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok())
+                .and_then(basic_password);
+            match (given, password) {
+                (Some(g), Some(p)) if same_secret(&g, &p) => next.run(req).await,
+                _ => (
+                    StatusCode::UNAUTHORIZED,
+                    [(
+                        axum::http::header::WWW_AUTHENTICATE,
+                        "Basic realm=\"Helioma\"",
+                    )],
+                    "password needed",
+                )
+                    .into_response(),
+            }
+        }
+    }
+}
+
+/// The password of an HTTP basic auth header (`Basic base64(user:password)`).
+fn basic_password(header: &str) -> Option<String> {
+    let b64 = header.strip_prefix("Basic ")?.trim();
+    let raw = base64_decode(b64)?;
+    let text = String::from_utf8(raw).ok()?;
+    Some(
+        text.split_once(':')
+            .map(|x| x.1)
+            .unwrap_or(&text)
+            .to_string(),
+    )
+}
+
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let (mut buf, mut bits) = (0u32, 0);
+    for c in s.bytes().filter(|c| *c != b'=') {
+        let v = T.iter().position(|t| *t == c)? as u32;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Compare without stopping at the first difference.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// The floor plan picture (PNG, JPEG, SVG or WebP), stored in the data folder.
+async fn get_floorplan(State(s): S) -> Response {
+    let dir = &s.data_dir;
+    let kind = std::fs::read_to_string(dir.join("floorplan.type")).unwrap_or_default();
+    match std::fs::read(dir.join("floorplan.bin")) {
+        Ok(bytes) => (
+            [
+                (axum::http::header::CONTENT_TYPE, kind.trim().to_string()),
+                (axum::http::header::CACHE_CONTROL, "no-cache".to_string()),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => err(StatusCode::NOT_FOUND, "no floor plan".to_string()),
+    }
+}
+
+async fn put_floorplan(
+    State(s): S,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let kind = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if !["image/png", "image/jpeg", "image/svg+xml", "image/webp"].contains(&kind.as_str()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            format!("{kind} is not a PNG, JPEG, SVG or WebP picture"),
+        );
+    }
+    let dir = &s.data_dir;
+    let res = std::fs::create_dir_all(dir)
+        .and_then(|_| std::fs::write(dir.join("floorplan.bin"), &body))
+        .and_then(|_| std::fs::write(dir.join("floorplan.type"), &kind));
+    match res {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn session(State(s): S) -> Response {
+    Json(s.session_info()).into_response()
+}
+
+/// Reading and writing files by path is for this PC only (the desktop app's File menu): another
+/// computer must not pick paths on the server. Other computers download and upload instead.
+fn from_this_pc(parts: &axum::http::request::Parts) -> bool {
+    parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        // No address: called in-process (tests), not over the network.
+        .is_none_or(|c| c.0.ip().is_loopback())
+}
+
+#[derive(Deserialize)]
+struct SessionPathBody {
+    #[serde(default)]
+    path: Option<std::path::PathBuf>,
+}
+
+fn session_result(r: Result<crate::app::SessionInfo, String>) -> Response {
+    match r {
+        Ok(info) => Json(info).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// File > Save (no path: the current file) and Save as (a path).
+async fn save_session(
+    State(s): S,
+    parts: axum::http::request::Parts,
+    Json(b): Json<SessionPathBody>,
+) -> Response {
+    if b.path.is_some() && !from_this_pc(&parts) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Save as works on the Helioma PC only; download the session file instead",
+        );
+    }
+    let r = tokio::task::spawn_blocking(move || s.save_session(b.path)).await;
+    session_result(r.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+/// File > Open and Open recent.
+async fn open_session(
+    State(s): S,
+    parts: axum::http::request::Parts,
+    Json(b): Json<SessionPathBody>,
+) -> Response {
+    if !from_this_pc(&parts) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Open works on the Helioma PC only; load a session file instead",
+        );
+    }
+    let Some(path) = b.path else {
+        return err(StatusCode::BAD_REQUEST, "which file?");
+    };
+    let r = tokio::task::spawn_blocking(move || s.open_session(path)).await;
+    session_result(r.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+/// A session file uploaded from a browser (the body is the file).
+async fn load_session(State(s): S, body: String) -> Response {
+    let r = tokio::task::spawn_blocking(move || s.load_session(&body, None)).await;
+    session_result(r.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+/// The session as a file to download.
+async fn session_file(State(s): S) -> Response {
+    let name = s.session_info().name;
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || " -_.".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let text = match serde_json::to_string_pretty(&s.session_file()) {
+        Ok(t) => t,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/json".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!(
+                    "attachment; filename=\"{safe}.{}\"",
+                    crate::session::EXTENSION
+                ),
+            ),
+        ],
+        text,
+    )
+        .into_response()
+}
+
+async fn forget_session(State(s): S, Json(b): Json<SessionPathBody>) -> Response {
+    let Some(path) = b.path else {
+        return err(StatusCode::BAD_REQUEST, "which file?");
+    };
+    session_result(s.forget_recent(&path))
+}
+
+/// Copies of the project made before each Save, newest first.
+async fn list_backups(State(s): S) -> Response {
+    let dir = s.data_dir.join("backups");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|r| {
+            r.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.starts_with("project-") && n.ends_with(".json"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.reverse();
+    Json(names).into_response()
+}
+
+async fn get_backup(State(s): S, Path(name): Path<String>) -> Response {
+    let ok = name.starts_with("project-")
+        && name.ends_with(".json")
+        && !name.contains(['/', '\\'])
+        && !name.contains("..");
+    if !ok {
+        return err(StatusCode::BAD_REQUEST, "not a backup name".to_string());
+    }
+    match std::fs::read_to_string(s.data_dir.join("backups").join(&name)) {
+        Ok(text) => match serde_json::from_str::<crate::model::Project>(&text) {
+            Ok(mut p) => {
+                crate::signals::migrate_layer_bindings(&mut p);
+                Json(p).into_response()
+            }
+            Err(e) => err(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+        },
+        Err(e) => err(StatusCode::NOT_FOUND, e.to_string()),
+    }
+}
+
+/// Send ArtPoll now, starting the list afresh.
+async fn discovery_scan(State(s): S) -> Response {
+    s.discovery.lock().unwrap().clear();
+    s.poll_now.notify_one();
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn discovery(State(s): S) -> Response {
@@ -156,6 +487,10 @@ struct SaveQuery {
     /// false: live-edit change, shown on the lights but not written to disk.
     #[serde(default = "yes")]
     save: bool,
+    /// false: scenes and modes saving on their own; the old file is backed up at most every 30
+    /// minutes instead of on every save.
+    #[serde(default = "yes")]
+    backup: bool,
 }
 
 fn yes() -> bool {
@@ -179,7 +514,7 @@ fn status(s: &Shared) -> ProjectStatus {
 }
 
 async fn put_project(State(s): S, Query(q): Query<SaveQuery>, Json(p): Json<Project>) -> Response {
-    match s.apply_project(p, q.save) {
+    match s.apply_project_with(p, q.save, q.backup) {
         Ok(()) => Json(status(&s)).into_response(),
         Err(ProjectError::Invalid(errors)) => (
             StatusCode::BAD_REQUEST,
@@ -398,4 +733,17 @@ async fn node_rename(State(s): S, Path(ip): Path<Ipv4Addr>, Json(r): Json<Rename
         ip,
         &artnet::art_address(short, r.long_name.trim(), artnet::AC_NONE),
     )
+}
+
+#[cfg(test)]
+mod auth_tests {
+    #[test]
+    fn basic_auth_password() {
+        // "helioma:secret"
+        assert_eq!(
+            super::basic_password("Basic aGVsaW9tYTpzZWNyZXQ=").as_deref(),
+            Some("secret")
+        );
+        assert!(super::same_secret("abc", "abc") && !super::same_secret("abc", "abd"));
+    }
 }

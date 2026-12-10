@@ -48,6 +48,29 @@ pub fn poll_broadcast(interface: Option<Ipv4Addr>) -> Ipv4Addr {
         .unwrap_or(Ipv4Addr::BROADCAST)
 }
 
+/// Where ArtPoll is broadcast. With a card chosen: that card's directed broadcast. With "all
+/// cards": the directed broadcast of every non-loopback card, plus the limited broadcast, because
+/// Windows sends 255.255.255.255 out of one card only.
+pub fn poll_broadcasts(interface: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    broadcasts_for(interface, &interfaces())
+}
+
+fn broadcasts_for(interface: Option<Ipv4Addr>, cards: &[Interface]) -> Vec<Ipv4Addr> {
+    if let Some(ip) = interface {
+        if let Some(c) = cards.iter().find(|c| c.ip == ip) {
+            return vec![c.broadcast];
+        }
+    }
+    let mut out: Vec<Ipv4Addr> = cards
+        .iter()
+        .filter(|c| !c.loopback)
+        .map(|c| c.broadcast)
+        .collect();
+    out.push(Ipv4Addr::BROADCAST);
+    out.dedup();
+    out
+}
+
 /// Result of binding the Art-Net socket.
 pub struct Bound {
     pub socket: UdpSocket,
@@ -103,6 +126,38 @@ mod tests {
     fn broadcast_of_lightnode_network() {
         let b = directed_broadcast(Ipv4Addr::new(2, 0, 0, 1), Ipv4Addr::new(255, 0, 0, 0));
         assert_eq!(b, Ipv4Addr::new(2, 255, 255, 255));
+    }
+
+    fn card(ip: [u8; 4], mask: [u8; 4], loopback: bool) -> Interface {
+        let (ip, netmask) = (Ipv4Addr::from(ip), Ipv4Addr::from(mask));
+        Interface {
+            name: "x".into(),
+            ip,
+            netmask,
+            broadcast: directed_broadcast(ip, netmask),
+            loopback,
+        }
+    }
+
+    #[test]
+    fn polls_every_card_when_none_is_chosen() {
+        let cards = [
+            card([127, 0, 0, 1], [255, 0, 0, 0], true),
+            card([192, 168, 1, 10], [255, 255, 255, 0], false),
+            card([2, 0, 0, 1], [255, 0, 0, 0], false),
+        ];
+        assert_eq!(
+            broadcasts_for(None, &cards),
+            vec![
+                Ipv4Addr::new(192, 168, 1, 255),
+                Ipv4Addr::new(2, 255, 255, 255),
+                Ipv4Addr::BROADCAST
+            ]
+        );
+        assert_eq!(
+            broadcasts_for(Some(Ipv4Addr::new(2, 0, 0, 1)), &cards),
+            vec![Ipv4Addr::new(2, 255, 255, 255)]
+        );
     }
 
     // Windows lets SO_REUSEADDR take over a bound port, so this only holds on Unix.

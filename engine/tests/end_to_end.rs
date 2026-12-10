@@ -19,6 +19,7 @@ fn node(id: &str, ip: Ipv4Addr, port: u16, sync: bool) -> Node {
         first_universe: 0,
         sync,
         port,
+        max_amps: None,
     }
 }
 
@@ -238,6 +239,7 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
         brightness,
         fade: 10.0,
         instead: None,
+        days: vec![],
     };
     let mut project = Project::empty();
     project.scenes = vec![saved("day"), saved("night"), saved("party")];
@@ -324,4 +326,113 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
     app::schedule_tick(&shared, late, &mut applied);
     let l = shared.light.borrow().clone();
     assert_eq!((l.scene_id.as_deref(), l.brightness), (Some("night"), 0.1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_saves_and_opens_the_whole_setup_without_secrets() {
+    let project = Project {
+        name: "Living room".into(),
+        fixtures: vec![strip("s1", "a", 1, 10)],
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, 6455, false)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    shared.settings.lock().unwrap().mqtt = Some(helioma_engine::state::MqttSettings {
+        host: "broker".into(),
+        port: 1883,
+        username: Some("jay".into()),
+        password: Some("hunter2".into()),
+        home_assistant: true,
+    });
+    shared
+        .set_floorplan(Some(("image/png", &[9, 8, 7])))
+        .unwrap();
+    shared
+        .change_light(helioma_engine::state::LightStatePatch {
+            brightness: Some(0.3),
+            ..Default::default()
+        })
+        .unwrap();
+
+    // Fresh install: untitled, and Save needs a file first.
+    let info = shared.session_info();
+    assert_eq!((info.name.as_str(), info.changed), ("Untitled", true));
+    assert!(shared.save_session(None).is_err());
+
+    let file = dir.path().join("sessions").join("living");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let info = shared.save_session(Some(file.clone())).unwrap();
+    let file = file.with_extension("helioma");
+    assert_eq!(info.path.as_deref(), Some(file.as_path()));
+    assert_eq!((info.name.as_str(), info.changed), ("living", false));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("helioma-session") && text.contains("Living room"));
+    assert!(
+        !text.contains("hunter2") && !text.contains("broker"),
+        "no settings in a session"
+    );
+
+    // Change everything, then open the file again.
+    let mut other = project.clone();
+    other.name = "Something else".into();
+    other.fixtures.clear();
+    shared.apply_project(other, true).unwrap();
+    shared.set_floorplan(None).unwrap();
+    shared
+        .change_light(helioma_engine::state::LightStatePatch {
+            brightness: Some(0.9),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(shared.session_info().changed);
+
+    let info = shared.open_session(file.clone()).unwrap();
+    assert!(!info.changed);
+    assert_eq!(shared.project.borrow().name, "Living room");
+    assert_eq!(shared.saved.lock().unwrap().fixtures.len(), 1);
+    assert_eq!(
+        shared.floorplan(),
+        Some(("image/png".into(), vec![9, 8, 7]))
+    );
+    assert!((shared.light.borrow().brightness - 0.3).abs() < 1e-6);
+    // The project that was replaced is in the backups.
+    assert!(
+        std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .count()
+            > 0
+    );
+    assert_eq!(info.recent.len(), 1);
+    assert!(info.recent[0].exists);
+
+    // A restart picks up where it left off, with the same session file.
+    drop(shared);
+    let again = Shared::load(Options {
+        data_dir: dir.path().to_path_buf(),
+        project_path: None,
+        artnet_port: 0,
+    })
+    .unwrap();
+    let info = again.session_info();
+    assert_eq!((info.name.as_str(), info.changed), ("living", false));
+    assert_eq!(again.project.borrow().name, "Living room");
+
+    // A plain project file opens too; an invalid one leaves everything as it was.
+    let plain = dir.path().join("plain.json");
+    save_json(
+        &plain,
+        &Project {
+            name: "Plain".into(),
+            ..Project::empty()
+        },
+    )
+    .unwrap();
+    again.open_session(plain).unwrap();
+    assert_eq!(again.project.borrow().name, "Plain");
+    assert_eq!(again.floorplan(), Some(("image/png".into(), vec![9, 8, 7])));
+    let bad = dir.path().join("bad.helioma");
+    std::fs::write(&bad, "{\"format\":\"helioma-session\"}").unwrap();
+    assert!(again.open_session(bad).is_err());
+    assert_eq!(again.project.borrow().name, "Plain");
 }

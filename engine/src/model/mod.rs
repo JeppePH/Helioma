@@ -30,6 +30,10 @@ pub struct Project {
     /// Location for sun times.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<Site>,
+    /// IANA time zone of the site, e.g. `Europe/Copenhagen`, for clock slots and sun times.
+    /// None: the engine computer's zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
     /// How long a manual scene change holds before the mode takes over again. 0: until resumed.
     #[serde(default = "default_override_minutes")]
     pub override_minutes: u32,
@@ -42,6 +46,52 @@ pub struct Project {
     /// Signals steering brightness and layers.
     #[serde(default)]
     pub bindings: Vec<Binding>,
+    /// Power and output quality.
+    #[serde(default)]
+    pub power: Power,
+    /// Where the floor plan picture lies on the stage (the picture itself is stored next to the
+    /// settings, `GET/PUT /api/floorplan`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floorplan: Option<Floorplan>,
+}
+
+/// Placement of the floor plan picture, in centimetres on the stage.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Floorplan {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    #[serde(default = "half")]
+    pub opacity: f32,
+}
+
+fn half() -> f32 {
+    0.5
+}
+
+/// Output settings that keep power supplies safe and low light smooth.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Power {
+    /// Current of one LED colour channel at full, in milliamps (WS2812B: about 20).
+    #[serde(default = "default_ma")]
+    pub ma_per_channel: f32,
+    /// Temporal dithering: smoother fades at low brightness.
+    #[serde(default = "yes")]
+    pub dither: bool,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            ma_per_channel: default_ma(),
+            dither: true,
+        }
+    }
+}
+
+fn default_ma() -> f32 {
+    20.0
 }
 
 fn default_override_minutes() -> u32 {
@@ -140,6 +190,13 @@ impl Project {
                 errors.push(format!(
                     "{}: output {} must be 1 to 8",
                     f.name, f.patch.output
+                ));
+            }
+        }
+        if let Some(tz) = &self.timezone {
+            if tz.parse::<chrono_tz::Tz>().is_err() {
+                errors.push(format!(
+                    "time zone '{tz}' is not known (use a name like Europe/Copenhagen)"
                 ));
             }
         }
@@ -249,10 +306,13 @@ impl Project {
             scenes: vec![],
             modes: vec![],
             site: None,
+            timezone: None,
             override_minutes: default_override_minutes(),
             weather: false,
             sensors: vec![],
             bindings: vec![],
+            power: Power::default(),
+            floorplan: None,
         }
     }
 }
@@ -294,6 +354,10 @@ pub struct Node {
     /// UDP port of the node. Always 6454 on real nodes; other values are for fake nodes in tests.
     #[serde(default = "default_port", skip_serializing_if = "is_default_port")]
     pub port: u16,
+    /// What the node's power supply gives its strips, in amps. Frames that would draw more are
+    /// dimmed for this node. None: no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_amps: Option<f32>,
 }
 
 fn default_upo() -> u16 {
@@ -639,6 +703,7 @@ mod tests {
             first_universe: 0,
             sync: false,
             port: 6454,
+            max_amps: None,
         };
         let strip = |id: &str, node: &str, output: u16| Fixture {
             id: id.into(),

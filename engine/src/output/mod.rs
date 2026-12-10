@@ -2,7 +2,7 @@
 //! without allocating.
 
 use crate::model::{Project, PIXELS_PER_UNIVERSE};
-use crate::render::{to_u8, PixelCtx, Scene};
+use crate::render::{PixelCtx, Scene};
 use helioma_artnet as artnet;
 use std::collections::BTreeMap;
 use std::io;
@@ -30,6 +30,8 @@ pub struct Slot {
 #[derive(Debug, Clone)]
 struct MappedPixel {
     slot: u32,
+    /// Index of the node in `OutputFrame::nodes`.
+    node: u16,
     offset: u16,
     fixture: u32,
     /// Wire byte k carries colour channel order[k].
@@ -60,6 +62,20 @@ pub struct OutputFrame {
     /// RGB of every fixture's pixels in project and wiring order, as sent (after brightness).
     pub preview: Vec<u8>,
     pub counters: Vec<NodeCounters>,
+    /// Estimated current per node in the last frame, in amps (after the power limit).
+    pub node_amps: Vec<f32>,
+    /// Per node: the last frame was dimmed to stay under its power limit.
+    pub node_limited: Vec<bool>,
+    /// Per node: the most channel-units (sum of 0..1 channel values) its power supply allows.
+    node_budget: Vec<Option<f32>>,
+    /// Amps per channel unit (a channel at full).
+    amps_per_unit: f32,
+    /// Temporal dithering: carry each channel's rounding error into the next frame.
+    dither: bool,
+    /// Rounding error per pixel channel, carried between frames when dithering.
+    err: Vec<[f32; 3]>,
+    /// This frame's colours (after brightness), before the power limit and rounding.
+    lin: Vec<[f32; 3]>,
     /// Problems found while patching, e.g. a fixture on an unknown node.
     pub warnings: Vec<String>,
     sequence: u8,
@@ -207,10 +223,11 @@ impl OutputFrame {
                 }
             })
             .collect::<Vec<_>>();
-        let pixels = pending
+        let pixels: Vec<MappedPixel> = pending
             .into_iter()
             .map(|p| MappedPixel {
                 slot: keys[&(p.node, p.universe)] as u32,
+                node: p.node as u16,
                 offset: p.offset,
                 fixture: p.fixture,
                 order: p.order,
@@ -218,7 +235,24 @@ impl OutputFrame {
                 ctx: p.ctx,
             })
             .collect();
+        let amps_per_unit = project.power.ma_per_channel.max(0.0) / 1000.0;
+        let node_budget = project
+            .nodes
+            .iter()
+            .map(|n| {
+                n.max_amps
+                    .filter(|a| *a > 0.0 && amps_per_unit > 0.0)
+                    .map(|a| a / amps_per_unit)
+            })
+            .collect();
         Self {
+            node_amps: vec![0.0; nodes.len()],
+            node_limited: vec![false; nodes.len()],
+            node_budget,
+            amps_per_unit,
+            dither: project.power.dither,
+            err: vec![[0.0; 3]; pixels.len()],
+            lin: vec![[0.0; 3]; pixels.len()],
             fixture_ids: project.fixtures.iter().map(|f| f.id.clone()).collect(),
             preview: vec![0; total as usize * 3],
             preview_counts,
@@ -256,15 +290,52 @@ impl OutputFrame {
         gain: f32,
         identify: Option<&[bool]>,
     ) {
-        for p in &self.pixels {
+        // 1. Colour of every pixel after brightness, and the load per node.
+        let mut load = vec![0.0f32; self.nodes.len()];
+        for (i, p) in self.pixels.iter().enumerate() {
             let c = match identify {
                 Some(mask) if mask.get(p.fixture as usize) == Some(&true) => IDENTIFY_COLOR,
                 Some(_) => [0.0; 3],
                 None => sample(&p.ctx, t),
             };
             let gain = if identify.is_some() { 1.0 } else { gain };
+            let c = [
+                (c[0] * gain).clamp(0.0, 1.0),
+                (c[1] * gain).clamp(0.0, 1.0),
+                (c[2] * gain).clamp(0.0, 1.0),
+            ];
+            load[p.node as usize] += c[0] + c[1] + c[2];
+            self.lin[i] = c;
+        }
+        // 2. Power limit: scale a node down when its strips would draw more than its supply gives.
+        let mut scale = vec![1.0f32; self.nodes.len()];
+        for (n, l) in load.iter().enumerate() {
+            let limit = self.node_budget.get(n).copied().flatten();
+            scale[n] = match limit {
+                Some(b) if *l > b => b / l,
+                _ => 1.0,
+            };
+            self.node_limited[n] = scale[n] < 1.0;
+            self.node_amps[n] = l * scale[n] * self.amps_per_unit;
+        }
+        // 3. To 8 bits, with temporal dithering so low levels fade smoothly instead of in steps.
+        for (i, p) in self.pixels.iter().enumerate() {
+            let s = scale[p.node as usize];
+            let mut rgb = [0u8; 3];
+            #[allow(clippy::needless_range_loop)]
+            for k in 0..3 {
+                let v = self.lin[i][k] * s * 255.0;
+                if self.dither && v > 0.0 && v < 254.5 {
+                    let want = v + self.err[i][k];
+                    let q = want.round().clamp(0.0, 255.0);
+                    self.err[i][k] = (want - q).clamp(-0.5, 0.5);
+                    rgb[k] = q as u8;
+                } else {
+                    self.err[i][k] = 0.0;
+                    rgb[k] = (v + 0.5).clamp(0.0, 255.0) as u8;
+                }
+            }
             let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
-            let rgb = [to_u8(c[0] * gain), to_u8(c[1] * gain), to_u8(c[2] * gain)];
             for k in 0..3 {
                 d[k] = rgb[p.order[k] as usize];
             }
@@ -368,6 +439,7 @@ mod tests {
             first_universe: first,
             sync,
             port: 6454,
+            max_amps: None,
         }
     }
 
@@ -448,6 +520,43 @@ mod tests {
         let d = &f.slots[0].data;
         assert_eq!(&d[0..6], &[0; 6]); // pixels 0 and 1 are not mapped
         assert_eq!(&d[6..12], &[128, 64, 0, 128, 64, 0]);
+    }
+
+    #[test]
+    fn dithering_shows_levels_between_steps_on_average() {
+        let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 1)]);
+        let mut f = OutputFrame::new(&p);
+        // 0.3 of one 8-bit step: without dithering this would always be 0.
+        let level = 0.3 / 255.0;
+        let mut sum = 0u32;
+        for _ in 0..100 {
+            f.render(&solid([level, 0.0, 0.0]), 0.0, 1.0, None);
+            sum += f.slots[0].data[0] as u32;
+        }
+        assert!((25..=35).contains(&sum), "{sum}");
+        let mut p2 = p.clone();
+        p2.power.dither = false;
+        let mut f = OutputFrame::new(&p2);
+        f.render(&solid([level, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(f.slots[0].data[0], 0);
+    }
+
+    #[test]
+    fn power_limit_dims_only_the_node_over_its_supply() {
+        let mut a = node("a", 1, 0, false);
+        a.max_amps = Some(1.2); // 20 mA per channel: 60 channel-units
+        let mut b = node("b", 1, 0, false);
+        b.ip = "127.0.0.2".parse().unwrap();
+        let p = project(
+            vec![a, b],
+            vec![strip("s1", "a", 1, 0, 100), strip("s2", "b", 1, 0, 100)],
+        );
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        assert!(f.node_limited[0] && !f.node_limited[1]);
+        assert!((f.node_amps[0] - 1.2).abs() < 0.01, "{}", f.node_amps[0]);
+        assert!((f.node_amps[1] - 6.0).abs() < 0.01);
+        assert!(f.slots[0].data[0] < 60 && f.slots[1].data[0] == 255);
     }
 
     #[test]

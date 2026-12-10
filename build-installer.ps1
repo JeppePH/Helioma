@@ -40,4 +40,4 @@ if ($code -ne 0) { Say "Desktop build failed"; exit 1 }
 
 $setup = Get-ChildItem desktop\target\release\bundle\nsis\*.exe | Sort-Object LastWriteTime | Select-Object -Last 1
 Say "Installer: $($setup.FullName)"
-Say "Run it, then Helioma starts from the Start menu and at login, in the tray next to the clock."
+Say "Run it, then start Helioma from the Start menu; it keeps running in the tray next to the clock (Start at login is an option in the tray menu, off by default)."

@@ -116,6 +116,8 @@ input[type="color"] { padding: 0 2px; height: 26px; width: 36px; }
 .scene-chip.sel { border-color: var(--accent-2); background: rgba(90, 160, 255, 0.15); }
 .daybar { position: relative; height: 34px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); display: flex; }
 .daybar .seg { height: 100%; display: flex; align-items: center; padding: 0 6px; font-size: 11px; white-space: nowrap; overflow: hidden; color: #fff; text-shadow: 0 0 3px #000; border-right: 1px solid rgba(0,0,0,0.4); }
+.daybar .edge { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; }
+.daybar .edge:hover { background: rgba(255,255,255,0.5); }
 .daybar .now { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 4px #000; }
 .dayticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 2px; }
 .slot-row { display: grid; grid-template-columns: 210px 1fr 110px 90px 28px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -293,3 +295,21 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .mono {
   font-variant-numeric: tabular-nums;
 }
+
+.follow { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+.banner.walk { position: absolute; top: 52px; left: 12px; right: 12px; z-index: 3; display: flex; gap: 10px; align-items: center; background: #13314a; border: 1px solid #2f6f9f; border-radius: 8px; }
+
+/* File menu (sessions) */
+.file-menu { position: relative; display: flex; align-items: center; gap: 6px; }
+.file-menu > button.active { background: var(--panel-2); }
+.session-name { max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 300px; max-width: 460px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
+.menu button { display: flex; align-items: center; gap: 8px; justify-content: space-between; border: none; background: transparent; text-align: left; padding: 6px 10px; border-radius: 6px; }
+.menu button:hover:not(:disabled) { background: var(--panel-2); }
+.menu-row { display: flex; align-items: center; }
+.menu-row .recent { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; flex: 1; }
+.menu-row .path { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.menu-label { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 6px 10px 2px; }
+.menu-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.menu-note { padding: 6px 10px; line-height: 1.4; }

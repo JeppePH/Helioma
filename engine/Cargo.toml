@@ -17,9 +17,14 @@ socket2 = { version = "0.6.5", features = ["all"] }
 if-addrs = "0.16.0"
 memory-stats = "1.2.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rumqttc = "0.24"
 helioma-artnet = { version = "0.1.0", path = "../artnet" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 helioma-fake-node = { path = "../tools/fake-node" }

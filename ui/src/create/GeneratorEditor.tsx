@@ -94,6 +94,7 @@ export function GeneratorEditor({
   g: Generator;
   onChange: OnChange;
 }) {
+  const [more, setMore] = useState(false);
   const set = (c: Partial<Generator>, key: string) =>
     onChange({ ...g, ...c } as Generator, key);
   const space = (v: Space, key = "space") => (
@@ -272,45 +273,8 @@ export function GeneratorEditor({
                 onChange={(palette, key) => set({ palette }, key)}
               />
             </div>
-            <Row label="Contrast">
-              <Slider
-                value={g.contrast}
-                min={0}
-                max={4}
-                step={0.05}
-                onChange={(v) => set({ contrast: v }, "contrast")}
-                format={(v) => v.toFixed(2)}
-              />
-            </Row>
-            <Row label="Balance" hint="More of the left or the right colours">
-              <Slider
-                value={g.balance}
-                min={-1}
-                max={1}
-                onChange={(v) => set({ balance: v }, "balance")}
-                format={(v) =>
-                  v === 0
-                    ? "even"
-                    : v < 0
-                      ? `${Math.round(-v * 100)}% low`
-                      : `${Math.round(v * 100)}% high`
-                }
-              />
-            </Row>
           </Group>
           <Group title="Pattern">
-            <Row label="Style">
-              <Choice<NoiseStyle>
-                value={g.style}
-                options={[
-                  ["smooth", "smooth"],
-                  ["turbulent", "turbulent"],
-                  ["ridged", "ridged"],
-                ]}
-                onChange={(v) => set({ style: v }, "style")}
-              />
-            </Row>
-            {space(g.space)}
             <Row label="Size" hint="How many features fit across">
               <Slider
                 value={g.scale}
@@ -322,72 +286,6 @@ export function GeneratorEditor({
                   v < 2 ? "huge" : v < 5 ? "large" : v < 12 ? "medium" : "fine"
                 }
               />
-            </Row>
-            <Row label="Detail" hint="Octaves: layers of finer noise">
-              <Slider
-                value={g.detail}
-                min={1}
-                max={8}
-                step={1}
-                onChange={(v) => set({ detail: v }, "detail")}
-                format={(v) => `${v}`}
-              />
-            </Row>
-            <Row label="Roughness" hint="How strong the finer layers are">
-              <Slider
-                value={g.roughness}
-                min={0}
-                max={1}
-                onChange={(v) => set({ roughness: v }, "rough")}
-                format={pct}
-              />
-            </Row>
-            <Row
-              label="Detail step"
-              hint="Size step between layers (lacunarity)"
-            >
-              <Slider
-                value={g.lacunarity}
-                min={1.2}
-                max={4}
-                step={0.05}
-                onChange={(v) => set({ lacunarity: v }, "lac")}
-                format={(v) => `${v.toFixed(2)}×`}
-              />
-            </Row>
-            {g.space === "stage" && (
-              <Row
-                label="Stretch"
-                hint="Above 1: wide features; below 1: tall features"
-              >
-                <Slider
-                  value={g.stretch}
-                  min={0.2}
-                  max={6}
-                  step={0.05}
-                  onChange={(v) => set({ stretch: v }, "stretch")}
-                  format={(v) => `${v.toFixed(2)}×`}
-                />
-              </Row>
-            )}
-            <Row label="Variation">
-              <div className="row">
-                <NumberInput
-                  value={g.seed}
-                  min={0}
-                  step={1}
-                  width={64}
-                  onChange={(v) => set({ seed: Math.round(v) }, "seed")}
-                />
-                <button
-                  className="ghost small"
-                  onClick={() =>
-                    set({ seed: Math.floor(Math.random() * 10000) }, "seed-r")
-                  }
-                >
-                  New
-                </button>
-              </div>
             </Row>
           </Group>
           <Group title="Motion">
@@ -420,29 +318,151 @@ export function GeneratorEditor({
               </Row>
             )}
           </Group>
-          {g.space === "stage" && (
-            <Group title="Fade">
-              <Row
-                label="Fade out"
-                hint="Darken toward one side, like flames fading upward"
-              >
-                <Slider
-                  value={g.fade}
-                  min={0}
-                  max={1}
-                  onChange={(v) => set({ fade: v }, "fade")}
-                  format={(v) => (v === 0 ? "none" : pct(v))}
-                />
-              </Row>
-              {g.fade > 0 && (
-                <Row label="Toward">
-                  <DirectionInput
-                    value={g.fade_angle}
-                    onChange={(v) => set({ fade_angle: v }, "fdir")}
+          <div style={{ gridColumn: "1 / -1" }}>
+            <button className="ghost small" onClick={() => setMore(!more)}>
+              {more ? "Fewer settings" : "More settings…"}
+            </button>
+          </div>
+          {more && (
+            <>
+              <Group title="Colour mix">
+                <Row label="Contrast">
+                  <Slider
+                    value={g.contrast}
+                    min={0}
+                    max={4}
+                    step={0.05}
+                    onChange={(v) => set({ contrast: v }, "contrast")}
+                    format={(v) => v.toFixed(2)}
                   />
                 </Row>
+                <Row
+                  label="Balance"
+                  hint="More of the left or the right colours"
+                >
+                  <Slider
+                    value={g.balance}
+                    min={-1}
+                    max={1}
+                    onChange={(v) => set({ balance: v }, "balance")}
+                    format={(v) =>
+                      v === 0
+                        ? "even"
+                        : v < 0
+                          ? `${Math.round(-v * 100)}% low`
+                          : `${Math.round(v * 100)}% high`
+                    }
+                  />
+                </Row>
+              </Group>
+              <Group title="Pattern detail">
+                <Row label="Style">
+                  <Choice<NoiseStyle>
+                    value={g.style}
+                    options={[
+                      ["smooth", "smooth"],
+                      ["turbulent", "turbulent"],
+                      ["ridged", "ridged"],
+                    ]}
+                    onChange={(v) => set({ style: v }, "style")}
+                  />
+                </Row>
+                {space(g.space)}
+                <Row label="Detail" hint="Octaves: layers of finer noise">
+                  <Slider
+                    value={g.detail}
+                    min={1}
+                    max={8}
+                    step={1}
+                    onChange={(v) => set({ detail: v }, "detail")}
+                    format={(v) => `${v}`}
+                  />
+                </Row>
+                <Row label="Roughness" hint="How strong the finer layers are">
+                  <Slider
+                    value={g.roughness}
+                    min={0}
+                    max={1}
+                    onChange={(v) => set({ roughness: v }, "rough")}
+                    format={pct}
+                  />
+                </Row>
+                <Row
+                  label="Detail step"
+                  hint="Size step between layers (lacunarity)"
+                >
+                  <Slider
+                    value={g.lacunarity}
+                    min={1.2}
+                    max={4}
+                    step={0.05}
+                    onChange={(v) => set({ lacunarity: v }, "lac")}
+                    format={(v) => `${v.toFixed(2)}×`}
+                  />
+                </Row>
+                {g.space === "stage" && (
+                  <Row
+                    label="Stretch"
+                    hint="Above 1: wide features; below 1: tall features"
+                  >
+                    <Slider
+                      value={g.stretch}
+                      min={0.2}
+                      max={6}
+                      step={0.05}
+                      onChange={(v) => set({ stretch: v }, "stretch")}
+                      format={(v) => `${v.toFixed(2)}×`}
+                    />
+                  </Row>
+                )}
+                <Row label="Variation">
+                  <div className="row">
+                    <NumberInput
+                      value={g.seed}
+                      min={0}
+                      step={1}
+                      width={64}
+                      onChange={(v) => set({ seed: Math.round(v) }, "seed")}
+                    />
+                    <button
+                      className="ghost small"
+                      onClick={() =>
+                        set(
+                          { seed: Math.floor(Math.random() * 10000) },
+                          "seed-r",
+                        )
+                      }
+                    >
+                      New
+                    </button>
+                  </div>
+                </Row>
+              </Group>
+              {g.space === "stage" && (
+                <Group title="Fade">
+                  <Row
+                    label="Fade out"
+                    hint="Darken toward one side, like flames fading upward"
+                  >
+                    <Slider
+                      value={g.fade}
+                      min={0}
+                      max={1}
+                      onChange={(v) => set({ fade: v }, "fade")}
+                      format={(v) => (v === 0 ? "none" : pct(v))}
+                    />
+                  </Row>
+                  {g.fade > 0 && (
+                    <Row label="Toward">
+                      <DirectionInput
+                        value={g.fade_angle}
+                        onChange={(v) => set({ fade_angle: v }, "fdir")}
+                      />
+                    </Row>
+                  )}
+                </Group>
               )}
-            </Group>
+            </>
           )}
         </div>
       );

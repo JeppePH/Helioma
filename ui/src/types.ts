@@ -8,6 +8,8 @@ export interface Node {
   first_universe: number;
   sync: boolean;
   port?: number;
+  /** What the node's power supply gives its strips (A); frames that would draw more are dimmed. */
+  max_amps?: number;
 }
 
 export type Corner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
@@ -63,6 +65,25 @@ export interface Project {
   weather?: boolean;
   sensors?: SensorInput[];
   bindings?: Binding[];
+  /** IANA time zone of the site, e.g. Europe/Copenhagen. Absent: the engine PC's zone. */
+  timezone?: string;
+  power?: Power;
+  floorplan?: Floorplan;
+}
+
+export interface Power {
+  /** mA of one colour channel at full (WS2812B about 20). */
+  ma_per_channel: number;
+  dither: boolean;
+}
+
+/** Placement of the floor plan picture on the stage, in cm. */
+export interface Floorplan {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  opacity: number;
 }
 
 export interface SavedScene {
@@ -85,6 +106,8 @@ export interface Slot {
   brightness?: number;
   fade: number;
   instead?: Instead;
+  /** Days the slot starts on, 1 = Monday to 7 = Sunday. Absent or empty: every day. */
+  days?: number[];
 }
 
 export interface Mode {
@@ -190,6 +213,19 @@ export interface Layer {
   area?: Area;
   /** Only fixtures in these zones show the layer. Absent or empty: every fixture. */
   zones?: string[];
+  /** Settings that follow a signal. */
+  follow?: Follow[];
+}
+
+/** One setting following a signal: the signal's in_min..in_max maps onto out_min..out_max. */
+export interface Follow {
+  /** "opacity" or a number of the generator, e.g. "kelvin", "speed". */
+  param: string;
+  signal: string;
+  in_min: number;
+  in_max: number;
+  out_min: number;
+  out_max: number;
 }
 
 export interface Area {
@@ -227,6 +263,8 @@ export interface NodeHealth {
   last_error: string | null;
   online: boolean | null;
   seconds_since_reply: number | null;
+  amps: number;
+  power_limited: boolean;
 }
 
 export interface Health {
@@ -260,10 +298,14 @@ export interface NetInterface {
   loopback: boolean;
 }
 
+export type RemoteAccess = "open" | "password" | "off";
+
 export interface Settings {
   interface: string | null;
   project_path: string | null;
   mqtt: MqttSettings | null;
+  remote: RemoteAccess;
+  has_remote_password: boolean;
 }
 
 export interface MqttSettings {

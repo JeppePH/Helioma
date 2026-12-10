@@ -55,6 +55,10 @@ pub struct DiscoveredNode {
 }
 
 impl Discovery {
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+    }
+
     pub fn handle(&mut self, reply: PollReply, now: Instant) {
         let e = self.nodes.entry(reply.ip).or_insert_with(|| Entry {
             short_name: String::new(),
@@ -178,6 +182,7 @@ mod tests {
             first_universe: 0,
             sync: false,
             port: 6454,
+            max_amps: None,
         });
         assert_eq!(d.list(&p, now)[0].universes_match, Some(true));
         p.nodes[0].universes_per_output = 1;

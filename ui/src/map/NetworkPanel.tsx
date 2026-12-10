@@ -1,0 +1,155 @@
+import { useMemo, useState } from "react";
+import { api, usePoll } from "../api";
+import type { DiscoveredNode, NetInterface, Node, Project, Settings } from "../types";
+import { Dot } from "../ui";
+
+const universes = (u: number[]) => (u.length === 0 ? "no universes" : u.length === 1 ? `universe ${u[0]}` : `universes ${u[0]}-${u[u.length - 1]} (${u.length})`);
+
+function octets(ip: string): number[] {
+  return ip.split(".").map(Number);
+}
+
+/** The card whose subnet holds `ip`, if any. */
+export function cardFor(ip: string, cards: NetInterface[]): NetInterface | undefined {
+  const a = octets(ip);
+  return cards.find((c) => {
+    const b = octets(c.ip);
+    const m = octets(c.netmask);
+    return b.every((v, k) => (v & m[k]) === (a[k] & m[k]));
+  });
+}
+
+/**
+ * Network card for Art-Net and every node that answers ArtPoll on it. Found nodes can be added to
+ * the project from here; nodes already in it show their name and can be selected.
+ */
+export function NetworkPanel({
+  draft,
+  found,
+  onAdd,
+  onSelectNode,
+  onScanned,
+  onError,
+}: {
+  draft: Project;
+  found: DiscoveredNode[];
+  onAdd: (n: Omit<Node, "id">) => void;
+  onSelectNode: (id: string) => void;
+  onScanned: () => void;
+  onError: (e: string | null) => void;
+}) {
+  const interfaces = usePoll<NetInterface[]>("/api/interfaces", 30000);
+  const settings = usePoll<Settings>("/api/settings", 30000);
+  const [scanning, setScanning] = useState(false);
+  const cards = useMemo(() => (interfaces.data ?? []).filter((i) => !i.loopback), [interfaces.data]);
+  const chosen = settings.data?.interface ?? "";
+  const chosenCard = cards.find((c) => c.ip === chosen);
+  const call = (p: Promise<unknown>) => p.then(() => onError(null)).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+
+  const scan = () => {
+    setScanning(true);
+    call(api.post("/api/discovery/scan", {}));
+    // Replies come within a second; show them as soon as they are in.
+    setTimeout(onScanned, 400);
+    setTimeout(() => {
+      onScanned();
+      setScanning(false);
+    }, 1500);
+  };
+
+  const pickCard = (ip: string) => {
+    call(
+      api.put<Settings>("/api/settings", { interface: ip || null }).then((s) => {
+        settings.setData(s);
+        scan();
+      }),
+    );
+  };
+
+  const sorted = [...found].sort((a, b) => octets(a.ip).reduce((x, v) => x * 256 + v, 0) - octets(b.ip).reduce((x, v) => x * 256 + v, 0));
+
+  return (
+    <div className="section">
+      <div className="row" style={{ marginBottom: 6 }}>
+        <h3 className="grow" style={{ margin: 0 }}>
+          Network
+        </h3>
+        <button onClick={scan} disabled={scanning} title="Send ArtPoll now and list the nodes that answer">
+          {scanning ? "Scanning…" : "Scan now"}
+        </button>
+      </div>
+      <label className="small muted">Network card for Art-Net</label>
+      <select style={{ width: "100%", marginTop: 2 }} value={chosen} onChange={(e) => pickCard(e.target.value)}>
+        <option value="">All cards</option>
+        {cards.map((i) => (
+          <option key={i.ip} value={i.ip}>
+            {i.name}: {i.ip}
+          </option>
+        ))}
+        {chosen && !chosenCard && <option value={chosen}>{chosen} (not on this PC now)</option>}
+      </select>
+      <div className="small muted" style={{ marginTop: 4 }}>
+        {chosenCard
+          ? `Looking for nodes on ${chosenCard.ip}/${chosenCard.netmask} (ArtPoll to ${chosenCard.broadcast}). Output to all nodes goes out on this card.`
+          : "Looking for nodes on every card. Pick the card the nodes are wired to so Art-Net never goes out the wrong one."}
+      </div>
+
+      <div style={{ marginTop: 10 }}>
+        {sorted.length === 0 ? (
+          <div className="small warn">
+            {scanning
+              ? "Waiting for replies…"
+              : "No node has answered yet. Check that the node is powered and cabled, and that its IP is in this card's subnet (a LightNode starts at 2.0.0.100 + DIP, mask 255.0.0.0)."}
+          </div>
+        ) : (
+          <>
+            <div className="small muted" style={{ marginBottom: 4 }}>
+              {sorted.length} node{sorted.length === 1 ? "" : "s"} found
+            </div>
+            {sorted.map((d) => {
+              const inProject = d.project_node ? draft.nodes.find((n) => n.id === d.project_node) : undefined;
+              const via = !chosenCard ? cardFor(d.ip, cards) : undefined;
+              return (
+                <div key={d.ip} className="card" style={{ padding: 8, marginBottom: 6 }}>
+                  <div className="row">
+                    <Dot ok={d.online} title={d.online ? "Answering" : `No reply for ${Math.round(d.seconds_since_reply)} s`} />
+                    <b className="grow" title={d.long_name}>
+                      {d.short_name || d.ip}
+                    </b>
+                    {inProject ? (
+                      <button className="ghost small" onClick={() => onSelectNode(inProject.id)} title="Select this node">
+                        In project: {inProject.name}
+                      </button>
+                    ) : (
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          onAdd({
+                            name: d.short_name || d.ip,
+                            ip: d.ip,
+                            universes_per_output: d.suggested_universes_per_output,
+                            first_universe: d.suggested_first_universe,
+                            sync: false,
+                          })
+                        }
+                        title={`Adds it with ${d.suggested_universes_per_output} universe(s) per output from universe ${d.suggested_first_universe}`}
+                      >
+                        Add
+                      </button>
+                    )}
+                  </div>
+                  <div className="small muted" style={{ marginTop: 2 }}>
+                    {d.ip} · {universes(d.universes)}
+                    {via ? ` · on ${via.name}` : ""}
+                  </div>
+                  {d.node_report && <div className="small muted">{d.node_report}</div>}
+                  {d.universes_match === false && <div className="small warn">Universes differ from the project. Select the node to fix.</div>}
+                </div>
+              );
+            })}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

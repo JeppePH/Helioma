@@ -109,6 +109,10 @@ pub struct NodeHealth {
     /// None until the node has answered an ArtPoll at least once.
     pub online: Option<bool>,
     pub seconds_since_reply: Option<f32>,
+    /// Estimated current the node's strips draw now, in amps.
+    pub amps: f32,
+    /// Dimmed this frame to stay under the node's power limit.
+    pub power_limited: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
