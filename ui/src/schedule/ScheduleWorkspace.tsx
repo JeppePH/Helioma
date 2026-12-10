@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Icon } from "../icons";
 import { swatch } from "../create/GeneratorEditor";
 import { addMode, describeStart, hhmm, parseHhmm, removeMode, starterSlots, SUN_EVENTS, timeline, updateMode } from "../library";
 import { fresh, signalLabel, signalNames } from "../signals";
@@ -158,7 +159,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
         </div>
       </aside>
 
-      <div className="center" style={{ overflow: "auto", padding: 20 }}>
+      <div className="center page">
         {scenes.length === 0 ? (
           <div className="empty">Make a few scenes first (in Scenes), then add a mode that picks them through the day.</div>
         ) : !sel ? (
@@ -166,7 +167,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
             No modes yet. <button onClick={newMode}>+ Mode</button>
           </div>
         ) : (
-          <div style={{ maxWidth: 820 }}>
+          <div className="page-inner" style={{ maxWidth: 940, gap: 16 }}>
             <div className="row" style={{ gap: 8, marginBottom: 14 }}>
               <input
                 className="grow"
@@ -185,7 +186,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
                   title={!savedHasSel || dirty ? "Saving…" : "Let this mode pick the scenes from now on"}
                   onClick={() => onLight({ mode: sel.id })}
                 >
-                  ▶ Run this mode
+                  <Icon name="play" size={13} /> Run this mode
                 </button>
               )}
               <button
@@ -201,93 +202,97 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
               </button>
             </div>
 
-            <DayBar
-              mode={sel}
-              project={project}
-              schedule={schedule}
-              onMove={(index, start, key) =>
-                setMode(
-                  (m) => ({
-                    ...m,
-                    slots: m.slots.map((x, i) => (i === index ? { ...x, start } : x)),
-                  }),
-                  key,
-                )
-              }
-            />
-
-            <h3 style={{ marginTop: 20 }}>Slots</h3>
-            <div className="small muted" style={{ marginBottom: 6 }}>
-              Each slot starts at a time or a sun event and shows its scene until the next slot starts. A slot can start on some days only, for example a later
-              morning at weekends.
-            </div>
-            {sel.slots.length === 0 && (
-              <div className="empty" style={{ textAlign: "left" }}>
-                No slots yet.{" "}
-                <button
-                  onClick={() =>
-                    setMode((m) => ({
-                      ...m,
-                      slots: starterSlots(scenes.map((s) => s.id)),
-                    }))
-                  }
-                >
-                  Add day, evening and night
-                </button>{" "}
-                or add one below.
-              </div>
-            )}
-            {sel.slots.length > 0 && (
-              <div className="slot-row small muted" style={{ paddingBottom: 2 }}>
-                <span>Starts</span>
-                <span>Scene</span>
-                <span>Brightness</span>
-                <span>Fade (s)</span>
-                <span />
-              </div>
-            )}
-            {timeline(sel, schedule?.sun).map(({ slot, index }) => (
-              <SlotRow
-                key={index}
-                slot={slot}
-                scenes={scenes}
-                names={names}
-                signals={signals}
-                onChange={(s, key) =>
+            <div className="panel-card">
+              <DayBar
+                mode={sel}
+                project={project}
+                schedule={schedule}
+                onMove={(index, start, key) =>
                   setMode(
                     (m) => ({
                       ...m,
-                      slots: m.slots.map((x, i) => (i === index ? s : x)),
+                      slots: m.slots.map((x, i) => (i === index ? { ...x, start } : x)),
                     }),
-                    key ? `${key}-${sel.id}-${index}` : undefined,
+                    key,
                   )
                 }
-                onRemove={() =>
+              />
+            </div>
+
+            <div className="panel-card">
+              <h3 style={{ margin: "0 0 4px" }}>Slots</h3>
+              <div className="small muted" style={{ marginBottom: 6 }}>
+                Each slot starts at a time or a sun event and shows its scene until the next slot starts. A slot can start on some days only, for example a
+                later morning at weekends.
+              </div>
+              {sel.slots.length === 0 && (
+                <div className="empty" style={{ textAlign: "left" }}>
+                  No slots yet.{" "}
+                  <button
+                    onClick={() =>
+                      setMode((m) => ({
+                        ...m,
+                        slots: starterSlots(scenes.map((s) => s.id)),
+                      }))
+                    }
+                  >
+                    Add day, evening and night
+                  </button>{" "}
+                  or add one below.
+                </div>
+              )}
+              {sel.slots.length > 0 && (
+                <div className="slot-row small muted" style={{ paddingBottom: 2 }}>
+                  <span>Starts</span>
+                  <span>Scene</span>
+                  <span>Brightness</span>
+                  <span>Fade (s)</span>
+                  <span />
+                </div>
+              )}
+              {timeline(sel, schedule?.sun).map(({ slot, index }) => (
+                <SlotRow
+                  key={index}
+                  slot={slot}
+                  scenes={scenes}
+                  names={names}
+                  signals={signals}
+                  onChange={(s, key) =>
+                    setMode(
+                      (m) => ({
+                        ...m,
+                        slots: m.slots.map((x, i) => (i === index ? s : x)),
+                      }),
+                      key ? `${key}-${sel.id}-${index}` : undefined,
+                    )
+                  }
+                  onRemove={() =>
+                    setMode((m) => ({
+                      ...m,
+                      slots: m.slots.filter((_, i) => i !== index),
+                    }))
+                  }
+                />
+              ))}
+              <button
+                style={{ marginTop: 10 }}
+                onClick={() =>
                   setMode((m) => ({
                     ...m,
-                    slots: m.slots.filter((_, i) => i !== index),
+                    slots: [
+                      ...m.slots,
+                      {
+                        start: { kind: "clock", minute: 12 * 60 },
+                        scene: scenes[0].id,
+                        fade: 30,
+                      },
+                    ],
                   }))
                 }
-              />
-            ))}
-            <button
-              style={{ marginTop: 10 }}
-              onClick={() =>
-                setMode((m) => ({
-                  ...m,
-                  slots: [
-                    ...m.slots,
-                    {
-                      start: { kind: "clock", minute: 12 * 60 },
-                      scene: scenes[0].id,
-                      fade: 30,
-                    },
-                  ],
-                }))
-              }
-            >
-              + Slot
-            </button>
+              >
+                + Slot
+              </button>
+            </div>
           </div>
         )}
       </div>

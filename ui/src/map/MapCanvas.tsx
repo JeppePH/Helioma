@@ -68,6 +68,8 @@ interface Props {
   layerEdit?: LayerEdit;
   /** Floor plan picture under everything, placed in cm. */
   floorplan?: { img: HTMLImageElement; x: number; y: number; w: number; h: number; opacity: number } | null;
+  /** "show": a display view (Live): glowing LEDs, no wiring marks or names. "edit" (default): mapping marks too. */
+  look?: "edit" | "show";
   /** Measure tool: two clicks give a distance (cm). */
   onMeasure?: (a: [number, number], b: [number, number]) => void;
 }
@@ -117,9 +119,12 @@ export function MapCanvas({
   layerEdit,
   floorplan,
   onMeasure,
+  look = "edit",
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  // Offscreen canvas for the LED glow (blurred and added over the map).
+  const glowCanvas = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [view, setView] = useState({ scale: 1.5, ox: 40, oy: 40 }); // px per cm, offset px
   const [cursor, setCursor] = useState<Pt | null>(null);
@@ -364,21 +369,24 @@ export function MapCanvas({
     c.height = size.h * dpr;
     const ctx = c.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#0b0c0e";
+    const show = look === "show";
+    ctx.fillStyle = show ? "#07080a" : "#0b0c0e";
     ctx.fillRect(0, 0, size.w, size.h);
 
-    // Grid: 10 cm when zoomed in, else 50 cm; metre lines stronger.
-    const step = view.scale > 3 ? 10 : 50;
-    const [x0, y0] = toCm(0, 0);
-    const [x1, y1] = toCm(size.w, size.h);
-    ctx.lineWidth = 1;
-    for (let x = Math.floor(x0 / step) * step; x <= x1; x += step) {
-      ctx.strokeStyle = x % 100 === 0 ? "#1c1f25" : "#14161a";
-      line(ctx, toPx([x, y0]), toPx([x, y1]));
-    }
-    for (let y = Math.floor(y0 / step) * step; y <= y1; y += step) {
-      ctx.strokeStyle = y % 100 === 0 ? "#1c1f25" : "#14161a";
-      line(ctx, toPx([x0, y]), toPx([x1, y]));
+    if (!show) {
+      // Grid: 10 cm when zoomed in, else 50 cm; metre lines stronger.
+      const step = view.scale > 3 ? 10 : 50;
+      const [x0, y0] = toCm(0, 0);
+      const [x1, y1] = toCm(size.w, size.h);
+      ctx.lineWidth = 1;
+      for (let x = Math.floor(x0 / step) * step; x <= x1; x += step) {
+        ctx.strokeStyle = x % 100 === 0 ? "#1c1f25" : "#14161a";
+        line(ctx, toPx([x, y0]), toPx([x, y1]));
+      }
+      for (let y = Math.floor(y0 / step) * step; y <= y1; y += step) {
+        ctx.strokeStyle = y % 100 === 0 ? "#1c1f25" : "#14161a";
+        line(ctx, toPx([x0, y]), toPx([x1, y]));
+      }
     }
 
     // Floor plan under everything.
@@ -399,11 +407,18 @@ export function MapCanvas({
       ctx.drawImage(contentCanvas, s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
       ctx.restore();
     }
-    ctx.strokeStyle = "#2c313a";
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
-    ctx.strokeRect(s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
-    ctx.setLineDash([]);
+    // A dark veil over plan and picture in edit mode, so the LEDs stay the brightest thing.
+    if (!show && ((floorplan && floorplan.img.complete) || contentCanvas)) {
+      ctx.fillStyle = "rgba(10, 11, 13, 0.45)";
+      ctx.fillRect(0, 0, size.w, size.h);
+    }
+    if (!show) {
+      ctx.strokeStyle = "#262a32";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
+      ctx.setLineDash([]);
+    }
 
     // Layer areas: all faint, the selected one bright.
     if (layerEdit) {
@@ -419,22 +434,32 @@ export function MapCanvas({
     // Only draw what is on screen; dots below 2.2 px radius are squares (much faster at 7k pixels).
     const margin = 20;
     const onScreen = (x: number, y: number) => x > -margin && y > -margin && x < size.w + margin && y < size.h + margin;
-    // Names: skipped where they would overlap one already drawn.
-    const labels: [number, number, number, number][] = [];
-    ctx.font = "11px system-ui";
+    const radius = (px: Pt[]) => {
+      const pitch = px.length > 1 ? Math.hypot(px[1][0] - px[0][0], px[1][1] - px[0][1]) * view.scale : 6;
+      return Math.max(1.2, Math.min(5, pitch * 0.42));
+    };
+    /** Screen colour of pixel i: what the LED shows, lifted so dim pixels still read; null when dark or unknown. */
+    const ledColor = (live: Uint8Array | null, i: number): [number, number, number] | null => {
+      if (!live) return null;
+      const [cr, cg, cb] = [live[i * 3], live[i * 3 + 1], live[i * 3 + 2]];
+      const lit = Math.max(cr, cg, cb);
+      if (lit === 0) return null;
+      const k = Math.min(255 / lit, 1 + (255 - lit) / 128);
+      return [cr * k, cg * k, cb * k];
+    };
+    const liveOf = (f: { id: string }, n: number) => {
+      const live = preview?.get(f.id);
+      return live && live.length === n * 3 ? live : null;
+    };
+
+    // 1. Rails: the strip itself, in its zone colour (dark in the display view), selection in blue.
     for (const { f, px } of positions) {
       const sel = selSet.has(f.id) && !layerEdit;
-      const zoneColor = colors?.get(f.id);
-      const live = preview?.get(f.id);
-      const liveColors = live && live.length === px.length * 3 ? live : null;
-      const isPending = pending?.has(f.id) ?? false;
-      const pitch = px.length > 1 ? Math.hypot(px[1][0] - px[0][0], px[1][1] - px[0][1]) * view.scale : 6;
-      const r = Math.max(1.2, Math.min(5, pitch * 0.42));
-
-      // Shape line under the pixels.
+      const zoneColor = show ? undefined : colors?.get(f.id);
+      const r = radius(px);
       if ((f.shape?.kind ?? "polyline") === "polyline" && f.points.length > 1) {
-        ctx.strokeStyle = sel ? "rgba(90,160,255,0.55)" : zoneColor ? zoneColor + "66" : "#22262d";
-        ctx.lineWidth = sel ? r * 2 + 6 : r * 2 + 2;
+        ctx.strokeStyle = sel ? "rgba(90,160,255,0.55)" : zoneColor ? zoneColor + "55" : show ? "#121418" : "#1d2026";
+        ctx.lineWidth = sel ? r * 2 + 6 : r * 2 + 3;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.beginPath();
@@ -449,19 +474,70 @@ export function MapCanvas({
           ctx.fill();
         }
       }
+    }
 
+    // 2. Glow: lit LEDs drawn bigger on an offscreen canvas, blurred and added on top, like light on a wall.
+    if (preview) {
+      const g = (glowCanvas.current ??= document.createElement("canvas"));
+      if (g.width !== c.width || g.height !== c.height) {
+        g.width = c.width;
+        g.height = c.height;
+      }
+      const gx = g.getContext("2d")!;
+      gx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      gx.clearRect(0, 0, size.w, size.h);
+      let any = false;
+      let sumR = 0;
+      for (const { f, px } of positions) {
+        const live = liveOf(f, px.length);
+        if (!live) continue;
+        const r = radius(px);
+        sumR += r;
+        const gr = Math.max(2, r * 1.8);
+        for (let i = 0; i < px.length; i++) {
+          const x = view.ox + px[i][0] * view.scale;
+          const y = view.oy + px[i][1] * view.scale;
+          if (!onScreen(x, y)) continue;
+          const col = ledColor(live, i);
+          if (!col) continue;
+          any = true;
+          gx.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
+          gx.fillRect(x - gr, y - gr, gr * 2, gr * 2);
+        }
+      }
+      if (any) {
+        const avgR = sumR / Math.max(1, positions.length);
+        const blur = Math.max(4, Math.min(28, avgR * 4));
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.filter = `blur(${blur}px)`;
+        ctx.globalAlpha = show ? 0.85 : 0.55;
+        ctx.drawImage(g, 0, 0, size.w, size.h);
+        ctx.filter = `blur(${blur * 2.5}px)`;
+        ctx.globalAlpha = show ? 0.45 : 0.25;
+        ctx.drawImage(g, 0, 0, size.w, size.h);
+        ctx.restore();
+      }
+    }
+
+    // 3. LED cores, data-in marks and names.
+    const labels: [number, number, number, number][] = [];
+    ctx.font = "11px system-ui";
+    for (const { f, px } of positions) {
+      const sel = selSet.has(f.id) && !layerEdit;
+      const liveColors = liveOf(f, px.length);
+      const isPending = pending?.has(f.id) ?? false;
+      const r = radius(px);
       const square = r < 2.2;
-      const greyFill = isPending ? "#55606f" : "#3a3f48";
+      const greyFill = isPending ? "#55606f" : "#30353e";
       for (let i = 0; i < px.length; i++) {
         const x = view.ox + px[i][0] * view.scale;
         const y = view.oy + px[i][1] * view.scale;
         if (!onScreen(x, y)) continue;
         if (liveColors) {
-          const [cr, cg, cb] = [liveColors[i * 3], liveColors[i * 3 + 1], liveColors[i * 3 + 2]];
-          const lit = Math.max(cr, cg, cb);
-          // Boost so dim pixels stay visible on screen; unlit pixels show as dark dots.
-          const k = lit > 0 ? Math.min(255 / lit, 1 + (255 - lit) / 128) : 0;
-          ctx.fillStyle = lit > 0 ? `rgb(${cr * k},${cg * k},${cb * k})` : "#2a2e36";
+          const col = ledColor(liveColors, i);
+          // Cores a little whiter than the glow, like a real LED; unlit ones are dark dots.
+          ctx.fillStyle = col ? `rgb(${col[0] * 0.75 + 64},${col[1] * 0.75 + 64},${col[2] * 0.75 + 64})` : "#1f2329";
         } else {
           ctx.fillStyle = greyFill;
         }
@@ -472,31 +548,29 @@ export function MapCanvas({
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
-        if (contentCanvas && r > 2) {
-          ctx.strokeStyle = "rgba(0,0,0,0.6)";
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
       }
 
-      if (px.length > 0) {
+      if (px.length > 0 && !show) {
         const [sx, sy] = toPx(px[0]);
-        ctx.strokeStyle = sel ? "#5aa0ff" : "#3ecf6e";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r + 3, 0, Math.PI * 2);
-        ctx.stroke();
+        // Data-in mark: small, and only when zoomed in enough to matter or the strip is selected.
+        if (sel || view.scale > 1.2) {
+          ctx.strokeStyle = sel ? "#5aa0ff" : "rgba(62,207,110,0.8)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         const text = f.name + (isPending ? "  (not on lights)" : "");
         const lx = sx + r + 6;
         const ly = sy - r - 4;
         const lw = text.length * 6;
         const free = !labels.some((q) => lx < q[0] + q[2] && q[0] < lx + lw && ly - 11 < q[1] && q[1] - 11 < ly);
-        if ((view.scale > 0.8 || (sel && selSet.size === 1)) && (free || (sel && selSet.size === 1))) {
+        if ((view.scale > 1 || (sel && selSet.size === 1)) && (free || (sel && selSet.size === 1))) {
           labels.push([lx, ly, lw, 11]);
-          ctx.fillStyle = sel ? "#cfe2ff" : contentCanvas ? "#e6e8ec" : "#7d838e";
+          ctx.fillStyle = sel ? "#cfe2ff" : "#9aa0ab";
           ctx.font = "11px system-ui";
-          ctx.shadowColor = "rgba(0,0,0,0.9)";
-          ctx.shadowBlur = contentCanvas ? 3 : 0;
+          ctx.shadowColor = "rgba(0,0,0,0.95)";
+          ctx.shadowBlur = 4;
           ctx.fillText(text, lx, ly);
           ctx.shadowBlur = 0;
         }
@@ -907,10 +981,12 @@ export function MapCanvas({
         onWheel={onWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
-      <div className="hud">
-        {cursor ? `${cursor[0].toFixed(0)}, ${cursor[1].toFixed(0)} cm · ` : ""}
-        {hint}
-      </div>
+      {look !== "show" && (
+        <div className="hud">
+          {cursor ? `${cursor[0].toFixed(0)}, ${cursor[1].toFixed(0)} cm · ` : ""}
+          {hint}
+        </div>
+      )}
       <div className="zoom">
         <button onClick={() => zoomBy(1 / 1.3)} title="Zoom out">
           −

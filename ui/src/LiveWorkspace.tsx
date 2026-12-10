@@ -1,8 +1,10 @@
+import { swatch } from "./create/GeneratorEditor";
+import { Icon } from "./icons";
 import { MapCanvas } from "./map/MapCanvas";
-import { useContent, type PreviewMap } from "./preview";
+import type { PreviewMap } from "./preview";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
-import type { Health, LightState, Project, ScheduleStatus } from "./types";
-import { Dot, Slider } from "./ui";
+import type { Health, LightState, Project, SavedScene, ScheduleStatus } from "./types";
+import { Dot } from "./ui";
 
 interface Props {
   project: Project;
@@ -13,71 +15,103 @@ interface Props {
   schedule: ScheduleStatus | null;
 }
 
+/** A scene as a strip of its colours: its enabled layers' swatches, top layer first. */
+function sceneThumb(s: SavedScene): string {
+  const layers = s.layers.filter((l) => l.enabled);
+  if (layers.length === 0) return "#15171b";
+  const top = layers[layers.length - 1];
+  return swatch(top.generator);
+}
+
 /** Everyday control: on/off, brightness, mode and scenes. Applies at once, like a wall switch. */
 export function LiveWorkspace({ project, light, onLight, preview, health, schedule }: Props) {
-  const content = useContent(null, true);
   const scenes = project.scenes ?? [];
   const modes = project.modes ?? [];
+  const pct = Math.round(light.brightness * 100);
   return (
     <div className="workspace">
-      <aside className="side" style={{ width: 320, overflow: "auto" }}>
-        <div className="section">
-          <button className={light.on ? "primary" : ""} style={{ width: "100%", padding: 14, fontSize: 16 }} onClick={() => onLight({ on: !light.on })}>
-            {light.on ? "Lights on" : "Lights off"}
-          </button>
+      <aside className="side live-side">
+        <div className="live-card">
+          <div className="power-row">
+            <button
+              className={`power-btn ${light.on ? "on" : ""}`}
+              onClick={() => onLight({ on: !light.on })}
+              title={light.on ? "Turn the lights off" : "Turn the lights on"}
+            >
+              <Icon name="power" size={24} />
+            </button>
+            <div className="grow">
+              <div className="small muted">{light.on ? "Lights on" : "Lights off"}</div>
+              <div className="big-value">{light.on ? `${pct}%` : "Off"}</div>
+            </div>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={light.brightness}
+            onChange={(e) => onLight({ brightness: Number(e.target.value), on: true })}
+            style={{ width: "100%", marginTop: 14 }}
+            aria-label="Brightness"
+          />
         </div>
-        <div className="section">
-          <h3>Brightness</h3>
-          <Slider value={light.brightness} onChange={(v) => onLight({ brightness: v })} format={(v) => `${Math.round(v * 100)}%`} />
-        </div>
-        <div className="section">
-          <RunningCard light={light} schedule={schedule} project={project} onLight={onLight} />
-        </div>
-        <div className="section">
-          <h3>Mode</h3>
-          <select value={light.mode ?? ""} onChange={(e) => onLight({ mode: e.target.value || null })} style={{ width: "100%" }}>
-            <option value="">No mode (by hand)</option>
+
+        <RunningCard light={light} schedule={schedule} project={project} onLight={onLight} />
+
+        <div className="live-card">
+          <div className="section-title">Mode</div>
+          <div className="mode-list">
+            <button className={light.mode ? "" : "on"} onClick={() => onLight({ mode: null })}>
+              <Icon name="identify" size={15} /> By hand
+            </button>
             {modes.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
+              <button key={m.id} className={light.mode === m.id ? "on" : ""} onClick={() => onLight({ mode: m.id })}>
+                <Icon name="modes" size={15} /> {m.name}
+                {light.mode === m.id && <span className="grow" />}
+                {light.mode === m.id && <span className="small muted">running</span>}
+              </button>
             ))}
-          </select>
+          </div>
           {modes.length === 0 && (
             <div className="small muted" style={{ marginTop: 6 }}>
               Make modes in the Modes tab.
             </div>
           )}
         </div>
-        <div className="section">
-          <h3>Scenes</h3>
+
+        <div className="live-card">
+          <div className="section-title">Scenes</div>
           {scenes.length === 0 && <div className="small muted">No saved scenes yet. Make them in the Scenes tab.</div>}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          <div className="scene-grid">
             {scenes.map((s) => (
-              <button key={s.id} className={light.scene_id === s.id ? "on" : ""} onClick={() => onLight({ scene_id: s.id, on: true })}>
-                {s.name}
+              <button key={s.id} className={`scene-card ${light.scene_id === s.id ? "on" : ""}`} onClick={() => onLight({ scene_id: s.id, on: true })}>
+                <span className="thumb" style={{ background: sceneThumb(s) }} />
+                <span className="name">{s.name}</span>
               </button>
             ))}
           </div>
           {light.mode && scenes.length > 0 && (
-            <div className="small muted" style={{ marginTop: 6 }}>
+            <div className="small muted" style={{ marginTop: 8 }}>
               Picking a scene pauses the mode for a while.
             </div>
           )}
         </div>
+
         {health && (
-          <div className="section small">
-            <div className="row">
+          <div className="health-mini" style={{ padding: "0 4px" }}>
+            <span>
               <Dot ok={health.fps >= health.fps_target * 0.95} /> {health.fps.toFixed(0)} fps
-            </div>
-            <div className="row">
-              <Dot ok={health.nodes.every((n) => n.online)} /> {health.nodes.filter((n) => n.online).length}/{health.nodes.length} nodes online
-            </div>
+            </span>
+            <span>
+              <Dot ok={health.nodes.every((n) => n.online)} /> {health.nodes.filter((n) => n.online).length}/{health.nodes.length} nodes
+            </span>
+            <span>{health.nodes.reduce((a, n) => a + n.amps, 0).toFixed(1)} A</span>
           </div>
         )}
       </aside>
       <div className="center">
-        <MapCanvas project={project} preview={preview} selected={null} content={content} contentAlpha={0.35} />
+        <MapCanvas project={project} preview={preview} selected={null} look="show" />
       </div>
     </div>
   );

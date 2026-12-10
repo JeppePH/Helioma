@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Icon, type IconName } from "../icons";
 import { FloorplanPanel, useFloorplanImage, WalkBar, walkOrder } from "./Plan";
 import { api, usePoll } from "../api";
 import {
@@ -254,7 +255,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
             Rooms and zones ({zonesOf(draft).length})
           </button>
-          <button className={leftTab === "outputs" ? "on" : ""} onClick={() => setLeftTab("outputs")} title="Network card, nodes found on it, and the strips wired to each output">
+          <button
+            className={leftTab === "outputs" ? "on" : ""}
+            onClick={() => setLeftTab("outputs")}
+            title="Network card, nodes found on it, and the strips wired to each output"
+          >
             Network and wiring
           </button>
         </div>
@@ -298,32 +303,32 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
       <div className="center">
         <div className="toolbar">
           <div className="seg-choice">
-            <button className={view === "map" ? "on" : ""} onClick={() => setView("map")} title="P switches">
-              Map
+            <button className={view === "map" ? "on" : ""} onClick={() => setView("map")} title="The map (P switches)">
+              <Icon name="map" size={14} /> Map
             </button>
-            <button className={view === "patch" ? "on" : ""} onClick={() => setView("patch")} title="P switches">
-              Patch
+            <button className={view === "patch" ? "on" : ""} onClick={() => setView("patch")} title="Every output and its pixel ranges (P switches)">
+              <Icon name="patch" size={14} /> Patch
             </button>
           </div>
           <span className="sep" />
           {view === "map" && (
             <>
-              <ToolButton tool="select" cur={tool} set={setTool} label="Select" k="V" />
-              <ToolButton tool="strip" cur={tool} set={setTool} label="Strip" k="S" />
-              {(moreTools || tool === "matrix") && <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" />}
-              <button className="ghost small" onClick={() => setMoreTools(!moreTools)} title="More fixture types">
-                {moreTools ? "‹" : "⋯"}
+              <ToolButton tool="select" cur={tool} set={setTool} label="Select" k="V" icon="select" />
+              <ToolButton tool="strip" cur={tool} set={setTool} label="Strip" k="S" icon="strip" />
+              {(moreTools || tool === "matrix") && <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" icon="patch" />}
+              <button className="icon-btn" onClick={() => setMoreTools(!moreTools)} title="More fixture types">
+                <Icon name="more" />
               </button>
             </>
           )}
           <button className="ghost" onClick={() => setDialog({ kind: "rows" })} title="Add many strips at once, patched for you">
-            + Strips…
+            <Icon name="rows" size={15} /> Strips…
           </button>
-          <span className="sep" />
           {view === "map" && (
             <>
+              <span className="sep" />
               <select
-                title="New strips drawn on the map go to this output"
+                title="New strips drawn on the map go to this node output"
                 value={active ? `${active.node}|${active.output}` : ""}
                 onChange={(e) => {
                   const [node, output] = e.target.value.split("|");
@@ -335,39 +340,21 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
                 {draft.nodes.flatMap((n) =>
                   Array.from({ length: 8 }, (_, i) => i + 1).map((o) => (
                     <option key={`${n.id}|${o}`} value={`${n.id}|${o}`}>
-                      To {n.name} · Out {o} ({nextStartPixel(draft, n.id, o)}/{outputCapacity(n)})
+                      {n.name} · {o} ({nextStartPixel(draft, n.id, o)}/{outputCapacity(n)})
                     </option>
                   )),
                 )}
               </select>
               <span className="sep" />
-            </>
-          )}
-          <button className="ghost" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
-            ↶
-          </button>
-          <button className="ghost" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
-            ↷
-          </button>
-          {view === "map" && (
-            <button className="ghost" onClick={() => setFit((n) => n + 1)} title="Fit to view (F)">
-              Fit
-            </button>
-          )}
-          <button className="ghost" onClick={() => setDialog({ kind: "files" })} title="Export or import the layout as JSON or CSV">
-            Files
-          </button>
-          {view === "map" && (
-            <>
               <button
-                className={showPlan ? "on" : "ghost"}
+                className={`icon-btn ${showPlan ? "on" : ""}`}
                 onClick={() => setShowPlan(!showPlan)}
                 title="A floor plan picture under the map, with its real scale"
               >
-                Floor plan
+                <Icon name="image" />
               </button>
               <button
-                className={walk ? "on" : "ghost"}
+                className={`icon-btn ${walk ? "on" : ""}`}
                 disabled={draft.fixtures.length === 0}
                 onClick={() => {
                   if (walk) setWalk(null);
@@ -377,21 +364,42 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
                     setTool("strip");
                   }
                 }}
-                title="Light each strip in turn on the real LEDs and draw where it is"
+                title="Walk the strips: light each strip in turn on the real LEDs and draw where it is"
               >
-                Walk the strips
+                <Icon name="walk" />
               </button>
             </>
           )}
-          <label className="switch small" title="Light the selected fixtures white on the real LEDs">
-            <input type="checkbox" checked={identifyOnSelect} onChange={(e) => setIdentifyOnSelect(e.target.checked)} />
-            Identify
-          </label>
+          <span className="sep" />
+          <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+            <Icon name="undo" />
+          </button>
+          <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
+            <Icon name="redo" />
+          </button>
           {view === "map" && (
-            <label className="switch small" title="Show the generated content under the LEDs">
-              <input type="checkbox" checked={showContent} onChange={(e) => setShowContent(e.target.checked)} />
-              Content
-            </label>
+            <button className="icon-btn" onClick={() => setFit((n) => n + 1)} title="Fit to view (F)">
+              <Icon name="fit" />
+            </button>
+          )}
+          <button className="icon-btn" onClick={() => setDialog({ kind: "files" })} title="Export or import the layout as JSON or CSV">
+            <Icon name="file" />
+          </button>
+          <button
+            className={`icon-btn ${identifyOnSelect ? "on" : ""}`}
+            onClick={() => setIdentifyOnSelect(!identifyOnSelect)}
+            title={`Identify: light the selected fixtures white on the real LEDs (${identifyOnSelect ? "on" : "off"})`}
+          >
+            <Icon name="identify" />
+          </button>
+          {view === "map" && (
+            <button
+              className={`icon-btn ${showContent ? "on" : ""}`}
+              onClick={() => setShowContent(!showContent)}
+              title={`Content: show the generated picture under the LEDs (${showContent ? "on" : "off"})`}
+            >
+              <Icon name="eye" />
+            </button>
           )}
         </div>
         {view === "patch" ? (
@@ -420,7 +428,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
                   pointerEvents: "none",
                 }}
               >
-                Start by adding a node: open <b>Network and wiring</b> on the left, pick the network card and <b>Add</b> a found node. Then pick an output and draw strips here, or add many with <b>+ Strips…</b>
+                Start by adding a node: open <b>Network and wiring</b> on the left, pick the network card and <b>Add</b> a found node. Then pick an output and
+                draw strips here, or add many with <b>+ Strips…</b>
               </div>
             )}
             <MapCanvas
@@ -441,7 +450,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
               capacityLeft={capacityLeft}
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
               content={content}
-              contentAlpha={0.45}
+              contentAlpha={0.28}
               floorplan={planImg && draft.floorplan ? { img: planImg, ...draft.floorplan } : null}
               onMeasure={(a, b) => {
                 setMeasured({ a, b });
@@ -549,9 +558,10 @@ function useStoredSet(key: string): [Set<string>, (f: (s: Set<string>) => Set<st
   return [s, update];
 }
 
-function ToolButton({ tool, cur, set, label, k }: { tool: Tool; cur: Tool; set: (t: Tool) => void; label: string; k: string }) {
+function ToolButton({ tool, cur, set, label, k, icon }: { tool: Tool; cur: Tool; set: (t: Tool) => void; label: string; k: string; icon: IconName }) {
   return (
     <button className={cur === tool ? "on" : "ghost"} onClick={() => set(tool)} title={`${label} (${k})`}>
+      <Icon name={icon} size={15} />
       {label}
     </button>
   );
@@ -1248,7 +1258,8 @@ function Help({ draft }: { draft: Project }) {
           <b>Floor plan</b>: put a drawing of the room under the map and measure a wall to give it its real scale.
         </li>
         <li>
-          <b>Rooms and zones</b> (left): one zone per room or area. <b>Network and wiring</b>: pick the network card, see every node that answers on it and add them; <b>+ Node by IP</b> for one that does not answer.
+          <b>Rooms and zones</b> (left): one zone per room or area. <b>Network and wiring</b>: pick the network card, see every node that answers on it and add
+          them; <b>+ Node by IP</b> for one that does not answer.
         </li>
         <li>
           Add the strips: <b>+ Strips…</b> adds a row and patches it over the nodes, or draw one with <b>Strip</b> (<span className="kbd">S</span>) from the

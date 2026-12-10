@@ -3,6 +3,7 @@ import { api, usePoll } from "./api";
 import { CreateWorkspace } from "./create/CreateWorkspace";
 import { HealthPanel } from "./HealthPanel";
 import { useHistory } from "./history";
+import { Icon } from "./icons";
 import { withLayoutOf } from "./library";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
@@ -222,63 +223,74 @@ export function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <span className="brand">Helioma</span>
+        <span className="brand">
+          <span className="brand-mark" />
+          Helioma
+        </span>
         <FileMenu session={session} mapDirty={dirty} onLoaded={sessionLoaded} onError={setError} />
-        <div className="tabs">
-          {(["live", "map", "create", "schedule", "inputs"] as const).map((w) => (
+        <nav className="tabs">
+          {(
+            [
+              ["live", "Live", "live"],
+              ["map", "Map", "map"],
+              ["create", "Scenes", "scenes"],
+              ["schedule", "Modes", "modes"],
+              ["inputs", "Settings", "settings"],
+            ] as const
+          ).map(([w, label, icon]) => (
             <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
-              {
-                {
-                  map: "Map",
-                  create: "Scenes",
-                  schedule: "Modes",
-                  inputs: "Settings",
-                  live: "Live",
-                }[w]
-              }
+              <Icon name={icon} size={15} />
+              {label}
             </button>
           ))}
-        </div>
-        {ws === "map" ? (
-          <>
-            <button className="primary" onClick={() => void save()} disabled={!dirty} title="Ctrl+S">
-              Save
-            </button>
-            <button onClick={() => void revert()} disabled={!dirty} title="Drop the map changes since the last Save">
-              Revert
-            </button>
-            <label className="switch" title="Send map changes to the lights as you make them, before Save">
-              <input type="checkbox" checked={live} onChange={toggleLive} />
-              Preview on lights
-            </label>
-            {dirty && <span className="small warn">{live ? "Map not saved, on the lights" : "Map not saved"}</span>}
-          </>
-        ) : (
-          <>
-            {dirty && (
-              <button className="small warn" onClick={() => setWs("map")} title="The map has changes that are not saved">
-                Map not saved
-              </button>
-            )}
-            {ws !== "live" && (
-              <span className="small muted" title="Scenes, modes and settings save on their own. Ctrl+Z undoes.">
-                {libraryDirty ? "Saving…" : "Saved"}
-              </span>
-            )}
-            {ws !== "live" && (
-              <>
-                <button className="ghost small" onClick={project.undo} disabled={!project.canUndo} title="Undo (Ctrl+Z)">
-                  ↶
-                </button>
-                <button className="ghost small" onClick={project.redo} disabled={!project.canRedo} title="Redo (Ctrl+Y)">
-                  ↷
-                </button>
-              </>
-            )}
-          </>
-        )}
+        </nav>
         <span className="grow" />
-        <span className="chip" onClick={() => setShowHealth(!showHealth)} title="Health">
+        <div className="top-actions">
+          {ws === "map" ? (
+            <>
+              {dirty && <span className="status-pill warn">{live ? "Not saved · on the lights" : "Not saved"}</span>}
+              <label className="switch small" title="Send map changes to the lights as you make them, before Save">
+                <input type="checkbox" checked={live} onChange={toggleLive} />
+                Preview on lights
+              </label>
+              <button className="ghost" onClick={() => void revert()} disabled={!dirty} title="Drop the map changes since the last Save">
+                Revert
+              </button>
+              <button className="primary" onClick={() => void save()} disabled={!dirty} title="Ctrl+S">
+                <Icon name="save" size={14} />
+                Save
+              </button>
+            </>
+          ) : (
+            <>
+              {dirty && (
+                <button className="status-pill warn" onClick={() => setWs("map")} title="The map has changes that are not saved">
+                  Map not saved
+                </button>
+              )}
+              {ws !== "live" && (
+                <>
+                  <span className="status-pill" title="Scenes, modes and settings save on their own. Ctrl+Z undoes.">
+                    {libraryDirty ? (
+                      "Saving…"
+                    ) : (
+                      <>
+                        <Icon name="check" size={12} /> Saved
+                      </>
+                    )}
+                  </span>
+                  <button className="icon-btn" onClick={project.undo} disabled={!project.canUndo} title="Undo (Ctrl+Z)">
+                    <Icon name="undo" />
+                  </button>
+                  <button className="icon-btn" onClick={project.redo} disabled={!project.canRedo} title="Redo (Ctrl+Y)">
+                    <Icon name="redo" />
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+        <button className={`chip health-chip ${showHealth ? "on" : ""}`} onClick={() => setShowHealth(!showHealth)} title="Health">
           {h ? (
             <>
               <Dot ok={problems === 0 && nodesOnline === h.nodes.length} />
@@ -289,7 +301,7 @@ export function App() {
               <Dot ok={offline ? false : null} /> {offline ? "Engine not reachable" : "Connecting…"}
             </>
           )}
-        </span>
+        </button>
       </header>
 
       {askLeave && (
