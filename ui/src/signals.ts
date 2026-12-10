@@ -47,11 +47,57 @@ export function fresh(view: SignalsView | null, name: string): number | null {
   return s.value;
 }
 
-/** Same mapping as Binding::map in engine/src/signals.rs. */
-export function mapBinding(b: Pick<Binding, "in_min" | "in_max" | "out_min" | "out_max">, v: number): number {
+/** Signals that go round in a circle, with their period (same as wrap_of in the engine). */
+export function wrapOf(signal: string): number | null {
+  return signal === "time.hour" ? 24 : null;
+}
+
+/** Same as curve() in engine/src/signals.rs: straight lines between points, ends hold, and the clock wraps round midnight. */
+export function curve(points: [number, number][], v: number, wrap: number | null): number {
+  const mod = (x: number) => (wrap ? ((x % wrap) + wrap) % wrap : x);
+  const pts = points
+    .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
+    .map(([x, y]) => [mod(x), y] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  if (pts.length === 0) return 0;
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const x = mod(v);
+  const lerp = (a: [number, number], b: [number, number], t: number) => (Math.abs(b[0] - a[0]) < 1e-12 ? b[1] : a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]));
+  if (x < first[0] || x >= last[0]) {
+    if (wrap && pts.length > 1) return lerp(last, [first[0] + wrap, first[1]], x < first[0] ? x + wrap : x);
+    return x < first[0] ? first[1] : last[1];
+  }
+  for (let i = 0; i + 1 < pts.length; i++) if (x >= pts[i][0] && x < pts[i + 1][0]) return lerp(pts[i], pts[i + 1], x);
+  return last[1];
+}
+
+/** Same mapping as Binding::map in engine/src/signals.rs (a curve when it has two or more points). */
+export function mapBinding(b: Pick<Binding, "in_min" | "in_max" | "out_min" | "out_max"> & { points?: [number, number][]; signal?: string }, v: number): number {
+  if (b.points && b.points.length >= 2) return curve(b.points, v, wrapOf(b.signal ?? ""));
   const span = b.in_max - b.in_min;
   const k = Math.abs(span) < 1e-12 ? (v >= b.in_max ? 1 : 0) : Math.min(1, Math.max(0, (v - b.in_min) / span));
   return b.out_min + (b.out_max - b.out_min) * k;
+}
+
+/** A first curve from a straight range: for the clock a day shape, otherwise the range's two ends plus a middle point. */
+export function startCurve(b: Pick<Binding, "in_min" | "in_max" | "out_min" | "out_max">, signal: string): [number, number][] {
+  if (signal === "time.hour") {
+    const lo = b.out_min;
+    const hi = b.out_max;
+    return [
+      [6, lo],
+      [12, hi],
+      [18, lo + (hi - lo) * 0.5],
+      [22, lo],
+    ];
+  }
+  const mid = (b.in_min + b.in_max) / 2;
+  return [
+    [b.in_min, b.out_min],
+    [mid, (b.out_min + b.out_max) / 2],
+    [b.in_max, b.out_max],
+  ];
 }
 
 export function age(seconds: number): string {

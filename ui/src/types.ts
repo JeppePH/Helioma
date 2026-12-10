@@ -226,6 +226,8 @@ export interface Follow {
   in_max: number;
   out_min: number;
   out_max: number;
+  /** A curve instead of the straight range: [signal value, output] points (two or more). */
+  points?: [number, number][];
 }
 
 export interface Area {
@@ -356,6 +358,8 @@ export interface Binding {
   in_max: number;
   out_min: number;
   out_max: number;
+  /** A curve instead of the straight range: [signal value, output] points (two or more). */
+  points?: [number, number][];
 }
 
 export interface Instead {

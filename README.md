@@ -167,20 +167,25 @@ pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). P
 Signals are live numbers the light can follow:
 - **Weather** (switch on in Settings; needs the location and internet): `weather.cloud_cover`, `temperature`,
   `precipitation`, `wind_speed`, `humidity`, `code` (WMO), `is_day`, from Open-Meteo every 10 minutes.
-- **Sun height**: `sun.elevation` in degrees, every minute.
-- **Time of day**: `time.hour` (7.5 = 07:30, site time), every minute.
+- **Sun height**: `sun.elevation` in degrees, every 5 seconds.
+- **Time of day**: `time.hour` (7.5 = 07:30, site time), every 5 seconds.
 - **Sensors over MQTT**: set the broker in Settings (stored in settings.json, not the project), then add sensors:
   topic (wildcards `+` and `#`), optional JSON field (`illuminance`, `battery.level`), unit. Each becomes
   `sensor.<id>`. Payloads can be a number, ON/OFF/true/false, or JSON.
 - **HTTP**: `PUT /api/signals/sensor.name` with `{"value": 12}` from any script or Home Assistant automation.
 
-A signal older than 3 hours is ignored. Signals steer the light in three places:
+A signal older than 3 hours is ignored. On the lights, a new reading glides in instead of jumping: weather over about
+2 minutes (it only updates every 10), sensors and HTTP over about 4 seconds; the clock and the sun are already smooth.
+Signals steer the light in three places:
 
 - **Follow…** under a layer in Scenes: any number of the layer (opacity, colour temperature, speed, density, size…) follows
   a signal's range, for example "temperature from 2400 K at sunset to 5000 K with the sun high". Old layer bindings move
-  onto their layer when a project loads.
+  onto their layer when a project loads. **Curve** turns the straight range into points, for a shape through the day:
+  "2200 K at 06:00, 5000 K at 13:00, 2700 K at 20:00, 2000 K at 22:30". Curves on the time of day wrap round midnight.
+  The look **White through the day** starts a scene with this curve.
 - **Master brightness follows** in Settings: a signal's range onto the master brightness (eased over about 1.5 s), for
-  example "more daylight in the room, dimmer LEDs".
+  example "more daylight in the room, dimmer LEDs". Brightness can use a **Curve** too; the preset **Dimmer late in the
+  evening** is full in the day, 60 % at 21:00 and 25 % at night.
 - A mode slot can show **another scene while a signal is above or below a value** ("if cloud cover is above 80 %, show
   Cozy").
 
