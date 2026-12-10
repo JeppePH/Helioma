@@ -60,8 +60,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
   const [view, setView] = useState<"map" | "patch">(() => (localStorage.getItem("mapView") === "patch" ? "patch" : "map"));
   useEffect(() => localStorage.setItem("mapView", view), [view]);
   // Rooms first: zones are how people think about the place; outputs are wiring.
-  const [leftTab, setLeftTab] = useState<"outputs" | "zones">(() => (localStorage.getItem("mapLeftTab") === "outputs" ? "outputs" : "zones"));
-  const [showPlan, setShowPlan] = useState(false);
+  const [leftTab, setLeftTab] = useState<"outputs" | "zones" | "plan">(() => {
+    const t = localStorage.getItem("mapLeftTab");
+    return t === "outputs" || t === "plan" ? t : "zones";
+  });
+  const showPlan = leftTab === "plan";
   const [showHelp, setShowHelp] = useState(() => localStorage.getItem("showMapHelp") !== "0");
   useEffect(() => localStorage.setItem("showMapHelp", showHelp ? "1" : "0"), [showHelp]);
   const [planVersion, setPlanVersion] = useState(() => Date.now());
@@ -171,7 +174,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
       return;
     }
     if (!active) {
-      onError("Add a node first: Network and wiring in the left panel lists the nodes found on the network.");
+      onError("Add a node first: Wiring in the left panel lists the nodes found on the network.");
       return;
     }
     const r = addFixture(draft, {
@@ -252,17 +255,36 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
       <aside className="side">
         <div className="seg-choice side-tabs">
           <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
-            Rooms and zones ({zonesOf(draft).length})
+            Rooms ({zonesOf(draft).length})
           </button>
           <button
             className={leftTab === "outputs" ? "on" : ""}
             onClick={() => setLeftTab("outputs")}
             title="Network card, nodes found on it, and the strips wired to each output"
           >
-            Network and wiring
+            Wiring
+          </button>
+          <button
+            className={leftTab === "plan" ? "on" : ""}
+            onClick={() => setLeftTab("plan")}
+            title="A drawing of the room under the map, with its real scale"
+          >
+            Floor plan
           </button>
         </div>
-        {leftTab === "outputs" ? (
+        {leftTab === "plan" ? (
+          <FloorplanPanel
+            draft={draft}
+            setDraft={setDraft}
+            img={planImg}
+            onUploaded={() => setPlanVersion(Date.now())}
+            measuring={tool === "measure"}
+            setMeasuring={(on) => setTool(on ? "measure" : "select")}
+            measured={measured}
+            onClose={() => setLeftTab("zones")}
+            onError={onError}
+          />
+        ) : leftTab === "outputs" ? (
           <OutputsTree
             draft={draft}
             setDraft={setDraft}
@@ -345,7 +367,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
               <span className="sep" />
               <button
                 className={`icon-btn ${showPlan ? "on" : ""}`}
-                onClick={() => setShowPlan(!showPlan)}
+                onClick={() => setLeftTab(showPlan ? "zones" : "plan")}
                 title="A floor plan picture under the map, with its real scale"
               >
                 <Icon name="image" />
@@ -418,8 +440,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
                   pointerEvents: "none",
                 }}
               >
-                Start by adding a node: open <b>Network and wiring</b> on the left, pick the network card and <b>Add</b> a found node. Then pick an output and
-                draw strips here, or add many with <b>+ Strips…</b>
+                Start by adding a node: open <b>Wiring</b> on the left, pick the network card and <b>Add</b> a found node. Then pick an output and draw strips
+                here, or add many with <b>+ Strips…</b>
               </div>
             )}
             <MapCanvas
@@ -471,21 +493,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
         )}
       </div>
 
-      {(showPlan || selectedMany.length > 1 || selectedFixture || selectedNode || showHelp) && (
+      {(selectedMany.length > 1 || selectedFixture || selectedNode || showHelp) && (
         <aside className="side right">
-          {showPlan && (
-            <FloorplanPanel
-              draft={draft}
-              setDraft={setDraft}
-              img={planImg}
-              onUploaded={() => setPlanVersion(Date.now())}
-              measuring={tool === "measure"}
-              setMeasuring={(on) => setTool(on ? "measure" : "select")}
-              measured={measured}
-              onClose={() => setShowPlan(false)}
-              onError={onError}
-            />
-          )}
           {selectedMany.length > 1 ? (
             <MultiInspector fs={selectedMany} draft={draft} setDraft={setDraft} onSelect={selectFixtures} openDialog={setDialog} />
           ) : selectedFixture ? (
@@ -1217,11 +1226,11 @@ function Help({ draft, onClose }: { draft: Project; onClose: () => void }) {
       </div>
       <ol style={{ paddingLeft: 18, margin: "0 0 12px", lineHeight: 1.7 }}>
         <li>
-          <b>Floor plan</b>: put a drawing of the room under the map and measure a wall to give it its real scale.
+          <b>Floor plan</b> (left): put a drawing of the room under the map and measure a wall to give it its real scale.
         </li>
         <li>
-          <b>Rooms and zones</b> (left): one zone per room or area. <b>Network and wiring</b>: pick the network card, see every node that answers on it and add
-          them; <b>+ Node by IP</b> for one that does not answer.
+          <b>Rooms</b> (left): group the strips by room, so a scene layer can light one room on its own. <b>Wiring</b>: pick the network card, see every node
+          that answers on it and add them; <b>+ Node by IP</b> for one that does not answer.
         </li>
         <li>
           Add the strips: <b>+ Strips…</b> adds a row and patches it over the nodes. Or pick <b>Strip</b>, <b>Matrix</b> or <b>Circle</b> and click twice on the

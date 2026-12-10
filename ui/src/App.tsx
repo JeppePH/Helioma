@@ -353,6 +353,7 @@ export function App() {
             setEditing={setEditing}
             light={light}
             savedProject={saved.project}
+            lightsScene={lightsScene}
             onLight={setLightNow}
             preview={preview}
             signals={signals.data}

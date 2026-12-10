@@ -104,7 +104,12 @@ export function FloorplanPanel({
       <div className="small muted" style={{ margin: "4px 0 8px" }}>
         A drawing or photo of the room under the map, so you place strips where they really are. PNG, JPEG, SVG or WebP.
       </div>
-      <input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])} />
+      <input
+        type="file"
+        style={{ maxWidth: "100%" }}
+        accept="image/png,image/jpeg,image/svg+xml,image/webp"
+        onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])}
+      />
       {fp && (
         <>
           <div className="grid2" style={{ marginTop: 8 }}>

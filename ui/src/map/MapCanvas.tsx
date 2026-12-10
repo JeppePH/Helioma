@@ -417,13 +417,10 @@ export function MapCanvas({
       ctx.drawImage(contentCanvas, s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
       ctx.restore();
     }
-    if (!show) {
-      ctx.strokeStyle = "#262a32";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.strokeRect(s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
-      ctx.setLineDash([]);
-    }
+    // The stage: a thin white line, the same on every tab.
+    ctx.strokeStyle = "rgba(255,255,255,0.4)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(s0[0]) + 0.5, Math.round(s0[1]) + 0.5, Math.round(s1[0] - s0[0]), Math.round(s1[1] - s0[1]));
 
     // Layer areas: all faint, the selected one bright.
     if (layerEdit) {

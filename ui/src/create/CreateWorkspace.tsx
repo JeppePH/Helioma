@@ -21,6 +21,8 @@ interface Props {
   setEditing: (id: string | null) => void;
   light: LightState;
   savedProject: Project;
+  /** The scene the lights show, for the content picture under the LEDs (the same on every tab). */
+  lightsScene?: Scene;
   onLight: (patch: Partial<LightState>) => void;
   preview: PreviewMap | null;
   signals: SignalsView | null;
@@ -146,7 +148,7 @@ export function CreateWorkspace(props: Props) {
           </div>
         </aside>
         <div className="center">
-          <MapCanvas project={savedProject} preview={props.preview} selected={null} look="show" floorplan={plan} />
+          <MapCanvas project={savedProject} preview={props.preview} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />
         </div>
       </div>
     );
@@ -157,6 +159,7 @@ export function CreateWorkspace(props: Props) {
       header={header}
       project={project}
       mapProject={savedProject}
+      lightsScene={props.lightsScene}
       scene={cur}
       setScene={(f, key) =>
         setProject(
@@ -181,6 +184,7 @@ interface EditorProps {
   project: Project;
   /** The deployed project, drawn on the map. */
   mapProject: Project;
+  lightsScene?: Scene;
   scene: Scene;
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
   preview: PreviewMap | null;
@@ -192,7 +196,7 @@ interface EditorProps {
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-function SceneEditor({ header, project, mapProject, scene, setScene, preview, signals, showWhileEditing, setShowWhileEditing }: EditorProps) {
+function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, preview, signals, showWhileEditing, setShowWhileEditing }: EditorProps) {
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Shown top-down like an image editor: last layer on top.
@@ -354,7 +358,7 @@ function SceneEditor({ header, project, mapProject, scene, setScene, preview, si
           selected={null}
           look="show"
           floorplan={plan}
-          contentScene={scene}
+          contentScene={lightsScene}
           layerEdit={{
             layers: scene.layers.filter((l) => l.enabled),
             selected: open,
