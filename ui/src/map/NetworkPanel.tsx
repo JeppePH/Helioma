@@ -3,7 +3,8 @@ import { api, usePoll } from "../api";
 import type { DiscoveredNode, NetInterface, Node, Project, Settings } from "../types";
 import { Dot } from "../ui";
 
-const universes = (u: number[]) => (u.length === 0 ? "no universes" : u.length === 1 ? `universe ${u[0]}` : `universes ${u[0]}-${u[u.length - 1]} (${u.length})`);
+const universes = (u: number[]) =>
+  u.length === 0 ? "no universes" : u.length === 1 ? `universe ${u[0]}` : `universes ${u[0]}-${u[u.length - 1]} (${u.length})`;
 
 function octets(ip: string): number[] {
   return ip.split(".").map(Number);

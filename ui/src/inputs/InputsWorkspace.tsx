@@ -98,8 +98,8 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
         </div>
       </aside>
 
-      <div className="center" style={{ overflow: "auto", padding: 20 }}>
-        <div style={{ maxWidth: 900, display: "grid", gap: 22 }}>
+      <div className="center page">
+        <div className="page-inner">
           <section>
             <h3>Weather</h3>
             <label className="switch">
