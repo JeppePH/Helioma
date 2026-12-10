@@ -466,6 +466,9 @@ async fn new_session_starts_empty_or_keeps_the_map() {
     assert!(!info.changed);
     assert!(shared.saved.lock().unwrap().fixtures.is_empty());
     assert!(shared.floorplan().is_none());
+    let light = shared.light.borrow().clone();
+    assert!(light.scene.layers.is_empty(), "no free look left over");
+    assert_eq!((light.scene_id, light.mode), (None, None));
     assert!(shared.save_session(None).is_err());
     // The old session is still on disk and opens again.
     shared.open_session(file).unwrap();

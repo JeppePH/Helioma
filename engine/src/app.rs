@@ -434,10 +434,22 @@ impl Shared {
             project.floorplan = old.floorplan;
             floorplan = None; // keep the picture
         }
+        // Nothing on the lights either: no scene, no mode, no free look left over from before.
+        let current = self.light.borrow().clone();
+        let light = LightState {
+            on: current.on,
+            brightness: current.brightness,
+            default_fade: current.default_fade,
+            scene: crate::render::Scene::default(),
+            scene_id: None,
+            mode: None,
+            override_until: None,
+            ..current
+        };
         self.replace_session(
             crate::session::Loaded {
                 project,
-                light: None,
+                light: Some(light),
                 floorplan,
             },
             None,

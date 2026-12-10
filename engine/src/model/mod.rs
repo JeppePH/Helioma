@@ -67,6 +67,12 @@ pub struct Floorplan {
     pub h: f32,
     #[serde(default = "half")]
     pub opacity: f32,
+    /// "Lines only": the light background is dropped and the dark lines drawn in this colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_color: Option<[u8; 3]>,
+    /// How dark a pixel must be to count as a line (0..1), for "lines only".
+    #[serde(default = "half")]
+    pub line_threshold: f32,
 }
 
 fn half() -> f32 {
@@ -591,6 +597,20 @@ impl Fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floorplan_lines_only_is_optional_and_round_trips() {
+        let old: Floorplan = serde_json::from_str(r#"{"x":0,"y":0,"w":100,"h":50}"#).unwrap();
+        assert_eq!((old.line_color, old.opacity), (None, 0.5));
+        assert!(!serde_json::to_string(&old).unwrap().contains("line_color"));
+        let fp = Floorplan {
+            line_color: Some([255, 200, 0]),
+            line_threshold: 0.7,
+            ..old
+        };
+        let back: Floorplan = serde_json::from_str(&serde_json::to_string(&fp).unwrap()).unwrap();
+        assert_eq!(back, fp);
+    }
 
     #[test]
     fn positions_along_l_shape() {

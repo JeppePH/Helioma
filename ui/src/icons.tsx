@@ -40,6 +40,10 @@ const PATHS = {
   check: "M20 6L9 17l-5-5",
   pin: "M12 22s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z M12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M21 21l-5-5",
+  grid: "M4 4h16v16H4z M4 9.33h16 M4 14.67h16 M9.33 4v16 M14.67 4v16",
+  help: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3 M12 17h.01",
+  circle: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18",
+  deploy: "M12 19V5 M5 12l7-7 7 7 M5 21h14",
 } as const;
 
 export type IconName = keyof typeof PATHS;

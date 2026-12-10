@@ -86,6 +86,10 @@ export interface Floorplan {
   w: number;
   h: number;
   opacity: number;
+  /** "Lines only": the light background is dropped and the dark lines drawn in this colour (RGB). */
+  line_color?: [number, number, number];
+  /** How dark a pixel must be to count as a line (0..1). */
+  line_threshold?: number;
 }
 
 export interface SavedScene {
@@ -362,7 +366,10 @@ export interface SensorInput {
   unit?: string;
 }
 
-export type BindingTarget = { kind: "brightness" } | { kind: "layer_opacity"; scene: string; layer: string } | { kind: "layer_kelvin"; scene: string; layer: string };
+export type BindingTarget =
+  | { kind: "brightness" }
+  | { kind: "layer_opacity"; scene: string; layer: string }
+  | { kind: "layer_kelvin"; scene: string; layer: string };
 
 export interface Binding {
   id: string;

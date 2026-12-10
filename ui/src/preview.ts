@@ -95,3 +95,19 @@ export function useContent(scene: unknown, enabled: boolean): ContentImage | nul
   }, [body, enabled]);
   return img;
 }
+
+/** "Show content": the generated picture under the LEDs on every map. One setting for all tabs, remembered. */
+export function useShowContent(): [boolean, (on: boolean) => void] {
+  const read = () => localStorage.getItem("showContent") !== "0";
+  const [on, setOn] = useState(read);
+  useEffect(() => {
+    const f = () => setOn(read());
+    window.addEventListener("helioma-show-content", f);
+    return () => window.removeEventListener("helioma-show-content", f);
+  }, []);
+  const set = (v: boolean) => {
+    localStorage.setItem("showContent", v ? "1" : "0");
+    window.dispatchEvent(new Event("helioma-show-content"));
+  };
+  return [on, set];
+}
