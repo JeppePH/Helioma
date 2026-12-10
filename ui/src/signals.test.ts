@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fresh, mapBinding, signalNames } from "./signals";
+import { curve, fresh, mapBinding, signalNames, startCurve } from "./signals";
 import type { Binding, SignalsView } from "./types";
 
 const b: Binding = { id: "b", enabled: true, signal: "sensor.lux", target: { kind: "brightness" }, in_min: 0, in_max: 500, out_min: 1, out_max: 0.2 };
@@ -16,5 +16,15 @@ describe("signals", () => {
     expect(fresh(v, "sensor.lux")).toBe(3);
     expect(fresh({ ...v, now: 100 + 4 * 3600 }, "sensor.lux")).toBeNull();
     expect(signalNames(v, ["door"])).toContain("sensor.door");
+  });
+
+  it("follows curves like the engine, wrapping the clock round midnight", () => {
+    const pts: [number, number][] = [[6, 2200], [12, 5000], [22, 2000]];
+    expect(curve(pts, 9, 24)).toBeCloseTo(3600);
+    expect(curve(pts, 2, 24)).toBeCloseTo(2100);
+    expect(curve(pts, 23, 24)).toBeCloseTo(2025);
+    expect(curve(pts, 2, null)).toBe(2200);
+    expect(mapBinding({ ...b, signal: "time.hour", points: pts }, 2)).toBeCloseTo(2100);
+    expect(startCurve(b, "sensor.lux")).toEqual([[0, 1], [250, 0.6], [500, 0.2]]);
   });
 });

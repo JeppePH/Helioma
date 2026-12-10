@@ -1,4 +1,5 @@
-import { defaultInRange, fresh, mapBinding, signalLabel, signalNames } from "../signals";
+import { CurveEditor } from "../CurveEditor";
+import { defaultInRange, fresh, KNOWN_SIGNALS, mapBinding, signalLabel, signalNames, startCurve } from "../signals";
 import type { Follow, Generator, Layer, SignalsView } from "../types";
 import { NumberInput } from "../ui";
 
@@ -136,6 +137,8 @@ export function FollowEditor({
         const sc = p.scale ?? 1;
         const v = fresh(signals, f.signal);
         const out = v === null ? null : mapBinding(f, v);
+        const curved = (f.points?.length ?? 0) >= 2;
+        const unitIn = KNOWN_SIGNALS.find((k) => k.name === f.signal)?.unit ?? signals?.signals[f.signal]?.unit ?? "";
         return (
           <div key={f.param} className="follow">
             <div className="row" style={{ gap: 4 }}>
@@ -145,7 +148,7 @@ export function FollowEditor({
                 value={f.signal}
                 onChange={(e) => {
                   const [in_min, in_max] = defaultInRange(e.target.value);
-                  set(i, { signal: e.target.value, in_min, in_max });
+                  set(i, { signal: e.target.value, in_min, in_max, points: undefined });
                 }}
               >
                 {names.map((n) => (
@@ -155,10 +158,22 @@ export function FollowEditor({
                 ))}
               </select>
               <span className="grow" />
+              <button
+                className="ghost small"
+                title={curved ? "Back to a straight range" : "Use a curve with several points, e.g. through the day"}
+                onClick={() => set(i, { points: curved ? undefined : startCurve(f, f.signal) })}
+              >
+                {curved ? "Straight" : "Curve"}
+              </button>
               <button className="ghost small" title="Stop following" onClick={() => onChange(list.length > 1 ? list.filter((_, j) => j !== i) : undefined)}>
                 ✕
               </button>
             </div>
+            {curved ? (
+              <div style={{ marginTop: 4 }}>
+                <CurveEditor points={f.points!} signal={f.signal} scale={sc} unitIn={unitIn} unitOut={p.unit} now={v} onChange={(points, key) => set(i, { points }, key && `${key}-${i}`)} />
+              </div>
+            ) : (
             <div className="row small" style={{ gap: 4, flexWrap: "wrap", marginTop: 4 }}>
               from
               <NumberInput value={f.in_min} width={56} onChange={(x) => set(i, { in_min: x }, `fi0-${i}`)} />
@@ -170,6 +185,7 @@ export function FollowEditor({
               <NumberInput value={+(f.out_max * sc).toFixed(2)} width={64} onChange={(x) => set(i, { out_max: x / sc }, `fo1-${i}`)} />
               {p.unit}
             </div>
+            )}
             <div className="small muted" style={{ marginTop: 2 }}>
               {v === null ? "No value yet: the slider setting is used." : `Now ${v} → ${+(out! * sc).toFixed(2)}${p.unit ?? ""}`}
             </div>

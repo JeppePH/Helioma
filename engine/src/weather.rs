@@ -148,7 +148,8 @@ async fn fetch(
     Ok(out)
 }
 
-/// The sun's height above the horizon (degrees) once a minute, as `sun.elevation`.
+/// The time of day (`time.hour`) and the sun's height above the horizon (`sun.elevation`, degrees)
+/// every few seconds, so layers that follow them change smoothly.
 pub async fn run_sun(shared: Arc<Shared>) {
     loop {
         // Time of day as hours (7.5 = 07:30) in the site's time zone, for layers that follow it.
@@ -156,7 +157,7 @@ pub async fn run_sun(shared: Arc<Shared>) {
         set_signal(
             &shared,
             "time.hour",
-            (hours * 100.0).round() / 100.0,
+            (hours * 1000.0).round() / 1000.0,
             "clock",
             Some("h"),
         );
@@ -166,12 +167,12 @@ pub async fn run_sun(shared: Arc<Shared>) {
             set_signal(
                 &shared,
                 "sun.elevation",
-                (e * 10.0).round() / 10.0,
+                (e * 100.0).round() / 100.0,
                 "sun",
                 Some("°"),
             );
         }
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 

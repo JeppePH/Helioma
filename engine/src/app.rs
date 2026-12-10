@@ -19,6 +19,8 @@ use tokio::time::MissedTickBehavior;
 
 /// Copy the output to the preview every this many frames (10 fps at 40 fps).
 const PREVIEW_EVERY: u32 = 4;
+/// How often eased signals are stepped and the shown scene rebuilt while they move.
+const GLIDE_STEP: Duration = Duration::from_millis(100);
 
 /// What the lights show, per fixture, for the UI's map.
 #[derive(Default)]
@@ -520,10 +522,15 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut light_rx = shared.light.subscribe();
     let mut signals_rx = shared.signals.subscribe();
     // The scene on the lights (with bindings applied), and the one it is fading from.
+    // Signals as the lights see them: eased towards each new reading (weather, sensors).
+    let mut glide = crate::signals::Glide::default();
+    glide.step(&signals_rx.borrow_and_update(), 0.0);
+    let mut gliding = false;
+    let mut last_glide = Instant::now();
     let mut shown: Arc<Scene> = Arc::new(shown_scene(
         &light_rx.borrow_and_update(),
         &project,
-        &signals_rx.borrow_and_update(),
+        &glide.smooth,
     ));
     // Brightness factor from bindings, eased so sensor jumps don't flicker.
     let mut bound_gain = 1.0f32;
@@ -545,7 +552,16 @@ pub async fn run_output(shared: Arc<Shared>) {
         let now = Instant::now();
 
         let project_changed = project_rx.has_changed().unwrap_or(false);
-        let signals_changed = signals_rx.has_changed().unwrap_or(false);
+        let mut signals_changed = signals_rx.has_changed().unwrap_or(false);
+        // Step the glide at most 10 times a second; the scene is rebuilt only then.
+        if (signals_changed || gliding) && last_glide.elapsed() >= GLIDE_STEP {
+            let dt = last_glide.elapsed().as_secs_f64().min(1.0);
+            last_glide = now;
+            gliding = glide.step(&signals_rx.borrow_and_update(), dt);
+            signals_changed = true;
+        } else {
+            signals_changed = false;
+        }
         if project_changed || light_rx.has_changed().unwrap_or(false) || signals_changed {
             let next_project = if project_changed {
                 project_rx.borrow().clone()
@@ -553,7 +569,7 @@ pub async fn run_output(shared: Arc<Shared>) {
                 project.clone()
             };
             let light = light_rx.borrow_and_update();
-            let next = shown_scene(&light, &next_project, &signals_rx.borrow_and_update());
+            let next = shown_scene(&light, &next_project, &glide.smooth);
             if next != *shown {
                 // Edits of the scene on the lights apply at once; another scene crossfades in.
                 let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
@@ -598,7 +614,7 @@ pub async fn run_output(shared: Arc<Shared>) {
         let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
         let target = crate::signals::brightness_factor(
             &project.bindings,
-            &shared.signals.borrow(),
+            &glide.smooth,
             chrono::Utc::now().timestamp(),
         );
         bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);

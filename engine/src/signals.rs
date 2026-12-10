@@ -33,6 +33,115 @@ pub fn fresh(signals: &Signals, name: &str, now: i64) -> Option<f64> {
         .map(|s| s.value)
 }
 
+/// Signals that go round in a circle, with their period: the clock (24 h).
+pub fn wrap_of(signal: &str) -> Option<f64> {
+    (signal == "time.hour").then_some(24.0)
+}
+
+/// Piecewise-linear curve through `points` (x, y), in any order. Outside the points the end
+/// values hold; with `wrap` (e.g. 24 h) the last point joins the first across the wrap, so
+/// "22:00 → 2000 K, 06:00 → 2200 K" also covers midnight.
+pub fn curve(points: &[[f64; 2]], v: f64, wrap: Option<f64>) -> f64 {
+    let mut pts: Vec<[f64; 2]> = points
+        .iter()
+        .copied()
+        .filter(|p| p[0].is_finite() && p[1].is_finite())
+        .map(|[x, y]| match wrap {
+            Some(w) => [x.rem_euclid(w), y],
+            None => [x, y],
+        })
+        .collect();
+    if pts.is_empty() {
+        return 0.0;
+    }
+    pts.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let (first, last) = (pts[0], pts[pts.len() - 1]);
+    let v = match wrap {
+        Some(w) => v.rem_euclid(w),
+        None => v,
+    };
+    let lerp = |a: [f64; 2], b: [f64; 2], x: f64| {
+        let span = b[0] - a[0];
+        if span.abs() < 1e-12 {
+            b[1]
+        } else {
+            a[1] + (b[1] - a[1]) * ((x - a[0]) / span)
+        }
+    };
+    if v < first[0] || v >= last[0] {
+        return match wrap {
+            // Between the last point and the first one of the next turn.
+            Some(w) if pts.len() > 1 => {
+                let x = if v < first[0] { v + w } else { v };
+                lerp(last, [first[0] + w, first[1]], x)
+            }
+            _ if v < first[0] => first[1],
+            _ => last[1],
+        };
+    }
+    for pair in pts.windows(2) {
+        if v >= pair[0][0] && v < pair[1][0] {
+            return lerp(pair[0], pair[1], v);
+        }
+    }
+    last[1]
+}
+
+/// Seconds a signal's change takes to show fully on the lights, by source. The clock and the sun
+/// change smoothly already; weather jumps every 10 minutes, so it glides for longest.
+pub fn glide_seconds(source: &str) -> f64 {
+    match source {
+        "clock" | "sun" => 0.0,
+        "weather" => 120.0,
+        _ => 4.0,
+    }
+}
+
+/// Signals as the lights see them: each value eases towards the latest reading instead of
+/// jumping, so a weather update or a noisy sensor never makes a visible step.
+#[derive(Debug, Default, Clone)]
+pub struct Glide {
+    pub smooth: Signals,
+}
+
+impl Glide {
+    /// Move every value `dt` seconds towards `raw`. Returns true while any value is still moving.
+    pub fn step(&mut self, raw: &Signals, dt: f64) -> bool {
+        self.smooth.retain(|k, _| raw.contains_key(k));
+        let mut moving = false;
+        for (name, sig) in raw {
+            let tau = glide_seconds(&sig.source);
+            match self.smooth.get_mut(name) {
+                Some(s) if tau > 0.0 && s.value.is_finite() && sig.value.is_finite() => {
+                    let mut diff = sig.value - s.value;
+                    if let Some(w) = wrap_of(name) {
+                        diff = (diff + w / 2.0).rem_euclid(w) - w / 2.0;
+                    }
+                    // Linear-ish ease: an exponential approach that also finishes.
+                    let k = (dt / tau * 3.0).min(1.0);
+                    let step = diff * k;
+                    if diff.abs() <= 1e-3 * sig.value.abs().max(1.0) || step.abs() >= diff.abs() {
+                        s.value = sig.value;
+                    } else {
+                        s.value += step;
+                        if let Some(w) = wrap_of(name) {
+                            s.value = s.value.rem_euclid(w);
+                        }
+                        moving = true;
+                    }
+                    s.updated = sig.updated;
+                    s.source.clone_from(&sig.source);
+                    s.unit.clone_from(&sig.unit);
+                }
+                _ => {
+                    self.smooth.insert(name.clone(), sig.clone());
+                }
+            }
+        }
+        moving
+    }
+}
+
 /// A sensor read from MQTT.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SensorInput {
@@ -100,6 +209,10 @@ pub struct Binding {
     pub in_max: f64,
     pub out_min: f64,
     pub out_max: f64,
+    /// A day curve instead of the straight range: points (signal value, output). Two or more
+    /// points replace `in_*`/`out_*`. Points on `time.hour` wrap round midnight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
 }
 
 fn yes() -> bool {
@@ -108,6 +221,9 @@ fn yes() -> bool {
 
 impl Binding {
     pub fn map(&self, v: f64) -> f64 {
+        if self.points.len() >= 2 {
+            return curve(&self.points, v, wrap_of(&self.signal));
+        }
         let span = self.in_max - self.in_min;
         let k = if span.abs() < 1e-12 {
             if v >= self.in_max {
@@ -189,6 +305,9 @@ pub struct Follow {
     pub in_max: f64,
     pub out_min: f64,
     pub out_max: f64,
+    /// A curve instead of the straight range; see [`Binding::points`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
 }
 
 impl Follow {
@@ -202,6 +321,7 @@ impl Follow {
             in_max: self.in_max,
             out_min: self.out_min,
             out_max: self.out_max,
+            points: self.points.clone(),
         };
         b.output(signals, now)
     }
@@ -276,6 +396,7 @@ pub fn migrate_layer_bindings(project: &mut crate::model::Project) {
                 in_max: b.in_max,
                 out_min: b.out_min,
                 out_max: b.out_max,
+                points: b.points.clone(),
             });
         }
     }
@@ -339,6 +460,7 @@ mod tests {
             in_max: range.1,
             out_min: range.2,
             out_max: range.3,
+            points: vec![],
         }
     }
 
@@ -404,6 +526,7 @@ mod tests {
                         in_max: 100.0,
                         out_min: 0.0,
                         out_max: 0.4,
+                        points: vec![],
                     },
                     Follow {
                         param: "opacity".into(),
@@ -412,6 +535,7 @@ mod tests {
                         in_max: 100.0,
                         out_min: 1.0,
                         out_max: 0.5,
+                        points: vec![],
                     },
                 ],
                 ..Layer::default()
@@ -469,5 +593,94 @@ mod tests {
         s.insert("weather.cloud_cover".into(), sig(95.0, 0));
         assert!(i.holds(&s, 0));
         assert!(!i.holds(&s, STALE_AFTER_S + 1));
+    }
+
+    #[test]
+    fn curves_interpolate_and_hold_their_ends() {
+        let pts = [[10.0, 100.0], [0.0, 0.0], [20.0, 50.0]];
+        assert_eq!(curve(&pts, -5.0, None), 0.0);
+        assert_eq!(curve(&pts, 5.0, None), 50.0);
+        assert_eq!(curve(&pts, 15.0, None), 75.0);
+        assert_eq!(curve(&pts, 99.0, None), 50.0);
+    }
+
+    #[test]
+    fn clock_curves_wrap_round_midnight() {
+        // 22:00 → 2000 K, 06:00 → 2200 K, 12:00 → 5000 K.
+        let pts = [[6.0, 2200.0], [12.0, 5000.0], [22.0, 2000.0]];
+        let at = |h| curve(&pts, h, Some(24.0));
+        assert_eq!(at(9.0), 3600.0);
+        assert!((at(2.0) - 2100.0).abs() < 1e-9);
+        assert!((at(23.0) - 2025.0).abs() < 1e-9);
+        assert_eq!(at(22.0), 2000.0);
+        assert_eq!(at(6.0), 2200.0);
+        // A follow on time.hour with points uses the curve.
+        let f = Follow {
+            param: "kelvin".into(),
+            signal: "time.hour".into(),
+            in_min: 0.0,
+            in_max: 1.0,
+            out_min: 0.0,
+            out_max: 1.0,
+            points: pts.to_vec(),
+        };
+        let mut s = Signals::new();
+        s.insert("time.hour".into(), sig(2.0, 0));
+        assert!((f.value(&s, 0).unwrap() - 2100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn weather_glides_and_clock_snaps() {
+        let mut raw = Signals::new();
+        raw.insert(
+            "weather.cloud_cover".into(),
+            Signal {
+                source: "weather".into(),
+                ..sig(0.0, 0)
+            },
+        );
+        raw.insert(
+            "time.hour".into(),
+            Signal {
+                source: "clock".into(),
+                ..sig(23.9, 0)
+            },
+        );
+        let mut g = Glide::default();
+        assert!(!g.step(&raw, 0.1));
+        raw.get_mut("weather.cloud_cover").unwrap().value = 100.0;
+        raw.get_mut("time.hour").unwrap().value = 0.1;
+        assert!(g.step(&raw, 1.0));
+        let c = g.smooth["weather.cloud_cover"].value;
+        assert!(c > 0.0 && c < 10.0, "{c}");
+        assert_eq!(g.smooth["time.hour"].value, 0.1);
+        let mut t = 0.0;
+        while g.step(&raw, 0.1) {
+            t += 0.1;
+            assert!(t < 600.0);
+        }
+        assert_eq!(g.smooth["weather.cloud_cover"].value, 100.0);
+        // A signal that is gone is gone at once.
+        raw.remove("weather.cloud_cover");
+        g.step(&raw, 0.1);
+        assert!(!g.smooth.contains_key("weather.cloud_cover"));
+    }
+
+    #[test]
+    fn sensor_glide_takes_the_short_way_round_the_clock() {
+        let mut raw = Signals::new();
+        raw.insert(
+            "time.hour".into(),
+            Signal {
+                source: "http".into(),
+                ..sig(23.0, 0)
+            },
+        );
+        let mut g = Glide::default();
+        g.step(&raw, 0.1);
+        raw.get_mut("time.hour").unwrap().value = 1.0;
+        g.step(&raw, 0.5);
+        let v = g.smooth["time.hour"].value;
+        assert!(!(1.0..=23.0).contains(&v), "{v}");
     }
 }

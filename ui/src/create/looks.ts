@@ -25,6 +25,35 @@ export const LOOKS: { name: string; scene: Scene }[] = [
     scene: { layers: [layer("Daylight", { kind: "kelvin", kelvin: 5000 })] },
   },
   {
+    // Colour temperature follows the clock: warm at night, cool white at midday.
+    name: "White through the day",
+    scene: {
+      layers: [
+        {
+          ...layer("White through the day", { kind: "kelvin", kelvin: 2700 }),
+          follow: [
+            {
+              param: "kelvin",
+              signal: "time.hour",
+              in_min: 6,
+              in_max: 22,
+              out_min: 2200,
+              out_max: 5000,
+              points: [
+                [6, 2200],
+                [9, 4000],
+                [13, 5000],
+                [17, 4000],
+                [20, 2700],
+                [22.5, 2000],
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     name: "Candle",
     scene: {
       layers: [
