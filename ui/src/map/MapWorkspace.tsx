@@ -430,22 +430,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           />
         ) : (
           <>
-            {draft.nodes.length === 0 && (
-              <div
-                className="empty"
-                style={{
-                  position: "absolute",
-                  top: "40%",
-                  left: 0,
-                  right: 0,
-                  zIndex: 1,
-                  pointerEvents: "none",
-                }}
-              >
-                Start by adding a node: open <b>Wiring</b> on the left, pick the network card and <b>Add</b> a found node. Then pick an output and draw strips
-                here, or add many with <b>+ Strips…</b>
-              </div>
-            )}
             <MapCanvas
               project={draft}
               preview={preview}
@@ -456,7 +440,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
               locked={locked}
               colors={colors}
               tool={tool}
-              options={opts}
+              options={{ ...opts, stripPixels: capacityLeft !== undefined && capacityLeft > 0 ? capacityLeft : undefined }}
               onCreate={create}
               onToolDone={() => setTool("select")}
               fitSignal={fit}
@@ -509,7 +493,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
               onClose={() => selectFixtures([])}
               onSelect={(id) => selectFixtures([id])}
               openDialog={setDialog}
-              onDensity={(ledsPerM) => setOpts((o) => ({ ...o, ledsPerM }))}
             />
           ) : selectedNode ? (
             <NodeInspector
@@ -760,7 +743,6 @@ function FixtureInspector({
   onClose,
   onSelect,
   openDialog,
-  onDensity,
 }: {
   f: Fixture;
   draft: Project;
@@ -769,8 +751,6 @@ function FixtureInspector({
   onClose: () => void;
   onSelect: (id: string) => void;
   openDialog: (d: Dialog) => void;
-  /** LEDs per metre the user set on a strip: new strips start with it. */
-  onDensity: (ledsPerM: number) => void;
 }) {
   const shape: Shape = f.shape ?? { kind: "polyline" };
   const set = (c: Partial<Fixture>, key?: string) => setDraft((p) => updateFixture(p, f.id, c), key);
@@ -818,27 +798,12 @@ function FixtureInspector({
             </span>
           ) : (
             <div className="row">
-              <NumberInput
-                value={f.pixel_count}
-                min={1}
-                width={72}
-                onChange={(v) => {
-                  set({ pixel_count: Math.round(v) }, `px-${f.id}`);
-                  if (shape.kind === "polyline" && len > 0) onDensity(Math.round((v / len) * 100));
-                }}
-              />
+              <NumberInput value={f.pixel_count} min={1} width={72} onChange={(v) => set({ pixel_count: Math.round(v) }, `px-${f.id}`)} />
               {shape.kind === "polyline" && len > 0 && (
                 <>
-                  <NumberInput
-                    value={Math.round((f.pixel_count / len) * 100)}
-                    min={1}
-                    width={56}
-                    onChange={(d) => {
-                      set({ pixel_count: Math.max(1, Math.round((len / 100) * d)) }, `px-${f.id}`);
-                      onDensity(Math.round(d));
-                    }}
-                  />
-                  <span className="small muted">/m</span>
+                  <span className="small muted" title="Pixels divided by the strip's length on the map">
+                    {((f.pixel_count / len) * 100).toFixed(0)} per m
+                  </span>
                 </>
               )}
             </div>
@@ -1278,7 +1243,7 @@ function Help({ draft, onClose }: { draft: Project; onClose: () => void }) {
         </li>
         <li>
           Add the strips: <b>+ Strips…</b> adds a row and patches it over the nodes. Or pick <b>Strip</b>, <b>Matrix</b> or <b>Circle</b> and click twice on the
-          map (a strip from its data end). Then set its pixels and length on the right.
+          map (a strip from its data end). A new strip gets the pixels still free on its output; change them on the right.
         </li>
         <li>
           <b>Walk the strips</b>: each strip lights white on the real LEDs in turn; draw where you see it on the plan.

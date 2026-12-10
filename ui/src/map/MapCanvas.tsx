@@ -21,6 +21,8 @@ export type Tool = "select" | "strip" | "matrix" | "ring" | "measure";
 
 export interface ToolOptions {
   ledsPerM: number;
+  /** Pixels a new strip gets: what is still free on the output it goes to. Else from ledsPerM. */
+  stripPixels?: number;
   matrix: {
     cols: number;
     rows: number;
@@ -257,7 +259,11 @@ export function MapCanvas({
     if (tool === "strip") {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (len < 1) return null;
-      return { points: [a, b], pixel_count: Math.max(1, Math.round((len / 100) * options.ledsPerM)), shape: { kind: "polyline" } };
+      return {
+        points: [a, b],
+        pixel_count: options.stripPixels ?? Math.max(1, Math.round((len / 100) * options.ledsPerM)),
+        shape: { kind: "polyline" },
+      };
     }
     if (tool === "matrix") {
       const [w, h] = [Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])];
@@ -660,11 +666,17 @@ export function MapCanvas({
       const over = capacityLeft !== undefined && n > capacityLeft;
       const size =
         d.shape.kind === "polyline"
-          ? `${(stripLength(d.points) / 100).toFixed(2)} m`
+          ? `${(stripLength(d.points) / 100).toFixed(2)} m · ${((n / Math.max(1, stripLength(d.points))) * 100).toFixed(0)} per m`
           : d.shape.kind === "matrix"
             ? `${d.shape.cols} × ${d.shape.rows}`
             : `⌀ ${((d.shape.radius * 2) / 100).toFixed(2)} m`;
-      label(ctx, `${size} · ${n} px` + (over ? ` · ${n - capacityLeft} px too many for this output` : ""), b[0] + 12, b[1] + 18, over ? "#ff6b6b" : undefined);
+      label(
+        ctx,
+        d.shape.kind === "polyline" ? `${n} px · ${size}` : `${size} · ${n} px` + (over ? ` · ${n - capacityLeft} px too many for this output` : ""),
+        b[0] + 12,
+        b[1] + 18,
+        over ? "#ff6b6b" : undefined,
+      );
     }
     // Measure: a line from the first click to the cursor, with its length.
     if (tool === "measure" && draft.length === 1 && cursor) {
