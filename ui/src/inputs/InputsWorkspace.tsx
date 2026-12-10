@@ -16,6 +16,8 @@ interface Props {
   health: Health | null;
   /** Put a backup on the lights and in the editor (saved at once). */
   onRestore: (p: Project) => void;
+  /** "inputs": weather, MQTT and Home Assistant, sensors, brightness follows. "system": power and output, remote access, backups. */
+  page: "inputs" | "system";
 }
 
 const PRESETS: {
@@ -76,7 +78,7 @@ const PRESETS: {
  * follows, power and output, who may open Helioma from other computers, and backups. Layers
  * follow signals in the scene editor; this page only connects them.
  */
-export function SettingsWorkspace({ project, setProject, signals, onError, health, onRestore }: Props) {
+export function SettingsWorkspace({ project, setProject, signals, onError, health, onRestore, page }: Props) {
   const sensors = project.sensors ?? [];
   const bindings = project.bindings ?? [];
   const names = signalNames(
@@ -85,6 +87,19 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
   );
   const setBindings = (f: (b: Binding[]) => Binding[], key?: string) => setProject((p) => ({ ...p, bindings: f(p.bindings ?? []) }), key);
   const setSensors = (f: (s: SensorInput[]) => SensorInput[], key?: string) => setProject((p) => ({ ...p, sensors: f(p.sensors ?? []) }), key);
+
+  if (page === "system")
+    return (
+      <div className="workspace">
+        <div className="center page">
+          <div className="page-inner">
+            <OutputSection project={project} setProject={setProject} health={health} />
+            <RemoteSection onError={onError} />
+            <BackupsSection onRestore={onRestore} onError={onError} />
+          </div>
+        </div>
+      </div>
+    );
 
   return (
     <div className="workspace">
@@ -279,10 +294,6 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
               ),
             )}
           </section>
-
-          <OutputSection project={project} setProject={setProject} health={health} />
-          <RemoteSection onError={onError} />
-          <BackupsSection onRestore={onRestore} onError={onError} />
         </div>
       </div>
     </div>
@@ -309,7 +320,7 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
         </label>
       </div>
       <div className="small muted" style={{ marginTop: 6 }}>
-        Set each node's power supply (amps) in Map, on the node. Helioma dims a node's frame when its strips would draw more. Drawing now: about{" "}
+        Set each node's power supply (amps) in Mapping, on the node. Helioma dims a node's frame when its strips would draw more. Drawing now: about{" "}
         {total.toFixed(1)} A in all.
       </div>
     </section>
@@ -401,7 +412,7 @@ function BackupsSection({ onRestore, onError }: { onRestore: (p: Project) => voi
         </button>
       </div>
       <div className="small muted" style={{ margin: "4px 0 8px" }}>
-        Helioma keeps a copy of the project from before each map Save, and every 30 minutes while scenes and modes change (the last 20).
+        Helioma keeps a copy of the project every 30 minutes while it changes (the last 20).
       </div>
       {open &&
         names.map((n) => (
@@ -602,30 +613,40 @@ function BindingRow({
       </div>
       {curved ? (
         <div style={{ marginTop: 6 }}>
-          <CurveEditor points={b.points!} signal={b.signal} scale={k} unitIn={unitIn} unitOut={unitOut} now={v} onChange={(points, key) => onChange({ ...b, points }, key)} />
-          <div className={out === null ? "small muted" : "small"}>{out === null ? "no signal: no effect" : `now ${round(v!)} ${unitIn} → ${Math.round(out * k)} ${unitOut}`}</div>
+          <CurveEditor
+            points={b.points!}
+            signal={b.signal}
+            scale={k}
+            unitIn={unitIn}
+            unitOut={unitOut}
+            now={v}
+            onChange={(points, key) => onChange({ ...b, points }, key)}
+          />
+          <div className={out === null ? "small muted" : "small"}>
+            {out === null ? "no signal: no effect" : `now ${round(v!)} ${unitIn} → ${Math.round(out * k)} ${unitOut}`}
+          </div>
         </div>
       ) : (
-      <div className="row small" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-        <span className="muted">At</span>
-        <NumberInput value={b.in_min} width={64} onChange={(x) => onChange({ ...b, in_min: x }, "in_min")} />
-        {unitIn}
-        <span className="muted">→</span>
-        <NumberInput value={Math.round(b.out_min * k)} width={64} onChange={(x) => onChange({ ...b, out_min: x / k }, "out_min")} />
-        {unitOut}
-        <span className="muted" style={{ marginLeft: 10 }}>
-          at
-        </span>
-        <NumberInput value={b.in_max} width={64} onChange={(x) => onChange({ ...b, in_max: x }, "in_max")} />
-        {unitIn}
-        <span className="muted">→</span>
-        <NumberInput value={Math.round(b.out_max * k)} width={64} onChange={(x) => onChange({ ...b, out_max: x / k }, "out_max")} />
-        {unitOut}
-        <span className="grow" />
-        <span className={out === null ? "muted" : ""}>
-          {out === null ? "no signal: no effect" : `now ${round(v!)} ${unitIn} → ${Math.round(out * k)} ${unitOut}`}
-        </span>
-      </div>
+        <div className="row small" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+          <span className="muted">At</span>
+          <NumberInput value={b.in_min} width={64} onChange={(x) => onChange({ ...b, in_min: x }, "in_min")} />
+          {unitIn}
+          <span className="muted">→</span>
+          <NumberInput value={Math.round(b.out_min * k)} width={64} onChange={(x) => onChange({ ...b, out_min: x / k }, "out_min")} />
+          {unitOut}
+          <span className="muted" style={{ marginLeft: 10 }}>
+            at
+          </span>
+          <NumberInput value={b.in_max} width={64} onChange={(x) => onChange({ ...b, in_max: x }, "in_max")} />
+          {unitIn}
+          <span className="muted">→</span>
+          <NumberInput value={Math.round(b.out_max * k)} width={64} onChange={(x) => onChange({ ...b, out_max: x / k }, "out_max")} />
+          {unitOut}
+          <span className="grow" />
+          <span className={out === null ? "muted" : ""}>
+            {out === null ? "no signal: no effect" : `now ${round(v!)} ${unitIn} → ${Math.round(out * k)} ${unitOut}`}
+          </span>
+        </div>
       )}
     </div>
   );

@@ -4,7 +4,6 @@ import { CreateWorkspace } from "./create/CreateWorkspace";
 import { HealthPanel } from "./HealthPanel";
 import { useHistory } from "./history";
 import { Icon } from "./icons";
-import { withLayoutOf } from "./library";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
 import { usePreview } from "./preview";
@@ -14,7 +13,7 @@ import { FileMenu, useSession, useSessionTitle } from "./session";
 import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
-type Workspace = "map" | "create" | "schedule" | "inputs" | "live";
+type Workspace = "map" | "create" | "schedule" | "inputs" | "live" | "system";
 
 interface Check {
   errors: string[];
@@ -41,14 +40,11 @@ export function App() {
   const signals = usePoll<SignalsView>("/api/signals", 3000);
   // The scene open in Create (and drawn under the LEDs on the map).
   const [editing, setEditing] = useState<string | null>(() => localStorage.getItem("editingScene"));
-  // "Preview on lights": map edits go to the lights at once, before Save.
-  const [live, setLive] = useState(() => localStorage.getItem("liveEdit") === "1");
   const [libError, setLibError] = useState<string | null>(null);
   const [ws, setWs] = useState<Workspace>(() => (localStorage.getItem("workspace") as Workspace) || "map");
   const [check, setCheck] = useState<Check>({ errors: [], warnings: [] });
   const [error, setError] = useState<string | null>(null);
   const [showHealth, setShowHealth] = useState(false);
-  const [askLeave, setAskLeave] = useState(false);
   const health = usePoll<Health>("/api/health", 1000);
   const preview = usePreview(true);
   const session = useSession();
@@ -56,7 +52,6 @@ export function App() {
   // Bumped when another session is opened, so every workspace starts fresh.
   const [generation, setGeneration] = useState(0);
 
-  useEffect(() => localStorage.setItem("liveEdit", live ? "1" : "0"), [live]);
   useEffect(() => localStorage.setItem("workspace", ws), [ws]);
   useEffect(() => localStorage.setItem("editingScene", editing ?? ""), [editing]);
 
@@ -77,7 +72,6 @@ export function App() {
   /** Another session is now the running one: load it into the editor. */
   const sessionLoaded = () =>
     void loadSaved().then(() => {
-      setAskLeave(false);
       lightPoll.reload();
       schedule.reload();
       signals.reload();
@@ -85,25 +79,16 @@ export function App() {
     });
 
   const projectDirty = saved !== null && !same(project.value, saved.project);
-  // Scenes, modes and settings save on their own; only the layout waits for Save.
-  const libraryNow = saved ? withLayoutOf(saved.project, project.value) : null;
-  const libraryDirty = saved !== null && libraryNow !== null && !same(libraryNow, saved.project);
-  const dirty = saved !== null && !same(withLayoutOf(project.value, saved.project), saved.project);
+  // Everything saves on its own: mapping, scenes, modes and settings. Undo takes a change back.
   const scenes = project.value.scenes ?? [];
   const editingScene = scenes.find((s) => s.id === editing) ?? null;
-  // Under the LEDs: the scene open in Create, else what the lights show.
-  const shownScene = editingScene ?? (light ? ((saved?.project.scenes ?? []).find((s) => s.id === light.scene_id) ?? light.scene) : { layers: [] });
+  // The scene the lights show now (for the content picture under the LEDs).
+  const lightsScene = light ? ((saved?.project.scenes ?? []).find((s) => s.id === light.scene_id) ?? light.scene) : undefined;
 
-  // What the lights run now: the draft in live mode, else the saved project.
-  const onLights = live ? project.value : saved?.project;
-  const pending = useMemo(() => {
-    const out = new Set<string>();
-    const liveById = new Map((onLights?.fixtures ?? []).map((f) => [f.id, JSON.stringify(f)]));
-    for (const f of project.value.fixtures) if (liveById.get(f.id) !== JSON.stringify(f)) out.add(f.id);
-    return out;
-  }, [project.value, onLights]);
+  // Placed strips are on the lights straight away (a moment after the last change), so nothing is drawn inactive.
+  const pending = useMemo(() => new Set<string>(), []);
 
-  // Check the draft, and in live mode send it, shortly after each change.
+  // Check the draft shortly after each change.
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!saved) return;
@@ -113,28 +98,26 @@ export function App() {
         .post<Check>("/api/project/check", project.value)
         .then(setCheck)
         .catch(() => undefined);
-      if (live && projectDirty) api.put("/api/project?save=false", project.value).catch((e: unknown) => setError(message(e)));
     }, 80);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.value, live]);
+  }, [project.value]);
 
-  // Scenes, modes and settings save on their own, shortly after the last change.
+  // Every change goes to the lights and is saved right after the edit (typing a pixel count shows on the LEDs as you type).
   useEffect(() => {
-    if (!saved || !libraryDirty || !libraryNow) return;
+    if (!saved || !projectDirty) return;
+    const now = project.value;
     const t = window.setTimeout(() => {
       api
-        .put("/api/project?backup=false", libraryNow)
+        .put("/api/project?backup=false", now)
         .then(() => {
-          setSaved({ project: libraryNow });
+          setSaved({ project: now });
           setLibError(null);
-          // With Preview on lights, the lights keep showing the unsaved layout.
-          if (live && dirty) return api.put("/api/project?save=false", project.value);
         })
         .catch((e: unknown) => setLibError(message(e)));
-    }, 500);
+    }, 120);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.value, saved, libraryDirty]);
+  }, [project.value, saved, projectDirty]);
 
   // Editing a scene shows it on the lights, once the edit is saved (a manual change: a running
   // mode pauses for the hold time). Can be switched off in the scene editor.
@@ -152,32 +135,18 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingScene, saved, showWhileEditing]);
 
+  /** Save now instead of after the short wait (Ctrl+S). */
   const save = useCallback(async () => {
-    if (!saved) return;
+    if (!saved || !projectDirty) return;
     try {
-      if (projectDirty || live) await api.put("/api/project", project.value);
+      await api.put("/api/project?backup=false", project.value);
       setLibError(null);
       setSaved({ project: project.value });
-      setError(null);
-      setAskLeave(false);
       session.reload();
     } catch (e) {
-      setError(message(e));
+      setLibError(message(e));
     }
-  }, [saved, projectDirty, live, project.value]);
-
-  /** Drop unsaved map changes; scenes and modes are kept (they are saved already). */
-  const revert = async () => {
-    if (!saved) return;
-    project.set(withLayoutOf(saved.project, project.value));
-    setAskLeave(false);
-    await api.post("/api/project/revert", {}).catch(() => undefined);
-  };
-
-  const toggleLive = () => {
-    if (live && dirty) setAskLeave(true);
-    else setLive(!live);
-  };
+  }, [saved, projectDirty, project.value]);
 
   /** Change the lights now (on/off, brightness, scene, mode, resume). */
   function setLightNow(patch: Partial<LightState> & { resume?: boolean; fade?: number }) {
@@ -227,58 +196,45 @@ export function App() {
           <span className="brand-mark" />
           Helioma
         </span>
-        <FileMenu session={session} mapDirty={dirty} onLoaded={sessionLoaded} onError={setError} />
-        <nav className="tabs">
-          {(
+        <FileMenu session={session} mapDirty={projectDirty} onLoaded={sessionLoaded} onError={setError} />
+        {(
+          [
             [
-              ["live", "Live", "live"],
-              ["map", "Map", "map"],
+              ["map", "Mapping", "map"],
               ["create", "Scenes", "scenes"],
+              ["live", "Live", "live"],
+            ],
+            [
               ["schedule", "Modes", "modes"],
-              ["inputs", "Settings", "settings"],
-            ] as const
-          ).map(([w, label, icon]) => (
-            <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
-              <Icon name={icon} size={15} />
-              {label}
-            </button>
-          ))}
-        </nav>
+              ["inputs", "Inputs", "sun"],
+            ],
+          ] as const
+        ).map((group, gi) => (
+          // Setting up and running the lights first; what drives them over the day in a group of its own.
+          <nav key={gi} className="tabs">
+            {group.map(([w, label, icon]) => (
+              <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
+                <Icon name={icon} size={15} />
+                {label}
+              </button>
+            ))}
+          </nav>
+        ))}
         <span className="grow" />
         <div className="top-actions">
-          {ws === "map" ? (
+          {ws !== "live" && (
             <>
-              {dirty && <span className="status-pill warn">{live ? "Not saved · on the lights" : "Not saved"}</span>}
-              <label className="switch small" title="Send map changes to the lights as you make them, before Save">
-                <input type="checkbox" checked={live} onChange={toggleLive} />
-                Preview on lights
-              </label>
-              <button className="ghost" onClick={() => void revert()} disabled={!dirty} title="Drop the map changes since the last Save">
-                Revert
-              </button>
-              <button className="primary" onClick={() => void save()} disabled={!dirty} title="Ctrl+S">
-                <Icon name="save" size={14} />
-                Save
-              </button>
-            </>
-          ) : (
-            <>
-              {dirty && (
-                <button className="status-pill warn" onClick={() => setWs("map")} title="The map has changes that are not saved">
-                  Map not saved
-                </button>
-              )}
-              {ws !== "live" && (
+              <span className="status-pill" title="Everything saves and reaches the lights on its own. Ctrl+Z undoes.">
+                {projectDirty ? (
+                  "Saving…"
+                ) : (
+                  <>
+                    <Icon name="check" size={12} /> Saved
+                  </>
+                )}
+              </span>
+              {ws !== "map" && (
                 <>
-                  <span className="status-pill" title="Scenes, modes and settings save on their own. Ctrl+Z undoes.">
-                    {libraryDirty ? (
-                      "Saving…"
-                    ) : (
-                      <>
-                        <Icon name="check" size={12} /> Saved
-                      </>
-                    )}
-                  </span>
                   <button className="icon-btn" onClick={project.undo} disabled={!project.canUndo} title="Undo (Ctrl+Z)">
                     <Icon name="undo" />
                   </button>
@@ -302,23 +258,19 @@ export function App() {
             </>
           )}
         </button>
+        <button
+          className={`settings-tab ${ws === "system" ? "active" : ""}`}
+          onClick={() => setWs("system")}
+          title="System: power and output, remote access, backups"
+        >
+          <Icon name="settings" size={15} />
+          System
+        </button>
       </header>
 
-      {askLeave && (
-        <div className="banner warn">
-          Stop previewing with unsaved map changes?
-          <button className="primary" onClick={() => void save().then(() => setLive(false))}>
-            Save
-          </button>
-          <button onClick={() => void revert().then(() => setLive(false))}>Revert</button>
-          <button className="ghost" onClick={() => setAskLeave(false)}>
-            Keep previewing
-          </button>
-        </div>
-      )}
       {h?.project_error && (
         <div className="banner bad">
-          Could not load {h.project_path}: {h.project_error}. Running an empty project; Save keeps the broken file as .json.bad.
+          Could not load {h.project_path}: {h.project_error}. Running an empty project; saving keeps the broken file as .json.bad.
         </div>
       )}
       {error && (
@@ -331,13 +283,13 @@ export function App() {
       )}
       {libError && (
         <div className="banner bad">
-          Could not save scenes and modes: {libError}
+          Could not save: {libError}
           <button className="ghost" onClick={() => setLibError(null)}>
             ✕
           </button>
         </div>
       )}
-      {check.errors.length > 0 && <div className="banner bad">Can't save yet: {check.errors.join(" · ")}</div>}
+      {check.errors.length > 0 && <div className="banner bad">Not on the lights yet: {check.errors.join(" · ")}</div>}
       {check.warnings.length > 0 && ws === "map" && <div className="banner warn">{check.warnings.join(" · ")}</div>}
 
       <div key={generation} style={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
@@ -353,7 +305,7 @@ export function App() {
             pending={pending}
             health={h}
             onError={setError}
-            scene={shownScene}
+            contentScene={lightsScene}
           />
         )}
         {saved && light && ws === "create" && (
@@ -364,6 +316,7 @@ export function App() {
             setEditing={setEditing}
             light={light}
             savedProject={saved.project}
+            lightsScene={lightsScene}
             onLight={setLightNow}
             preview={preview}
             signals={signals.data}
@@ -379,12 +332,14 @@ export function App() {
             light={light}
             schedule={schedule.data}
             onLight={setLightNow}
-            dirty={libraryDirty}
+            dirty={projectDirty}
             signals={signals.data}
           />
         )}
-        {saved && light && ws === "inputs" && (
+        {saved && light && (ws === "inputs" || ws === "system") && (
           <SettingsWorkspace
+            key={ws}
+            page={ws}
             project={project.value}
             setProject={project.set}
             signals={signals.data}
@@ -403,7 +358,15 @@ export function App() {
           />
         )}
         {saved && light && ws === "live" && (
-          <LiveWorkspace project={saved.project} light={light} onLight={setLightNow} preview={preview} health={h} schedule={schedule.data} />
+          <LiveWorkspace
+            contentScene={lightsScene}
+            project={saved.project}
+            light={light}
+            onLight={setLightNow}
+            preview={preview}
+            health={h}
+            schedule={schedule.data}
+          />
         )}
         {showHealth && (
           <div className="drawer">

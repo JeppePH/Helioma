@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { pixelPositions, type Pt } from "../geometry";
-import type { ContentImage, PreviewMap } from "../preview";
+import { useContent, useShowContent, type PreviewMap } from "../preview";
+import { Icon } from "../icons";
+import type { PlanUnderlay } from "./Plan";
 import {
   areaCorners,
   bounds,
@@ -19,6 +21,8 @@ export type Tool = "select" | "strip" | "matrix" | "ring" | "measure";
 
 export interface ToolOptions {
   ledsPerM: number;
+  /** Pixels a new strip gets: what is still free on the output it goes to. Else from ledsPerM. */
+  stripPixels?: number;
   matrix: {
     cols: number;
     rows: number;
@@ -61,14 +65,13 @@ interface Props {
   capacityLeft?: number;
   /** Handle edits (resize, rotate, move a point) of the selected fixture. */
   onReplace?: (f: Fixture, mergeKey: string) => void;
-  /** The generated content, drawn over the stage under the LEDs. */
-  content?: ContentImage | null;
-  contentAlpha?: number;
   /** Edit layer areas instead of fixtures (fixtures are locked). */
   layerEdit?: LayerEdit;
+  /** The scene whose generated picture can be shown under the LEDs (the eye button). The LEDs always show the real output. */
+  contentScene?: unknown;
   /** Floor plan picture under everything, placed in cm. */
-  floorplan?: { img: HTMLImageElement; x: number; y: number; w: number; h: number; opacity: number } | null;
-  /** "show": a display view (Live): glowing LEDs, no wiring marks or names. "edit" (default): mapping marks too. */
+  floorplan?: PlanUnderlay | null;
+  /** The same canvas everywhere, showing what the lights output. "edit" (Mapping) adds wiring marks, names and zone tints on top. */
   look?: "edit" | "show";
   /** Measure tool: two clicks give a distance (cm). */
   onMeasure?: (a: [number, number], b: [number, number]) => void;
@@ -94,6 +97,8 @@ type Drag =
 type Handle = { kind: "rotate" } | { kind: "corner"; i: number } | { kind: "point"; i: number };
 
 const GRID_SNAP = 5; // cm
+/** The view shared by every map canvas: zoom and the stage point (cm) at the middle. */
+let sharedView: { scale: number; cx: number; cy: number } | null = null;
 const SNAP_PX = 12;
 
 /** The stage: live colours, selection, drag, zoom and pan, and draw tools. */
@@ -114,10 +119,9 @@ export function MapCanvas({
   capacityLeft,
   pending,
   onReplace,
-  content,
-  contentAlpha = 0.5,
   layerEdit,
   floorplan,
+  contentScene,
   onMeasure,
   look = "edit",
 }: Props) {
@@ -125,7 +129,7 @@ export function MapCanvas({
   const canvas = useRef<HTMLCanvasElement>(null);
   // Offscreen canvas for the LED glow (blurred and added over the map).
   const glowCanvas = useRef<HTMLCanvasElement | null>(null);
-  const [size, setSize] = useState({ w: 800, h: 600 });
+  const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState({ scale: 1.5, ox: 40, oy: 40 }); // px per cm, offset px
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [draft, setDraft] = useState<Pt[]>([]);
@@ -134,22 +138,8 @@ export function MapCanvas({
   const drag = useRef<Drag | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   const fitted = useRef(false);
-
-  const allPositions = useMemo(() => project.fixtures.map((f) => ({ f, px: pixelPositions(f) })), [project.fixtures]);
-  const positions = useMemo(() => (hidden && hidden.size > 0 ? allPositions.filter(({ f }) => !hidden.has(f.id)) : allPositions), [allPositions, hidden]);
-  const selSet = useMemo(() => new Set(selected ?? []), [selected]);
-  const selFixture = !layerEdit && tool === "select" && onReplace && selSet.size === 1 ? (project.fixtures.find((f) => selSet.has(f.id)) ?? null) : null;
-  /** Bounds of a multi-selection, for the group box. */
-  const groupBounds = useMemo(() => {
-    if (layerEdit || selSet.size < 2) return null;
-    let b: [number, number, number, number] | null = null;
-    for (const { f, px } of positions) {
-      if (!selSet.has(f.id)) continue;
-      for (const q of px) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])] : [q[0], q[1], q[0], q[1]];
-    }
-    return b;
-  }, [positions, selSet, layerEdit]);
-
+  const [showContent, setShowContent] = useShowContent();
+  const content = useContent(contentScene, showContent && contentScene !== undefined);
   // The content image as a small canvas, scaled up over the stage when drawing.
   const contentCanvas = useMemo(() => {
     if (!content) return null;
@@ -167,6 +157,21 @@ export function MapCanvas({
     return c;
   }, [content]);
 
+  const allPositions = useMemo(() => project.fixtures.map((f) => ({ f, px: pixelPositions(f) })), [project.fixtures]);
+  const positions = useMemo(() => (hidden && hidden.size > 0 ? allPositions.filter(({ f }) => !hidden.has(f.id)) : allPositions), [allPositions, hidden]);
+  const selSet = useMemo(() => new Set(selected ?? []), [selected]);
+  const selFixture = !layerEdit && tool === "select" && onReplace && selSet.size === 1 ? (project.fixtures.find((f) => selSet.has(f.id)) ?? null) : null;
+  /** Bounds of a multi-selection, for the group box. */
+  const groupBounds = useMemo(() => {
+    if (layerEdit || selSet.size < 2) return null;
+    let b: [number, number, number, number] | null = null;
+    for (const { f, px } of positions) {
+      if (!selSet.has(f.id)) continue;
+      for (const q of px) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])] : [q[0], q[1], q[0], q[1]];
+    }
+    return b;
+  }, [positions, selSet, layerEdit]);
+
   /** The selected layer's area; a layer without one covers the stage. */
   const selLayer = layerEdit?.layers.find((l) => l.id === layerEdit.selected) ?? null;
   const selArea: Area | null = selLayer ? (selLayer.area ?? stageArea(project)) : null;
@@ -178,9 +183,21 @@ export function MapCanvas({
     return () => ro.disconnect();
   }, []);
 
-  // Fit to content on first load and when asked.
+  // Mapping, Scenes and Live share one view: switching tabs keeps the zoom and the spot in the middle.
+  useEffect(() => {
+    if (!fitted.current || size.w < 50) return;
+    sharedView = { scale: view.scale, cx: (size.w / 2 - view.ox) / view.scale, cy: (size.h / 2 - view.oy) / view.scale };
+  }, [view, size]);
+
+  // Fit to content on first load (unless another tab already set the view) and when asked.
   useEffect(() => {
     if (size.w < 50) return;
+    if (!fitted.current && fitSignal === 0 && sharedView) {
+      fitted.current = true;
+      const v = sharedView;
+      setView({ scale: v.scale, ox: size.w / 2 - v.cx * v.scale, oy: size.h / 2 - v.cy * v.scale });
+      return;
+    }
     if (fitted.current && fitSignal === 0) return;
     fitted.current = true;
     let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -191,7 +208,8 @@ export function MapCanvas({
         y0 = Math.min(y0, q[1]);
         y1 = Math.max(y1, q[1]);
       }
-    if (x0 === Infinity) [x0, x1, y0, y1] = [0, project.stage.width, 0, project.stage.height];
+    // The stage always counts, so Fit shows the whole stage (also after it is resized).
+    [x0, x1, y0, y1] = [Math.min(x0, 0), Math.max(x1, project.stage.width), Math.min(y0, 0), Math.max(y1, project.stage.height)];
     const w = Math.max(x1 - x0, 50);
     const h = Math.max(y1 - y0, 50);
     const scale = Math.min((size.w - 120) / w, (size.h - 160) / h, 40);
@@ -234,55 +252,56 @@ export function MapCanvas({
     return best ?? [Math.round(p[0] / GRID_SNAP) * GRID_SNAP, Math.round(p[1] / GRID_SNAP) * GRID_SNAP];
   };
 
-  const ghost = (): NewFixture | null => {
-    if (!cursor || !options) return null;
-    const c = snap(cursor);
-    if (tool === "matrix") {
-      const m = options.matrix;
+  const stripLength = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+
+  /** What two clicks make: a strip from a to b, a matrix with corners a and b, or a circle with centre a through b. */
+  const shapeFrom = (a: Pt, b: Pt): NewFixture | null => {
+    if (!options) return null;
+    if (tool === "strip") {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 1) return null;
       return {
-        points: [c],
-        pixel_count: m.cols * m.rows,
+        points: [a, b],
+        pixel_count: options.stripPixels ?? Math.max(1, Math.round((len / 100) * options.ledsPerM)),
+        shape: { kind: "polyline" },
+      };
+    }
+    if (tool === "matrix") {
+      const [w, h] = [Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])];
+      if (w < 1 && h < 1) return null;
+      const pitch = Math.max(0.1, options.matrix.pitch);
+      // At most 16 a side to start with; the real count is set afterwards (the size stays).
+      const count = (d: number) => Math.max(1, Math.min(16, Math.round(d / pitch) + 1));
+      const [cols, rows] = [count(w), count(h)];
+      return {
+        points: [[Math.min(a[0], b[0]), Math.min(a[1], b[1])]],
+        pixel_count: cols * rows,
         shape: {
           kind: "matrix",
-          cols: m.cols,
-          rows: m.rows,
-          spacing: [m.pitch, m.pitch],
-          serpentine: m.serpentine,
-          vertical: m.vertical,
+          cols,
+          rows,
+          spacing: [cols > 1 ? w / (cols - 1) : pitch, rows > 1 ? h / (rows - 1) : pitch],
+          serpentine: options.matrix.serpentine,
+          vertical: options.matrix.vertical,
           start: "top_left",
           rotation: 0,
         },
       };
     }
     if (tool === "ring") {
+      const r = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (r < 0.5) return null;
       return {
-        points: [c],
-        pixel_count: options.ring.pixels,
-        shape: {
-          kind: "ring",
-          radius: options.ring.diameter / 2,
-          start_angle: 0,
-          clockwise: true,
-        },
+        points: [a],
+        pixel_count: Math.max(3, Math.round(((2 * Math.PI * r) / 100) * options.ledsPerM)),
+        shape: { kind: "ring", radius: r, start_angle: 0, clockwise: true },
       };
     }
     return null;
   };
-
-  const stripLength = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
-
-  const finishStrip = (pts: Pt[]) => {
-    const clean = pts.filter((p, i) => i === 0 || p[0] !== pts[i - 1][0] || p[1] !== pts[i - 1][1]);
-    if (clean.length >= 2 && options && onCreate) {
-      const len = stripLength(clean);
-      onCreate({
-        points: clean,
-        pixel_count: Math.max(1, Math.round((len / 100) * options.ledsPerM)),
-        shape: { kind: "polyline" },
-      });
-    }
-    setDraft([]);
-  };
+  /** The shape being drawn: first click done, the cursor is the second. */
+  const drawing = (): NewFixture | null =>
+    draft.length === 1 && cursor ? shapeFrom(draft[0], tool === "strip" ? snap(cursor, draft[0]) : snap(cursor)) : null;
 
   /** Handle positions in screen pixels for the selected fixture or layer area. */
   const handles = (): {
@@ -343,10 +362,8 @@ export function MapCanvas({
       }
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
       if (typing) return;
-      if (tool === "strip" && draft.length > 0) {
-        if (e.key === "Enter") finishStrip(draft);
+      if (draft.length > 0 && tool !== "select") {
         if (e.key === "Escape") setDraft([]);
-        if (e.key === "Backspace") setDraft(draft.slice(0, -1));
       } else if (e.key === "Escape" && tool !== "select") onToolDone?.();
     };
     const up = (e: KeyboardEvent) => {
@@ -370,10 +387,11 @@ export function MapCanvas({
     const ctx = c.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const show = look === "show";
-    ctx.fillStyle = show ? "#07080a" : "#0b0c0e";
+    ctx.fillStyle = "#07080a";
     ctx.fillRect(0, 0, size.w, size.h);
 
-    if (!show) {
+    // Grid only while drawing, so the map otherwise looks the same on every tab.
+    if (tool !== "select") {
       // Grid: 10 cm when zoomed in, else 50 cm; metre lines stronger.
       const step = view.scale > 3 ? 10 : 50;
       const [x0, y0] = toCm(0, 0);
@@ -390,7 +408,7 @@ export function MapCanvas({
     }
 
     // Floor plan under everything.
-    if (floorplan && floorplan.img.complete && floorplan.img.naturalWidth > 0) {
+    if (floorplan) {
       const [p0, p1] = [toPx([floorplan.x, floorplan.y]), toPx([floorplan.x + floorplan.w, floorplan.y + floorplan.h])];
       ctx.save();
       ctx.globalAlpha = floorplan.opacity;
@@ -398,27 +416,19 @@ export function MapCanvas({
       ctx.restore();
     }
 
-    // Stage with the generated content on it.
     const [s0, s1] = [toPx([0, 0]), toPx([project.stage.width, project.stage.height])];
+    // The generated picture, faint, under the LEDs (only when asked for with the eye button).
     if (contentCanvas) {
       ctx.save();
-      ctx.globalAlpha = contentAlpha;
+      ctx.globalAlpha = 0.4;
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(contentCanvas, s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
       ctx.restore();
     }
-    // A dark veil over plan and picture in edit mode, so the LEDs stay the brightest thing.
-    if (!show && ((floorplan && floorplan.img.complete) || contentCanvas)) {
-      ctx.fillStyle = "rgba(10, 11, 13, 0.45)";
-      ctx.fillRect(0, 0, size.w, size.h);
-    }
-    if (!show) {
-      ctx.strokeStyle = "#262a32";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.strokeRect(s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
-      ctx.setLineDash([]);
-    }
+    // The stage: a thin white line, the same on every tab.
+    ctx.strokeStyle = "rgba(255,255,255,0.4)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(s0[0]) + 0.5, Math.round(s0[1]) + 0.5, Math.round(s1[0] - s0[0]), Math.round(s1[1] - s0[1]));
 
     // Layer areas: all faint, the selected one bright.
     if (layerEdit) {
@@ -447,7 +457,9 @@ export function MapCanvas({
       const k = Math.min(255 / lit, 1 + (255 - lit) / 128);
       return [cr * k, cg * k, cb * k];
     };
+    // Fixtures the lights don't run yet (pending) are drawn inactive.
     const liveOf = (f: { id: string }, n: number) => {
+      if (pending?.has(f.id)) return null;
       const live = preview?.get(f.id);
       return live && live.length === n * 3 ? live : null;
     };
@@ -458,7 +470,7 @@ export function MapCanvas({
       const zoneColor = show ? undefined : colors?.get(f.id);
       const r = radius(px);
       if ((f.shape?.kind ?? "polyline") === "polyline" && f.points.length > 1) {
-        ctx.strokeStyle = sel ? "rgba(90,160,255,0.55)" : zoneColor ? zoneColor + "55" : show ? "#121418" : "#1d2026";
+        ctx.strokeStyle = sel ? "rgba(90,160,255,0.55)" : zoneColor ? zoneColor + "33" : "#121418";
         ctx.lineWidth = sel ? r * 2 + 6 : r * 2 + 3;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
@@ -466,7 +478,7 @@ export function MapCanvas({
         f.points.forEach((p, i) => (i === 0 ? ctx.moveTo(...toPx(p)) : ctx.lineTo(...toPx(p))));
         ctx.stroke();
       } else if (sel || zoneColor) {
-        ctx.fillStyle = sel ? "rgba(90,160,255,0.35)" : zoneColor + "44";
+        ctx.fillStyle = sel ? "rgba(90,160,255,0.35)" : zoneColor + "33";
         for (const p of px) {
           const [x, y] = toPx(p);
           ctx.beginPath();
@@ -511,10 +523,10 @@ export function MapCanvas({
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         ctx.filter = `blur(${blur}px)`;
-        ctx.globalAlpha = show ? 0.85 : 0.55;
+        ctx.globalAlpha = 0.85;
         ctx.drawImage(g, 0, 0, size.w, size.h);
         ctx.filter = `blur(${blur * 2.5}px)`;
-        ctx.globalAlpha = show ? 0.45 : 0.25;
+        ctx.globalAlpha = 0.45;
         ctx.drawImage(g, 0, 0, size.w, size.h);
         ctx.restore();
       }
@@ -560,7 +572,7 @@ export function MapCanvas({
           ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
           ctx.stroke();
         }
-        const text = f.name + (isPending ? "  (not on lights)" : "");
+        const text = f.name + (isPending ? "  (not on the lights)" : "");
         const lx = sx + r + 6;
         const ly = sy - r - 4;
         const lw = text.length * 6;
@@ -631,22 +643,41 @@ export function MapCanvas({
       label(ctx, dragLabel, x + 14, y + 22);
     }
 
-    // Strip being drawn.
-    if (tool === "strip" && draft.length > 0) {
-      const pts = cursor ? [...draft, snap(cursor, draft[draft.length - 1])] : draft;
+    // The shape being drawn, from the first click to the cursor.
+    const d = drawing();
+    if (d && draft.length === 1 && cursor) {
+      const [a, b] = [toPx(draft[0]), toPx(tool === "strip" ? snap(cursor, draft[0]) : snap(cursor))];
       ctx.strokeStyle = "#f5b041";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      pts.forEach((p, i) => (i === 0 ? ctx.moveTo(...toPx(p)) : ctx.lineTo(...toPx(p))));
-      ctx.stroke();
+      if (tool === "strip") line(ctx, a, b);
+      else if (tool === "matrix") ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+      else {
+        ctx.beginPath();
+        ctx.arc(a[0], a[1], Math.hypot(b[0] - a[0], b[1] - a[1]), 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.setLineDash([]);
-      const len = stripLength(pts);
-      const n = options ? Math.round((len / 100) * options.ledsPerM) : 0;
-      const [lx, ly] = toPx(pts[pts.length - 1]);
+      ctx.fillStyle = "rgba(245,176,65,0.75)";
+      for (const q of pixelPositions({ id: "", name: "", patch: { node: "", output: 1 }, ...d })) {
+        const [x, y] = toPx(q);
+        ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      }
+      const n = d.pixel_count;
       const over = capacityLeft !== undefined && n > capacityLeft;
-      const text = `${(len / 100).toFixed(2)} m · ${n} px` + (over ? ` · ${n - capacityLeft} px too many for this output` : "");
-      label(ctx, text, lx + 12, ly + 18, over ? "#ff6b6b" : undefined);
+      const size =
+        d.shape.kind === "polyline"
+          ? `${(stripLength(d.points) / 100).toFixed(2)} m · ${((n / Math.max(1, stripLength(d.points))) * 100).toFixed(0)} per m`
+          : d.shape.kind === "matrix"
+            ? `${d.shape.cols} × ${d.shape.rows}`
+            : `⌀ ${((d.shape.radius * 2) / 100).toFixed(2)} m`;
+      label(
+        ctx,
+        d.shape.kind === "polyline" ? `${n} px · ${size}` : `${size} · ${n} px` + (over ? ` · ${n - capacityLeft} px too many for this output` : ""),
+        b[0] + 12,
+        b[1] + 18,
+        over ? "#ff6b6b" : undefined,
+      );
     }
     // Measure: a line from the first click to the cursor, with its length.
     if (tool === "measure" && draft.length === 1 && cursor) {
@@ -658,23 +689,7 @@ export function MapCanvas({
     }
     // Snap target / ghost.
     if (cursor && tool !== "select") {
-      const g = ghost();
-      if (g) {
-        const ghostPx = pixelPositions({
-          id: "",
-          name: "",
-          patch: { node: "", output: 1 },
-          ...g,
-        });
-        ctx.fillStyle = "rgba(245,176,65,0.6)";
-        for (const p of ghostPx) {
-          const [x, y] = toPx(p);
-          ctx.beginPath();
-          ctx.arc(x, y, 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      const s = tool === "strip" && draft.length > 0 ? snap(cursor, draft[draft.length - 1]) : snap(cursor);
+      const s = tool === "strip" && draft.length > 0 ? snap(cursor, draft[0]) : snap(cursor);
       const [x, y] = toPx(s);
       ctx.strokeStyle = "#f5b041";
       ctx.lineWidth = 1.5;
@@ -723,15 +738,14 @@ export function MapCanvas({
       return;
     }
     if (e.button !== 0) return;
-    if (tool === "strip") {
-      const s = draft.length > 0 ? snap(p, draft[draft.length - 1]) : snap(p);
-      if (e.detail >= 2 && draft.length >= 2) finishStrip(draft);
-      else setDraft([...draft, s]);
-      return;
-    }
-    if (tool === "matrix" || tool === "ring") {
-      const g = ghost();
-      if (g && onCreate) onCreate(g);
+    if (tool === "strip" || tool === "matrix" || tool === "ring") {
+      // Click, click: the first click starts the shape, the second finishes it.
+      if (draft.length === 0) setDraft([snap(p)]);
+      else {
+        const f = shapeFrom(draft[0], tool === "strip" ? snap(p, draft[0]) : snap(p));
+        if (f && onCreate) onCreate(f);
+        setDraft([]);
+      }
       return;
     }
     if (tool === "measure") {
@@ -942,16 +956,22 @@ export function MapCanvas({
     tool === "strip"
       ? draft.length === 0
         ? "Click where the strip starts (data in). Snaps to 5 cm and to other strips' ends."
-        : "Click to add corners · double-click or Enter to finish · Backspace undoes a point · Shift for 45° · Esc cancels"
-      : tool === "matrix" || tool === "ring"
-        ? "Click to place · Esc to stop"
-        : layerEdit
-          ? "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · drag outside to pan"
-          : selFixture
-            ? "Drag to move · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
-            : selSet.size > 1
-              ? "Drag any selected strip to move them all · Shift/Ctrl-click adds or removes · arrows nudge"
-              : "Click to select · Shift/Ctrl-click or drag a box for several · right-drag, Space-drag or Alt-drag pans · wheel zooms";
+        : "Click where it ends · Shift keeps 45° steps · Esc cancels. Set pixels and length after."
+      : tool === "matrix"
+        ? draft.length === 0
+          ? "Click one corner of the matrix"
+          : "Click the opposite corner · Esc cancels. Set its size in pixels after."
+        : tool === "ring"
+          ? draft.length === 0
+            ? "Click the centre of the circle"
+            : "Click on the edge · Esc cancels. Set pixels and diameter after."
+          : layerEdit
+            ? "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · drag outside to pan"
+            : selFixture
+              ? "Drag to move · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
+              : selSet.size > 1
+                ? "Drag any selected strip to move them all · Shift/Ctrl-click adds or removes · arrows nudge"
+                : "Click to select · Shift/Ctrl-click or drag a box for several · right-drag, Space-drag or Alt-drag pans · wheel zooms";
 
   return (
     <div
@@ -965,7 +985,11 @@ export function MapCanvas({
     >
       <canvas
         ref={canvas}
+        // Absolute, so the canvas never holds its box open: the side panels always fit in the window.
         style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
           width: size.w,
           height: size.h,
           display: "block",
@@ -981,13 +1005,22 @@ export function MapCanvas({
         onWheel={onWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
-      {look !== "show" && (
+      {(look !== "show" || layerEdit) && (
         <div className="hud">
           {cursor ? `${cursor[0].toFixed(0)}, ${cursor[1].toFixed(0)} cm · ` : ""}
           {hint}
         </div>
       )}
       <div className="zoom">
+        {contentScene !== undefined && (
+          <button
+            className={showContent ? "on" : ""}
+            onClick={() => setShowContent(!showContent)}
+            title={`Content: show the generated picture under the LEDs (${showContent ? "on" : "off"}). The LEDs always show what the lights send.`}
+          >
+            <Icon name="eye" size={15} />
+          </button>
+        )}
         <button onClick={() => zoomBy(1 / 1.3)} title="Zoom out">
           −
         </button>

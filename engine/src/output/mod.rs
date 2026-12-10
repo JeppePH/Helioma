@@ -294,7 +294,9 @@ impl OutputFrame {
         let mut load = vec![0.0f32; self.nodes.len()];
         for (i, p) in self.pixels.iter().enumerate() {
             let c = match identify {
-                Some(mask) if mask.get(p.fixture as usize) == Some(&true) => IDENTIFY_COLOR,
+                Some(mask) if mask.get(p.fixture as usize) == Some(&true) => {
+                    identify_color(p.ctx.index)
+                }
                 Some(_) => [0.0; 3],
                 None => sample(&p.ctx, t),
             };
@@ -369,6 +371,16 @@ impl OutputFrame {
 
 /// Identify colour: half white, bright enough to find a strip, gentle on power supplies.
 const IDENTIFY_COLOR: [f32; 3] = [0.5, 0.5, 0.5];
+/// Pixels from the data end that fade from green to white, so you see which way a strip runs.
+const IDENTIFY_HEAD: u32 = 5;
+
+/// Identify colour of pixel `index` on its fixture: pixel 0 green, fading to white over the
+/// first `IDENTIFY_HEAD` pixels, then white.
+fn identify_color(index: u32) -> [f32; 3] {
+    let w = IDENTIFY_COLOR[1];
+    let k = (index as f32 / IDENTIFY_HEAD as f32).min(1.0);
+    [w * k, w, w * k]
+}
 
 /// Strips whose pixel ranges overlap on the same node output.
 fn overlaps(project: &Project) -> Vec<String> {
@@ -591,10 +603,20 @@ mod tests {
         );
         let mut f = OutputFrame::new(&p);
         f.render(&solid([1.0, 0.0, 0.0]), 0.0, 0.1, Some(&[false, true]));
-        assert_eq!(
-            &f.slots[0].data[0..12],
-            &[0, 0, 0, 0, 0, 0, 128, 128, 128, 128, 128, 128]
-        );
+        // s2: pixel 0 green (the data end), pixel 1 on its way to white.
+        assert_eq!(&f.slots[0].data[0..9], &[0, 0, 0, 0, 0, 0, 0, 128, 0]);
+        let p1 = &f.slots[0].data[9..12];
+        assert_eq!(p1[1], 128);
+        assert!(p1[0] > 0 && p1[0] < 128 && p1[0] == p1[2], "{p1:?}");
+    }
+
+    #[test]
+    fn identify_head_fades_from_green_to_white() {
+        assert_eq!(identify_color(0), [0.0, 0.5, 0.0]);
+        assert_eq!(identify_color(5), IDENTIFY_COLOR);
+        assert_eq!(identify_color(40), IDENTIFY_COLOR);
+        let c = identify_color(2);
+        assert!(c[0] > 0.0 && c[0] < 0.5);
     }
 
     #[test]
