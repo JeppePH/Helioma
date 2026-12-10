@@ -22,7 +22,7 @@ import {
   updatePatch,
   updateShape,
 } from "../edit";
-import { useContent, type PreviewMap } from "../preview";
+import type { PreviewMap } from "../preview";
 import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
 import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Shape } from "../types";
 import { ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
@@ -42,20 +42,14 @@ interface Props {
   pending: Set<string>;
   health: Health | null;
   onError: (e: string | null) => void;
-  /** The scene being edited, drawn under the LEDs. */
-  scene: Scene;
 }
 
 type Target = { node: string; output: number };
 type Selection = { kind: "fixture"; id: string } | { kind: "node"; id: string } | null;
 
-const DENSITIES = [30, 60, 96, 120, 144];
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, preview, pending, health, onError, scene }: Props) {
-  const [showContent, setShowContent] = useState(() => localStorage.getItem("showContent") !== "0");
-  useEffect(() => localStorage.setItem("showContent", showContent ? "1" : "0"), [showContent]);
-  const content = useContent(scene, showContent);
+export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, preview, pending, health, onError }: Props) {
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selNode, setSelNode] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
@@ -69,7 +63,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
   const [planVersion, setPlanVersion] = useState(() => Date.now());
   const planImg = useFloorplanImage(planVersion, !!draft.floorplan);
   const [measured, setMeasured] = useState<{ a: [number, number]; b: [number, number] } | null>(null);
-  const [moreTools, setMoreTools] = useState(false);
   // Walk the strips: the fixture ids in order and where we are.
   const [walk, setWalk] = useState<{ ids: string[]; i: number } | null>(null);
   const walkId = walk ? walk.ids[walk.i] : null;
@@ -184,7 +177,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
     });
     setDraft(r.project);
     selectFixtures([r.id]);
-    if (tool === "matrix" || tool === "ring") setTool("select");
+    // One shape per pick: back to Select with the new fixture selected, to set its pixels and length.
+    setTool("select");
   };
 
   const duplicateSelection = () => {
@@ -236,6 +230,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
       } else if (e.key === "v") setTool("select");
       else if (e.key === "s") setTool("strip");
       else if (e.key === "m") setTool("matrix");
+      else if (e.key === "c") setTool("ring");
       else if (e.key === "p") setView(view === "map" ? "patch" : "map");
       else if (e.key === "f") setFit((n) => n + 1);
       else if (e.key === "r" && live.length > 0) setDraft((p) => reverseMany(p, live));
@@ -303,11 +298,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
       <div className="center">
         <div className="toolbar">
           <div className="seg-choice">
-            <button className={view === "map" ? "on" : ""} onClick={() => setView("map")} title="The map (P switches)">
-              <Icon name="map" size={14} /> Map
+            <button className={view === "map" ? "on" : ""} onClick={() => setView("map")} title="Map (P switches)">
+              <Icon name="map" size={15} />
             </button>
-            <button className={view === "patch" ? "on" : ""} onClick={() => setView("patch")} title="Every output and its pixel ranges (P switches)">
-              <Icon name="patch" size={14} /> Patch
+            <button className={view === "patch" ? "on" : ""} onClick={() => setView("patch")} title="Patch: every output and its pixel ranges (P switches)">
+              <Icon name="patch" size={15} />
             </button>
           </div>
           <span className="sep" />
@@ -315,10 +310,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
             <>
               <ToolButton tool="select" cur={tool} set={setTool} label="Select" k="V" icon="select" />
               <ToolButton tool="strip" cur={tool} set={setTool} label="Strip" k="S" icon="strip" />
-              {(moreTools || tool === "matrix") && <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" icon="patch" />}
-              <button className="icon-btn" onClick={() => setMoreTools(!moreTools)} title="More fixture types">
-                <Icon name="more" />
-              </button>
+              <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" icon="grid" />
+              <ToolButton tool="ring" cur={tool} set={setTool} label="Circle" k="C" icon="circle" />
             </>
           )}
           <button className="ghost" onClick={() => setDialog({ kind: "rows" })} title="Add many strips at once, patched for you">
@@ -392,15 +385,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           >
             <Icon name="identify" />
           </button>
-          {view === "map" && (
-            <button
-              className={`icon-btn ${showContent ? "on" : ""}`}
-              onClick={() => setShowContent(!showContent)}
-              title={`Content: show the generated picture under the LEDs (${showContent ? "on" : "off"})`}
-            >
-              <Icon name="eye" />
-            </button>
-          )}
         </div>
         {view === "patch" ? (
           <PatchView
@@ -415,7 +399,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           />
         ) : (
           <>
-            {tool !== "select" && <ToolOptionsBar tool={tool} opts={opts} setOpts={setOpts} />}
             {draft.nodes.length === 0 && (
               <div
                 className="empty"
@@ -449,8 +432,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
               pending={pending}
               capacityLeft={capacityLeft}
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
-              content={content}
-              contentAlpha={0.28}
               floorplan={planImg && draft.floorplan ? { img: planImg, ...draft.floorplan } : null}
               onMeasure={(a, b) => {
                 setMeasured({ a, b });
@@ -508,6 +489,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
             onClose={() => selectFixtures([])}
             onSelect={(id) => selectFixtures([id])}
             openDialog={setDialog}
+            onDensity={(ledsPerM) => setOpts((o) => ({ ...o, ledsPerM }))}
           />
         ) : selectedNode ? (
           <NodeInspector
@@ -565,54 +547,6 @@ function ToolButton({ tool, cur, set, label, k, icon }: { tool: Tool; cur: Tool;
       {label}
     </button>
   );
-}
-
-function ToolOptionsBar({ tool, opts, setOpts }: { tool: Tool; opts: ToolOptions; setOpts: (o: ToolOptions) => void }) {
-  if (tool === "strip")
-    return (
-      <div className="toolopts">
-        LEDs per metre
-        {DENSITIES.map((d) => (
-          <button key={d} className={opts.ledsPerM === d ? "on" : "ghost"} onClick={() => setOpts({ ...opts, ledsPerM: d })}>
-            {d}
-          </button>
-        ))}
-        <NumberInput value={opts.ledsPerM} min={1} width={56} onChange={(v) => setOpts({ ...opts, ledsPerM: v })} />
-      </div>
-    );
-  if (tool === "matrix") {
-    const m = opts.matrix;
-    const set = (c: Partial<ToolOptions["matrix"]>) => setOpts({ ...opts, matrix: { ...m, ...c } });
-    return (
-      <div className="toolopts">
-        <NumberInput value={m.cols} min={1} width={48} onChange={(v) => set({ cols: Math.round(v) })} /> ×
-        <NumberInput value={m.rows} min={1} width={48} onChange={(v) => set({ rows: Math.round(v) })} /> pixels, pitch
-        <NumberInput value={m.pitch} min={0.1} step={0.1} width={56} onChange={(v) => set({ pitch: v })} /> cm
-        <label className="row">
-          <input type="checkbox" checked={m.serpentine} onChange={(e) => set({ serpentine: e.target.checked })} /> zig-zag
-        </label>
-        <label className="row">
-          <input type="checkbox" checked={m.vertical} onChange={(e) => set({ vertical: e.target.checked })} /> wired in columns
-        </label>
-      </div>
-    );
-  }
-  if (tool === "ring")
-    return (
-      <div className="toolopts">
-        <NumberInput value={opts.ring.pixels} min={1} width={56} onChange={(v) => setOpts({ ...opts, ring: { ...opts.ring, pixels: Math.round(v) } })} /> LEDs,
-        diameter
-        <NumberInput
-          value={opts.ring.diameter}
-          min={0.5}
-          step={0.1}
-          width={60}
-          onChange={(v) => setOpts({ ...opts, ring: { ...opts.ring, diameter: v } })}
-        />{" "}
-        cm
-      </div>
-    );
-  return null;
 }
 
 function OutputsTree({
@@ -805,6 +739,7 @@ function FixtureInspector({
   onClose,
   onSelect,
   openDialog,
+  onDensity,
 }: {
   f: Fixture;
   draft: Project;
@@ -813,6 +748,8 @@ function FixtureInspector({
   onClose: () => void;
   onSelect: (id: string) => void;
   openDialog: (d: Dialog) => void;
+  /** LEDs per metre the user set on a strip: new strips start with it. */
+  onDensity: (ledsPerM: number) => void;
 }) {
   const shape: Shape = f.shape ?? { kind: "polyline" };
   const set = (c: Partial<Fixture>, key?: string) => setDraft((p) => updateFixture(p, f.id, c), key);
@@ -905,7 +842,14 @@ function FixtureInspector({
             <span>{f.pixel_count}</span>
           ) : (
             <div className="row">
-              <NumberInput value={f.pixel_count} min={1} onChange={(v) => set({ pixel_count: Math.round(v) }, `px-${f.id}`)} />
+              <NumberInput
+                value={f.pixel_count}
+                min={1}
+                onChange={(v) => {
+                  set({ pixel_count: Math.round(v) }, `px-${f.id}`);
+                  if (shape.kind === "polyline" && len > 0) onDensity(Math.round((v / len) * 100));
+                }}
+              />
               {shape.kind === "polyline" && len > 0 && <span className="small muted">{((f.pixel_count / len) * 100).toFixed(0)}/m</span>}
             </div>
           )}
@@ -970,8 +914,9 @@ function FixtureInspector({
           <div className="grid2">
             <label>Size</label>
             <div className="row">
-              <NumberInput value={shape.cols} min={1} width={52} onChange={(v) => setShape({ ...shape, cols: Math.round(v) })} /> ×
-              <NumberInput value={shape.rows} min={1} width={52} onChange={(v) => setShape({ ...shape, rows: Math.round(v) })} />
+              <NumberInput value={shape.cols} min={1} width={52} onChange={(v) => setShape(resizeMatrix(shape, Math.round(v), shape.rows))} /> ×
+              <NumberInput value={shape.rows} min={1} width={52} onChange={(v) => setShape(resizeMatrix(shape, shape.cols, Math.round(v)))} />
+              <span className="small muted">pixels, same size</span>
             </div>
             <label>Pitch</label>
             <div className="row">
@@ -1262,14 +1207,15 @@ function Help({ draft }: { draft: Project }) {
           them; <b>+ Node by IP</b> for one that does not answer.
         </li>
         <li>
-          Add the strips: <b>+ Strips…</b> adds a row and patches it over the nodes, or draw one with <b>Strip</b> (<span className="kbd">S</span>) from the
-          data end.
+          Add the strips: <b>+ Strips…</b> adds a row and patches it over the nodes. Or pick <b>Strip</b>, <b>Matrix</b> or <b>Circle</b> and click twice on the
+          map (a strip from its data end). Then set its pixels and length on the right.
         </li>
         <li>
           <b>Walk the strips</b>: each strip lights white on the real LEDs in turn; draw where you see it on the plan.
         </li>
         <li>
-          <b>Save</b> (<span className="kbd">Ctrl</span>+<span className="kbd">S</span>), or turn on <b>Preview on lights</b> to see map changes at once.
+          <b>Deploy</b> (<span className="kbd">Ctrl</span>+<span className="kbd">S</span>) sends the mapping to the lights. Until then, new and changed strips
+          show grey.
           <b>Patch</b> (<span className="kbd">P</span>) lists every output and any clashes.
         </li>
       </ol>
@@ -1277,11 +1223,20 @@ function Help({ draft }: { draft: Project }) {
         {draft.nodes.length} nodes · {draft.fixtures.length} fixtures · {(draft.zones ?? []).length} zones · {px.toLocaleString()} pixels
       </div>
       <div className="small muted" style={{ marginTop: 8, lineHeight: 1.8 }}>
-        <span className="kbd">V</span> select · <span className="kbd">S</span> strip · <span className="kbd">M</span> matrix · <span className="kbd">P</span>{" "}
-        patch · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">A</span> all · <span className="kbd">Ctrl</span>+
-        <span className="kbd">D</span> duplicate · <span className="kbd">R</span> reverse · <span className="kbd">Del</span> delete · right-drag or{" "}
-        <span className="kbd">Space</span>-drag pans
+        <span className="kbd">V</span> select · <span className="kbd">S</span> strip · <span className="kbd">M</span> matrix · <span className="kbd">C</span>{" "}
+        circle · <span className="kbd">P</span> patch · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">A</span>{" "}
+        all · <span className="kbd">Ctrl</span>+<span className="kbd">D</span> duplicate · <span className="kbd">R</span> reverse ·{" "}
+        <span className="kbd">Del</span> delete · right-drag or <span className="kbd">Space</span>-drag pans
       </div>
     </div>
   );
+}
+
+type MatrixShape = Extract<Shape, { kind: "matrix" }>;
+/** New pixel counts for a matrix that keep its outer size (the pitch changes). */
+function resizeMatrix(m: MatrixShape, cols: number, rows: number): MatrixShape {
+  const span = (n: number, pitch: number) => (n > 1 ? (n - 1) * pitch : 0);
+  const [w, h] = [span(m.cols, m.spacing[0]), span(m.rows, m.spacing[1])];
+  const pitch = (n: number, size: number, old: number) => (n > 1 && size > 0 ? size / (n - 1) : old);
+  return { ...m, cols: Math.max(1, cols), rows: Math.max(1, rows), spacing: [pitch(cols, w, m.spacing[0]), pitch(rows, h, m.spacing[1])] };
 }

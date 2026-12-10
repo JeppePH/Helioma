@@ -23,6 +23,13 @@ export function useFloorplanImage(version: number, placed: boolean): HTMLImageEl
   return img;
 }
 
+/** The placed floor plan as the map canvas wants it, so every tab shows the same map. */
+export function usePlanUnderlay(project: Project): { img: HTMLImageElement; x: number; y: number; w: number; h: number; opacity: number } | null {
+  const [version] = useState(() => Date.now());
+  const img = useFloorplanImage(version, !!project.floorplan);
+  return img && project.floorplan ? { img, ...project.floorplan } : null;
+}
+
 /** Floor plan: upload, opacity, place, and scale it by measuring a known distance. */
 export function FloorplanPanel({
   draft,

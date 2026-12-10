@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { addScene, modesUsing, removeScene, updateScene } from "../library";
 import { MapCanvas } from "../map/MapCanvas";
-import { useContent, type PreviewMap } from "../preview";
+import type { PreviewMap } from "../preview";
+import { usePlanUnderlay } from "../map/Plan";
 import { areaAround, stageArea } from "../transform";
 import type { Area, Blend, Generator, Layer, LightState, Project, Scene, SignalsView } from "../types";
 import { NumberInput, Slider } from "../ui";
@@ -33,6 +34,8 @@ export function CreateWorkspace(props: Props) {
   const scenes = project.scenes ?? [];
   const cur = scenes.find((s) => s.id === editing) ?? null;
   const [menu, setMenu] = useState(false);
+  // The map shows the deployed layout (what the lights run), not unsaved mapping edits.
+  const plan = usePlanUnderlay(savedProject);
 
   const create = (name: string, scene: Scene) => {
     const r = addScene(project, name, scene);
@@ -143,7 +146,7 @@ export function CreateWorkspace(props: Props) {
           </div>
         </aside>
         <div className="center">
-          <MapCanvas project={project} preview={props.preview} selected={null} />
+          <MapCanvas project={savedProject} preview={props.preview} selected={null} look="show" floorplan={plan} />
         </div>
       </div>
     );
@@ -153,6 +156,7 @@ export function CreateWorkspace(props: Props) {
       key={cur.id}
       header={header}
       project={project}
+      mapProject={savedProject}
       scene={cur}
       setScene={(f, key) =>
         setProject(
@@ -175,6 +179,8 @@ export function CreateWorkspace(props: Props) {
 interface EditorProps {
   header: ReactNode;
   project: Project;
+  /** The deployed project, drawn on the map. */
+  mapProject: Project;
   scene: Scene;
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
   preview: PreviewMap | null;
@@ -186,12 +192,12 @@ interface EditorProps {
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-function SceneEditor({ header, project, scene, setScene, preview, signals, showWhileEditing, setShowWhileEditing }: EditorProps) {
+function SceneEditor({ header, project, mapProject, scene, setScene, preview, signals, showWhileEditing, setShowWhileEditing }: EditorProps) {
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Shown top-down like an image editor: last layer on top.
   const shown = [...scene.layers].reverse();
-  const content = useContent(scene, true);
+  const plan = usePlanUnderlay(mapProject);
 
   const update = (id: string, c: Partial<Layer>, key?: string) =>
     setScene(
@@ -338,14 +344,16 @@ function SceneEditor({ header, project, scene, setScene, preview, signals, showW
             <input type="checkbox" checked={showWhileEditing} onChange={(e) => setShowWhileEditing(e.target.checked)} />
             Show on the lights while editing
           </label>
-          <span className="small muted">Edits save on their own. Ctrl+Z undoes.</span>
+          <span className="small muted">
+            {showWhileEditing ? "Edits save on their own. Ctrl+Z undoes." : "The map shows what the lights do now, not this scene."}
+          </span>
         </div>
         <MapCanvas
-          project={project}
+          project={mapProject}
           preview={preview}
           selected={null}
-          content={content}
-          contentAlpha={0.55}
+          look="show"
+          floorplan={plan}
           layerEdit={{
             layers: scene.layers.filter((l) => l.enabled),
             selected: open,

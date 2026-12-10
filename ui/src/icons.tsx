@@ -38,6 +38,9 @@ const PATHS = {
   down: "M6 9l6 6 6-6",
   lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4",
   check: "M20 6L9 17l-5-5",
+  grid: "M4 4h16v16H4z M4 9.33h16 M4 14.67h16 M9.33 4v16 M14.67 4v16",
+  circle: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18",
+  deploy: "M12 19V5 M5 12l7-7 7 7 M5 21h14",
 } as const;
 
 export type IconName = keyof typeof PATHS;
