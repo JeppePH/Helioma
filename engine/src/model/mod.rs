@@ -30,6 +30,9 @@ pub struct Project {
     /// Location for sun times.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<Site>,
+    /// Name of the place at the site, e.g. "Aarhus, Denmark". Only shown in the UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// IANA time zone of the site, e.g. `Europe/Copenhagen`, for clock slots and sun times.
     /// None: the engine computer's zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,6 +309,7 @@ impl Project {
             scenes: vec![],
             modes: vec![],
             site: None,
+            place: None,
             timezone: None,
             override_minutes: default_override_minutes(),
             weather: false,

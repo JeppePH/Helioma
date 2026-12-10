@@ -61,6 +61,8 @@ export interface Project {
   scenes?: SavedScene[];
   modes?: Mode[];
   site?: Site;
+  /** Name of the place at the site, e.g. "Aarhus, Denmark". Only shown in the UI. */
+  place?: string;
   override_minutes?: number;
   weather?: boolean;
   sensors?: SensorInput[];
@@ -95,6 +97,16 @@ export interface SavedScene {
 export interface Site {
   latitude: number;
   longitude: number;
+}
+
+/** A place found by name or from this PC's internet address (GET /api/geo/...). */
+export interface Place {
+  name: string;
+  /** Region and country. */
+  detail: string;
+  latitude: number;
+  longitude: number;
+  timezone?: string;
 }
 
 export type SunEvent = "dawn" | "sunrise" | "noon" | "sunset" | "dusk";

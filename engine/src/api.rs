@@ -30,6 +30,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/preview", get(preview))
         .route("/api/content", post(content))
         .route("/api/schedule", get(schedule))
+        .route("/api/geo/search", get(geo_search))
+        .route("/api/geo/here", get(geo_here))
         .route("/api/signals", get(signals))
         .route("/api/signals/{name}", axum::routing::put(put_signal))
         .route("/api/node-tools/{ip}/locate", post(node_locate))
@@ -56,6 +58,31 @@ pub fn router(shared: Arc<Shared>) -> Router {
 
 fn err(code: StatusCode, msg: impl ToString) -> Response {
     (code, Json(serde_json::json!({ "error": msg.to_string() }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct GeoQuery {
+    q: String,
+}
+
+/// Places by name, for setting the location.
+async fn geo_search(Query(g): Query<GeoQuery>) -> Response {
+    let q = g.q.trim();
+    if q.chars().count() < 2 {
+        return Json(Vec::<crate::geo::Place>::new()).into_response();
+    }
+    match crate::geo::search(q).await {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => err(StatusCode::BAD_GATEWAY, format!("place search failed: {e}")),
+    }
+}
+
+/// Roughly where this PC is, from its internet address.
+async fn geo_here() -> Response {
+    match crate::geo::here().await {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => err(StatusCode::BAD_GATEWAY, e),
+    }
 }
 
 async fn health(State(s): S) -> Response {
