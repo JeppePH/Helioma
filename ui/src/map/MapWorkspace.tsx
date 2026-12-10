@@ -41,6 +41,8 @@ interface Props {
   preview: PreviewMap | null;
   pending: Set<string>;
   health: Health | null;
+  /** The scene the lights show, for the content picture under the LEDs. */
+  contentScene?: Scene;
   onError: (e: string | null) => void;
 }
 
@@ -49,7 +51,7 @@ type Selection = { kind: "fixture"; id: string } | { kind: "node"; id: string } 
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, preview, pending, health, onError }: Props) {
+export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, preview, pending, health, onError, contentScene }: Props) {
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selNode, setSelNode] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
@@ -60,6 +62,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
   // Rooms first: zones are how people think about the place; outputs are wiring.
   const [leftTab, setLeftTab] = useState<"outputs" | "zones">(() => (localStorage.getItem("mapLeftTab") === "outputs" ? "outputs" : "zones"));
   const [showPlan, setShowPlan] = useState(false);
+  const [showHelp, setShowHelp] = useState(() => localStorage.getItem("showMapHelp") !== "0");
+  useEffect(() => localStorage.setItem("showMapHelp", showHelp ? "1" : "0"), [showHelp]);
   const [planVersion, setPlanVersion] = useState(() => Date.now());
   const planImg = useFloorplanImage(planVersion, !!draft.floorplan);
   const [measured, setMeasured] = useState<{ a: [number, number]; b: [number, number] } | null>(null);
@@ -385,6 +389,9 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           >
             <Icon name="identify" />
           </button>
+          <button className={`icon-btn ${showHelp ? "on" : ""}`} onClick={() => setShowHelp(!showHelp)} title="Help: how mapping works and the keys">
+            <Icon name="help" />
+          </button>
         </div>
         {view === "patch" ? (
           <PatchView
@@ -432,6 +439,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
               pending={pending}
               capacityLeft={capacityLeft}
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
+              contentScene={contentScene}
               floorplan={planImg && draft.floorplan ? { img: planImg, ...draft.floorplan } : null}
               onMeasure={(a, b) => {
                 setMeasured({ a, b });
@@ -463,50 +471,52 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
         )}
       </div>
 
-      <aside className="side right">
-        {showPlan && (
-          <FloorplanPanel
-            draft={draft}
-            setDraft={setDraft}
-            img={planImg}
-            onUploaded={() => setPlanVersion(Date.now())}
-            measuring={tool === "measure"}
-            setMeasuring={(on) => setTool(on ? "measure" : "select")}
-            measured={measured}
-            onClose={() => setShowPlan(false)}
-            onError={onError}
-          />
-        )}
-        {selectedMany.length > 1 ? (
-          <MultiInspector fs={selectedMany} draft={draft} setDraft={setDraft} onSelect={selectFixtures} openDialog={setDialog} />
-        ) : selectedFixture ? (
-          <FixtureInspector
-            key={selectedFixture.id}
-            f={selectedFixture}
-            draft={draft}
-            setDraft={setDraft}
-            pending={pending.has(selectedFixture.id)}
-            onClose={() => selectFixtures([])}
-            onSelect={(id) => selectFixtures([id])}
-            openDialog={setDialog}
-            onDensity={(ledsPerM) => setOpts((o) => ({ ...o, ledsPerM }))}
-          />
-        ) : selectedNode ? (
-          <NodeInspector
-            key={selectedNode.id}
-            node={selectedNode}
-            draft={draft}
-            setDraft={setDraft}
-            found={found.data?.find((d) => d.ip === selectedNode.ip) ?? null}
-            health={health?.nodes.find((h) => h.id === selectedNode.id) ?? null}
-            onRemoved={() => setSelNode(null)}
-            onRenamed={found.reload}
-            onError={onError}
-          />
-        ) : (
-          <Help draft={draft} />
-        )}
-      </aside>
+      {(showPlan || selectedMany.length > 1 || selectedFixture || selectedNode || showHelp) && (
+        <aside className="side right">
+          {showPlan && (
+            <FloorplanPanel
+              draft={draft}
+              setDraft={setDraft}
+              img={planImg}
+              onUploaded={() => setPlanVersion(Date.now())}
+              measuring={tool === "measure"}
+              setMeasuring={(on) => setTool(on ? "measure" : "select")}
+              measured={measured}
+              onClose={() => setShowPlan(false)}
+              onError={onError}
+            />
+          )}
+          {selectedMany.length > 1 ? (
+            <MultiInspector fs={selectedMany} draft={draft} setDraft={setDraft} onSelect={selectFixtures} openDialog={setDialog} />
+          ) : selectedFixture ? (
+            <FixtureInspector
+              key={selectedFixture.id}
+              f={selectedFixture}
+              draft={draft}
+              setDraft={setDraft}
+              pending={pending.has(selectedFixture.id)}
+              onClose={() => selectFixtures([])}
+              onSelect={(id) => selectFixtures([id])}
+              openDialog={setDialog}
+              onDensity={(ledsPerM) => setOpts((o) => ({ ...o, ledsPerM }))}
+            />
+          ) : selectedNode ? (
+            <NodeInspector
+              key={selectedNode.id}
+              node={selectedNode}
+              draft={draft}
+              setDraft={setDraft}
+              found={found.data?.find((d) => d.ip === selectedNode.ip) ?? null}
+              health={health?.nodes.find((h) => h.id === selectedNode.id) ?? null}
+              onRemoved={() => setSelNode(null)}
+              onRenamed={found.reload}
+              onError={onError}
+            />
+          ) : (
+            showHelp && <Help draft={draft} onClose={() => setShowHelp(false)} />
+          )}
+        </aside>
+      )}
       {dialog?.kind === "rows" && <RowsDialog draft={draft} setDraft={setDraft} onDone={selectFixtures} onClose={() => setDialog(null)} />}
       {dialog?.kind === "autopatch" && <AutoPatchDialog draft={draft} setDraft={setDraft} ids={dialog.ids} onClose={() => setDialog(null)} />}
       {dialog?.kind === "array" && <ArrayDialog draft={draft} setDraft={setDraft} ids={dialog.ids} onDone={selectFixtures} onClose={() => setDialog(null)} />}
@@ -1193,11 +1203,18 @@ function fullWhiteAmps(p: Project, node: string): number {
   return (px * 3 * ma) / 1000;
 }
 
-function Help({ draft }: { draft: Project }) {
+function Help({ draft, onClose }: { draft: Project; onClose: () => void }) {
   const px = draft.fixtures.reduce((s, f) => s + f.pixel_count, 0);
   return (
     <div className="section">
-      <h3>Mapping</h3>
+      <div className="row">
+        <h3 className="grow" style={{ margin: 0 }}>
+          Mapping
+        </h3>
+        <button className="icon-btn" onClick={onClose} title="Hide the help (the ? button in the toolbar brings it back)">
+          <Icon name="close" />
+        </button>
+      </div>
       <ol style={{ paddingLeft: 18, margin: "0 0 12px", lineHeight: 1.7 }}>
         <li>
           <b>Floor plan</b>: put a drawing of the room under the map and measure a wall to give it its real scale.

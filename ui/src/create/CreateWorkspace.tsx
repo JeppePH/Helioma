@@ -354,6 +354,7 @@ function SceneEditor({ header, project, mapProject, scene, setScene, preview, si
           selected={null}
           look="show"
           floorplan={plan}
+          contentScene={scene}
           layerEdit={{
             layers: scene.layers.filter((l) => l.enabled),
             selected: open,

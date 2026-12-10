@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { pixelPositions, type Pt } from "../geometry";
-import type { PreviewMap } from "../preview";
+import { useContent, useShowContent, type PreviewMap } from "../preview";
+import { Icon } from "../icons";
 import {
   areaCorners,
   bounds,
@@ -63,6 +64,8 @@ interface Props {
   onReplace?: (f: Fixture, mergeKey: string) => void;
   /** Edit layer areas instead of fixtures (fixtures are locked). */
   layerEdit?: LayerEdit;
+  /** The scene whose generated picture can be shown under the LEDs (the eye button). The LEDs always show the real output. */
+  contentScene?: unknown;
   /** Floor plan picture under everything, placed in cm. */
   floorplan?: { img: HTMLImageElement; x: number; y: number; w: number; h: number; opacity: number } | null;
   /** The same canvas everywhere, showing what the lights output. "edit" (Mapping) adds wiring marks, names and zone tints on top. */
@@ -115,6 +118,7 @@ export function MapCanvas({
   onReplace,
   layerEdit,
   floorplan,
+  contentScene,
   onMeasure,
   look = "edit",
 }: Props) {
@@ -131,6 +135,24 @@ export function MapCanvas({
   const drag = useRef<Drag | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   const fitted = useRef(false);
+  const [showContent, setShowContent] = useShowContent();
+  const content = useContent(contentScene, showContent && contentScene !== undefined);
+  // The content image as a small canvas, scaled up over the stage when drawing.
+  const contentCanvas = useMemo(() => {
+    if (!content) return null;
+    const c = document.createElement("canvas");
+    c.width = content.cols;
+    c.height = content.rows;
+    const img = new ImageData(content.cols, content.rows);
+    for (let i = 0; i < content.cols * content.rows; i++) {
+      img.data[i * 4] = content.rgb[i * 3];
+      img.data[i * 4 + 1] = content.rgb[i * 3 + 1];
+      img.data[i * 4 + 2] = content.rgb[i * 3 + 2];
+      img.data[i * 4 + 3] = 255;
+    }
+    c.getContext("2d")!.putImageData(img, 0, 0);
+    return c;
+  }, [content]);
 
   const allPositions = useMemo(() => project.fixtures.map((f) => ({ f, px: pixelPositions(f) })), [project.fixtures]);
   const positions = useMemo(() => (hidden && hidden.size > 0 ? allPositions.filter(({ f }) => !hidden.has(f.id)) : allPositions), [allPositions, hidden]);
@@ -387,6 +409,14 @@ export function MapCanvas({
     }
 
     const [s0, s1] = [toPx([0, 0]), toPx([project.stage.width, project.stage.height])];
+    // The generated picture, faint, under the LEDs (only when asked for with the eye button).
+    if (contentCanvas) {
+      ctx.save();
+      ctx.globalAlpha = 0.4;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(contentCanvas, s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
+      ctx.restore();
+    }
     if (!show) {
       ctx.strokeStyle = "#262a32";
       ctx.lineWidth = 1;
@@ -967,6 +997,15 @@ export function MapCanvas({
         </div>
       )}
       <div className="zoom">
+        {contentScene !== undefined && (
+          <button
+            className={showContent ? "on" : ""}
+            onClick={() => setShowContent(!showContent)}
+            title={`Content: show the generated picture under the LEDs (${showContent ? "on" : "off"}). The LEDs always show what the lights send.`}
+          >
+            <Icon name="eye" size={15} />
+          </button>
+        )}
         <button onClick={() => zoomBy(1 / 1.3)} title="Zoom out">
           −
         </button>

@@ -4,12 +4,14 @@ import { MapCanvas } from "./map/MapCanvas";
 import { usePlanUnderlay } from "./map/Plan";
 import type { PreviewMap } from "./preview";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
-import type { Health, LightState, Project, SavedScene, ScheduleStatus } from "./types";
+import type { Health, LightState, Project, SavedScene, Scene, ScheduleStatus } from "./types";
 import { Dot, NumberInput } from "./ui";
 
 interface Props {
   project: Project;
   light: LightState;
+  /** The scene the lights show, for the content picture under the LEDs. */
+  contentScene?: Scene;
   onLight: (patch: Partial<LightState> & { resume?: boolean }) => void;
   preview: PreviewMap | null;
   health: Health | null;
@@ -25,7 +27,7 @@ function sceneThumb(s: SavedScene): string {
 }
 
 /** Everyday control: on/off, brightness, mode and scenes. Applies at once, like a wall switch. */
-export function LiveWorkspace({ project, light, onLight, preview, health, schedule }: Props) {
+export function LiveWorkspace({ project, contentScene, light, onLight, preview, health, schedule }: Props) {
   const plan = usePlanUnderlay(project);
   const scenes = project.scenes ?? [];
   const modes = project.modes ?? [];
@@ -121,7 +123,7 @@ export function LiveWorkspace({ project, light, onLight, preview, health, schedu
         )}
       </aside>
       <div className="center">
-        <MapCanvas project={project} preview={preview} selected={null} look="show" floorplan={plan} />
+        <MapCanvas project={project} preview={preview} selected={null} look="show" floorplan={plan} contentScene={contentScene} />
       </div>
     </div>
   );

@@ -86,6 +86,8 @@ export function App() {
   const dirty = saved !== null && !same(withLayoutOf(project.value, saved.project), saved.project);
   const scenes = project.value.scenes ?? [];
   const editingScene = scenes.find((s) => s.id === editing) ?? null;
+  // The scene the lights show now (for the content picture under the LEDs).
+  const lightsScene = light ? ((saved?.project.scenes ?? []).find((s) => s.id === light.scene_id) ?? light.scene) : undefined;
 
   // What the lights run now: the deployed project. Fixtures that differ are drawn inactive until Deploy.
   const onLights = saved?.project;
@@ -211,22 +213,29 @@ export function App() {
           Helioma
         </span>
         <FileMenu session={session} mapDirty={dirty} onLoaded={sessionLoaded} onError={setError} />
-        <nav className="tabs">
-          {(
+        {(
+          [
             [
               ["map", "Mapping", "map"],
               ["create", "Scenes", "scenes"],
+              ["live", "Live", "live"],
+            ],
+            [
               ["schedule", "Modes", "modes"],
               ["inputs", "Inputs", "sun"],
-              ["live", "Live", "live"],
-            ] as const
-          ).map(([w, label, icon]) => (
-            <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
-              <Icon name={icon} size={15} />
-              {label}
-            </button>
-          ))}
-        </nav>
+            ],
+          ] as const
+        ).map((group, gi) => (
+          // Setting up and running the lights first; what drives them over the day in a group of its own.
+          <nav key={gi} className="tabs">
+            {group.map(([w, label, icon]) => (
+              <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
+                <Icon name={icon} size={15} />
+                {label}
+              </button>
+            ))}
+          </nav>
+        ))}
         <span className="grow" />
         <div className="top-actions">
           {ws === "map" ? (
@@ -333,6 +342,7 @@ export function App() {
             pending={pending}
             health={h}
             onError={setError}
+            contentScene={lightsScene}
           />
         )}
         {saved && light && ws === "create" && (
@@ -384,7 +394,15 @@ export function App() {
           />
         )}
         {saved && light && ws === "live" && (
-          <LiveWorkspace project={saved.project} light={light} onLight={setLightNow} preview={preview} health={h} schedule={schedule.data} />
+          <LiveWorkspace
+            contentScene={lightsScene}
+            project={saved.project}
+            light={light}
+            onLight={setLightNow}
+            preview={preview}
+            health={h}
+            schedule={schedule.data}
+          />
         )}
         {showHealth && (
           <div className="drawer">

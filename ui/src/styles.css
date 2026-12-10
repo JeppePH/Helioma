@@ -169,10 +169,12 @@ button.status-pill:hover:not(:disabled) { background: rgba(245, 197, 66, 0.14); 
 }
 .toolbar > * { flex: none; white-space: nowrap; }
 .toolbar button { min-height: 30px; }
+.toolbar button:not(.icon-btn) { padding: 0 8px; gap: 5px; }
+.toolbar .icon-btn { width: 28px; }
 .toolbar select { max-width: 200px; min-height: 30px; }
 .toolbar .switch { padding: 0 6px; font-size: 12px; }
 .seg-choice > button { white-space: nowrap; }
-.toolbar .sep { width: 1px; height: 20px; background: var(--line-2); margin: 0 5px; }
+.toolbar .sep { width: 1px; height: 20px; background: var(--line-2); margin: 0 3px; }
 .toolopts { position: absolute; top: 62px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; gap: 8px; align-items: center;
   padding: 6px 12px; border-radius: 10px; background: rgba(17, 19, 22, 0.9); backdrop-filter: blur(10px); border: 1px solid var(--line-2); font-size: 12px; white-space: nowrap; box-shadow: var(--shadow); }
 .hud { position: absolute; bottom: var(--s3); left: var(--s3); z-index: 2; font-size: 12px; color: var(--muted); background: rgba(10, 11, 13, 0.75); backdrop-filter: blur(6px); padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); }
