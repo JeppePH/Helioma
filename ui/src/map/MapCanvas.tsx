@@ -208,7 +208,8 @@ export function MapCanvas({
         y0 = Math.min(y0, q[1]);
         y1 = Math.max(y1, q[1]);
       }
-    if (x0 === Infinity) [x0, x1, y0, y1] = [0, project.stage.width, 0, project.stage.height];
+    // The stage always counts, so Fit shows the whole stage (also after it is resized).
+    [x0, x1, y0, y1] = [Math.min(x0, 0), Math.max(x1, project.stage.width), Math.min(y0, 0), Math.max(y1, project.stage.height)];
     const w = Math.max(x1 - x0, 50);
     const h = Math.max(y1 - y0, 50);
     const scale = Math.min((size.w - 120) / w, (size.h - 160) / h, 40);

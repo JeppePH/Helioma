@@ -102,7 +102,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.value]);
 
-  // Every change goes to the lights and is saved shortly after the last edit (a drag saves once it stops).
+  // Every change goes to the lights and is saved right after the edit (typing a pixel count shows on the LEDs as you type).
   useEffect(() => {
     if (!saved || !projectDirty) return;
     const now = project.value;
@@ -114,7 +114,7 @@ export function App() {
           setLibError(null);
         })
         .catch((e: unknown) => setLibError(message(e)));
-    }, 300);
+    }, 120);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.value, saved, projectDirty]);

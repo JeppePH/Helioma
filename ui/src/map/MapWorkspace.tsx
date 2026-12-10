@@ -140,8 +140,14 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
   const identifyKey = live.filter((id) => !pending.has(id)).join(",");
   useEffect(() => {
     if (!identifyOnSelect || !identifyKey) return;
-    api.post("/api/identify", { fixtures: identifyKey.split(","), seconds: 15 }).catch(() => undefined);
-    return () => void api.post("/api/identify", { fixture: null }).catch(() => undefined);
+    // Stays lit until another strip is picked or Identify is turned off: renewed before the engine's 10-minute limit.
+    const send = () => void api.post("/api/identify", { fixtures: identifyKey.split(","), seconds: 600 }).catch(() => undefined);
+    send();
+    const t = window.setInterval(send, 300_000);
+    return () => {
+      window.clearInterval(t);
+      void api.post("/api/identify", { fixture: null }).catch(() => undefined);
+    };
   }, [identifyKey, identifyOnSelect]);
 
   // While walking, light the current strip (for 2 minutes, or until the next one).
