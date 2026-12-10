@@ -412,7 +412,7 @@ function BackupsSection({ onRestore, onError }: { onRestore: (p: Project) => voi
         </button>
       </div>
       <div className="small muted" style={{ margin: "4px 0 8px" }}>
-        Helioma keeps a copy of the project from before each Deploy, and every 30 minutes while scenes and modes change (the last 20).
+        Helioma keeps a copy of the project every 30 minutes while it changes (the last 20).
       </div>
       {open &&
         names.map((n) => (

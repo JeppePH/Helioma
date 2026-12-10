@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { pixelPositions, type Pt } from "../geometry";
 import { useContent, useShowContent, type PreviewMap } from "../preview";
 import { Icon } from "../icons";
+import type { PlanUnderlay } from "./Plan";
 import {
   areaCorners,
   bounds,
@@ -67,7 +68,7 @@ interface Props {
   /** The scene whose generated picture can be shown under the LEDs (the eye button). The LEDs always show the real output. */
   contentScene?: unknown;
   /** Floor plan picture under everything, placed in cm. */
-  floorplan?: { img: HTMLImageElement; x: number; y: number; w: number; h: number; opacity: number } | null;
+  floorplan?: PlanUnderlay | null;
   /** The same canvas everywhere, showing what the lights output. "edit" (Mapping) adds wiring marks, names and zone tints on top. */
   look?: "edit" | "show";
   /** Measure tool: two clicks give a distance (cm). */
@@ -400,7 +401,7 @@ export function MapCanvas({
     }
 
     // Floor plan under everything.
-    if (floorplan && floorplan.img.complete && floorplan.img.naturalWidth > 0) {
+    if (floorplan) {
       const [p0, p1] = [toPx([floorplan.x, floorplan.y]), toPx([floorplan.x + floorplan.w, floorplan.y + floorplan.h])];
       ctx.save();
       ctx.globalAlpha = floorplan.opacity;
@@ -449,7 +450,7 @@ export function MapCanvas({
       const k = Math.min(255 / lit, 1 + (255 - lit) / 128);
       return [cr * k, cg * k, cb * k];
     };
-    // Fixtures changed since the last Deploy are drawn inactive: the lights don't run them like this yet.
+    // Fixtures the lights don't run yet (pending) are drawn inactive.
     const liveOf = (f: { id: string }, n: number) => {
       if (pending?.has(f.id)) return null;
       const live = preview?.get(f.id);
@@ -564,7 +565,7 @@ export function MapCanvas({
           ctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
           ctx.stroke();
         }
-        const text = f.name + (isPending ? "  (not deployed)" : "");
+        const text = f.name + (isPending ? "  (not on the lights)" : "");
         const lx = sx + r + 6;
         const ly = sy - r - 4;
         const lw = text.length * 6;

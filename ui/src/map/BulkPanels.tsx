@@ -685,7 +685,7 @@ export function FilesDialog({ draft, setDraft, onClose }: { draft: Project; setD
       <input type="file" accept=".json,.csv,text/csv,application/json" onChange={(e) => e.target.files?.[0] && void load(e.target.files[0])} />
       <div className="small muted" style={{ marginTop: 6 }}>
         A layout or project .json replaces the nodes, zones and strips. A .csv updates strips by name and adds new ones (they need node, points and pixels).
-        Nothing reaches the lights until you Deploy, and Undo takes it back.
+        They reach the lights at once, and Undo takes them back.
       </div>
       {msg && (
         <div className={`small ${msg.ok ? "" : "warn"}`} style={{ marginTop: 8 }}>

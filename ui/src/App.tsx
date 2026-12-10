@@ -4,7 +4,6 @@ import { CreateWorkspace } from "./create/CreateWorkspace";
 import { HealthPanel } from "./HealthPanel";
 import { useHistory } from "./history";
 import { Icon } from "./icons";
-import { withLayoutOf } from "./library";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
 import { usePreview } from "./preview";
@@ -80,23 +79,14 @@ export function App() {
     });
 
   const projectDirty = saved !== null && !same(project.value, saved.project);
-  // Scenes, modes and settings save on their own; only the layout waits for Deploy.
-  const libraryNow = saved ? withLayoutOf(saved.project, project.value) : null;
-  const libraryDirty = saved !== null && libraryNow !== null && !same(libraryNow, saved.project);
-  const dirty = saved !== null && !same(withLayoutOf(project.value, saved.project), saved.project);
+  // Everything saves on its own: mapping, scenes, modes and settings. Undo takes a change back.
   const scenes = project.value.scenes ?? [];
   const editingScene = scenes.find((s) => s.id === editing) ?? null;
   // The scene the lights show now (for the content picture under the LEDs).
   const lightsScene = light ? ((saved?.project.scenes ?? []).find((s) => s.id === light.scene_id) ?? light.scene) : undefined;
 
-  // What the lights run now: the deployed project. Fixtures that differ are drawn inactive until Deploy.
-  const onLights = saved?.project;
-  const pending = useMemo(() => {
-    const out = new Set<string>();
-    const liveById = new Map((onLights?.fixtures ?? []).map((f) => [f.id, JSON.stringify(f)]));
-    for (const f of project.value.fixtures) if (liveById.get(f.id) !== JSON.stringify(f)) out.add(f.id);
-    return out;
-  }, [project.value, onLights]);
+  // Placed strips are on the lights straight away (a moment after the last change), so nothing is drawn inactive.
+  const pending = useMemo(() => new Set<string>(), []);
 
   // Check the draft shortly after each change.
   const timer = useRef<number | undefined>(undefined);
@@ -112,21 +102,22 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.value]);
 
-  // Scenes, modes and settings save on their own, shortly after the last change.
+  // Every change goes to the lights and is saved shortly after the last edit (a drag saves once it stops).
   useEffect(() => {
-    if (!saved || !libraryDirty || !libraryNow) return;
+    if (!saved || !projectDirty) return;
+    const now = project.value;
     const t = window.setTimeout(() => {
       api
-        .put("/api/project?backup=false", libraryNow)
+        .put("/api/project?backup=false", now)
         .then(() => {
-          setSaved({ project: libraryNow });
+          setSaved({ project: now });
           setLibError(null);
         })
         .catch((e: unknown) => setLibError(message(e)));
-    }, 500);
+    }, 300);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.value, saved, libraryDirty]);
+  }, [project.value, saved, projectDirty]);
 
   // Editing a scene shows it on the lights, once the edit is saved (a manual change: a running
   // mode pauses for the hold time). Can be switched off in the scene editor.
@@ -144,25 +135,18 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingScene, saved, showWhileEditing]);
 
+  /** Save now instead of after the short wait (Ctrl+S). */
   const save = useCallback(async () => {
-    if (!saved) return;
+    if (!saved || !projectDirty) return;
     try {
-      if (projectDirty) await api.put("/api/project", project.value);
+      await api.put("/api/project?backup=false", project.value);
       setLibError(null);
       setSaved({ project: project.value });
-      setError(null);
       session.reload();
     } catch (e) {
-      setError(message(e));
+      setLibError(message(e));
     }
   }, [saved, projectDirty, project.value]);
-
-  /** Drop unsaved map changes; scenes and modes are kept (they are saved already). */
-  const revert = async () => {
-    if (!saved) return;
-    project.set(withLayoutOf(saved.project, project.value));
-    await api.post("/api/project/revert", {}).catch(() => undefined);
-  };
 
   /** Change the lights now (on/off, brightness, scene, mode, resume). */
   function setLightNow(patch: Partial<LightState> & { resume?: boolean; fade?: number }) {
@@ -212,7 +196,7 @@ export function App() {
           <span className="brand-mark" />
           Helioma
         </span>
-        <FileMenu session={session} mapDirty={dirty} onLoaded={sessionLoaded} onError={setError} />
+        <FileMenu session={session} mapDirty={projectDirty} onLoaded={sessionLoaded} onError={setError} />
         {(
           [
             [
@@ -238,40 +222,19 @@ export function App() {
         ))}
         <span className="grow" />
         <div className="top-actions">
-          {ws === "map" ? (
+          {ws !== "live" && (
             <>
-              {dirty && <span className="status-pill warn">Not deployed</span>}
-              <button className="ghost" onClick={() => void revert()} disabled={!dirty} title="Drop the mapping changes since the last Deploy">
-                Revert
-              </button>
-              <button
-                className="primary"
-                onClick={() => void save()}
-                disabled={!dirty || check.errors.length > 0}
-                title="Send the mapping to the lights and keep it (Ctrl+S)"
-              >
-                <Icon name="deploy" size={14} />
-                Deploy
-              </button>
-            </>
-          ) : (
-            <>
-              {dirty && (
-                <button className="status-pill warn" onClick={() => setWs("map")} title="Mapping has changes that are not deployed">
-                  Mapping not deployed
-                </button>
-              )}
-              {ws !== "live" && (
+              <span className="status-pill" title="Everything saves and reaches the lights on its own. Ctrl+Z undoes.">
+                {projectDirty ? (
+                  "Saving…"
+                ) : (
+                  <>
+                    <Icon name="check" size={12} /> Saved
+                  </>
+                )}
+              </span>
+              {ws !== "map" && (
                 <>
-                  <span className="status-pill" title="Scenes, modes and settings save on their own. Ctrl+Z undoes.">
-                    {libraryDirty ? (
-                      "Saving…"
-                    ) : (
-                      <>
-                        <Icon name="check" size={12} /> Saved
-                      </>
-                    )}
-                  </span>
                   <button className="icon-btn" onClick={project.undo} disabled={!project.canUndo} title="Undo (Ctrl+Z)">
                     <Icon name="undo" />
                   </button>
@@ -307,7 +270,7 @@ export function App() {
 
       {h?.project_error && (
         <div className="banner bad">
-          Could not load {h.project_path}: {h.project_error}. Running an empty project; Deploy keeps the broken file as .json.bad.
+          Could not load {h.project_path}: {h.project_error}. Running an empty project; saving keeps the broken file as .json.bad.
         </div>
       )}
       {error && (
@@ -320,13 +283,13 @@ export function App() {
       )}
       {libError && (
         <div className="banner bad">
-          Could not save scenes and modes: {libError}
+          Could not save: {libError}
           <button className="ghost" onClick={() => setLibError(null)}>
             ✕
           </button>
         </div>
       )}
-      {check.errors.length > 0 && <div className="banner bad">Can't deploy yet: {check.errors.join(" · ")}</div>}
+      {check.errors.length > 0 && <div className="banner bad">Not on the lights yet: {check.errors.join(" · ")}</div>}
       {check.warnings.length > 0 && ws === "map" && <div className="banner warn">{check.warnings.join(" · ")}</div>}
 
       <div key={generation} style={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
@@ -369,7 +332,7 @@ export function App() {
             light={light}
             schedule={schedule.data}
             onLight={setLightNow}
-            dirty={libraryDirty}
+            dirty={projectDirty}
             signals={signals.data}
           />
         )}

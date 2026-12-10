@@ -36,7 +36,7 @@ export function CreateWorkspace(props: Props) {
   const scenes = project.scenes ?? [];
   const cur = scenes.find((s) => s.id === editing) ?? null;
   const [menu, setMenu] = useState(false);
-  // The map shows the deployed layout (what the lights run), not unsaved mapping edits.
+  // The map shows the saved layout: what the lights run.
   const plan = usePlanUnderlay(savedProject);
 
   const create = (name: string, scene: Scene) => {
@@ -182,7 +182,7 @@ export function CreateWorkspace(props: Props) {
 interface EditorProps {
   header: ReactNode;
   project: Project;
-  /** The deployed project, drawn on the map. */
+  /** The saved project (what the lights run), drawn on the map. */
   mapProject: Project;
   lightsScene?: Scene;
   scene: Scene;

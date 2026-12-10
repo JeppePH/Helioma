@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Icon, type IconName } from "../icons";
-import { FloorplanPanel, useFloorplanImage, WalkBar, walkOrder } from "./Plan";
+import { FloorplanPanel, useFloorplanImage, usePlanSource, WalkBar, walkOrder } from "./Plan";
 import { api, usePoll } from "../api";
 import {
   addFixture,
@@ -69,6 +69,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
   useEffect(() => localStorage.setItem("showMapHelp", showHelp ? "1" : "0"), [showHelp]);
   const [planVersion, setPlanVersion] = useState(() => Date.now());
   const planImg = useFloorplanImage(planVersion, !!draft.floorplan);
+  const planSrc = usePlanSource(planImg, draft.floorplan);
   const [measured, setMeasured] = useState<{ a: [number, number]; b: [number, number] } | null>(null);
   // Walk the strips: the fixture ids in order and where we are.
   const [walk, setWalk] = useState<{ ids: string[]; i: number } | null>(null);
@@ -462,7 +463,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
               capacityLeft={capacityLeft}
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
               contentScene={contentScene}
-              floorplan={planImg && draft.floorplan ? { img: planImg, ...draft.floorplan } : null}
+              floorplan={planSrc && draft.floorplan ? { ...draft.floorplan, img: planSrc } : null}
               onMeasure={(a, b) => {
                 setMeasured({ a, b });
                 setTool("select");
@@ -1240,9 +1241,8 @@ function Help({ draft, onClose }: { draft: Project; onClose: () => void }) {
           <b>Walk the strips</b>: each strip lights white on the real LEDs in turn; draw where you see it on the plan.
         </li>
         <li>
-          <b>Deploy</b> (<span className="kbd">Ctrl</span>+<span className="kbd">S</span>) sends the mapping to the lights. Until then, new and changed strips
-          show grey.
-          <b>Patch</b> (<span className="kbd">P</span>) lists every output and any clashes.
+          Changes reach the lights as you make them and save on their own; <span className="kbd">Ctrl</span>+<span className="kbd">Z</span> undoes. <b>Patch</b>{" "}
+          (<span className="kbd">P</span>) lists every output and any clashes.
         </li>
       </ol>
       <div className="small muted">
