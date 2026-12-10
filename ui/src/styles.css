@@ -107,6 +107,10 @@ input[type="file"]::file-selector-button { font: inherit; color: var(--text); ba
 .tabs button:hover:not(:disabled) { background: var(--panel-2); color: var(--text-2); border: none; }
 .tabs button.active { background: var(--panel-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2), 0 1px 2px rgba(0, 0, 0, 0.4); }
 .tabs button.active .icon-svg { color: var(--accent); }
+.settings-tab { min-height: 30px; margin-left: var(--s2); padding: 0 12px; border-radius: 9px; color: var(--muted); background: transparent; border: 1px solid var(--line); font-weight: 500; }
+.settings-tab:hover:not(:disabled) { color: var(--text-2); background: var(--panel-2); }
+.settings-tab.active { background: var(--panel-3); color: var(--text); border-color: var(--line-2); }
+.settings-tab.active .icon-svg { color: var(--accent); }
 .top-actions { display: flex; align-items: center; gap: var(--s2); }
 .status-pill {
   display: inline-flex; align-items: center; gap: 5px; min-height: 24px; padding: 0 9px; border-radius: 99px;

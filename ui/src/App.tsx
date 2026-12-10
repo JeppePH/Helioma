@@ -231,11 +231,10 @@ export function App() {
         <nav className="tabs">
           {(
             [
-              ["live", "Live", "live"],
-              ["map", "Map", "map"],
+              ["map", "Mapping", "map"],
               ["create", "Scenes", "scenes"],
               ["schedule", "Modes", "modes"],
-              ["inputs", "Settings", "settings"],
+              ["live", "Live", "live"],
             ] as const
           ).map(([w, label, icon]) => (
             <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
@@ -264,8 +263,8 @@ export function App() {
           ) : (
             <>
               {dirty && (
-                <button className="status-pill warn" onClick={() => setWs("map")} title="The map has changes that are not saved">
-                  Map not saved
+                <button className="status-pill warn" onClick={() => setWs("map")} title="Mapping has changes that are not saved">
+                  Mapping not saved
                 </button>
               )}
               {ws !== "live" && (
@@ -301,6 +300,10 @@ export function App() {
               <Dot ok={offline ? false : null} /> {offline ? "Engine not reachable" : "Connecting…"}
             </>
           )}
+        </button>
+        <button className={`settings-tab ${ws === "inputs" ? "active" : ""}`} onClick={() => setWs("inputs")} title="Settings">
+          <Icon name="settings" size={15} />
+          Settings
         </button>
       </header>
 
