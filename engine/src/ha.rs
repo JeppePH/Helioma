@@ -1,0 +1,445 @@
+//! Home Assistant over MQTT: discovery messages so Helioma shows up as a device, state published
+//! back, and commands turned into light-state changes. Home Assistant only sets state (on/off,
+//! brightness, scene, mode, resume); everything else stays in Helioma (decision 0002).
+//!
+//! Entities, all on one device "Helioma":
+//! - light (JSON schema): on/off, brightness, effect = saved scene, transition = crossfade
+//! - select "Scene": the saved scenes
+//! - select "Mode": the modes, plus "No mode"
+//! - button "Resume schedule": hand control back to the mode
+//! - sensor "Running": what runs now and why
+//! - binary sensor "Problem": a node is offline, the frame rate is low or a node is power limited
+//! - sensors "Nodes online", "Frame rate" and "Current": engine health
+
+use crate::model::Project;
+use crate::schedule::ScheduleStatus;
+use crate::state::{LightState, LightStatePatch};
+use serde_json::{json, Value};
+
+pub const BASE: &str = "helioma";
+pub const PREFIX: &str = "homeassistant";
+pub const AVAILABILITY: &str = "helioma/status";
+/// Home Assistant announces itself here ("online") after a restart; we then send discovery again.
+pub const HA_STATUS: &str = "homeassistant/status";
+pub const NO_MODE: &str = "No mode";
+pub const NO_SCENE: &str = "Custom look";
+
+pub const LIGHT_SET: &str = "helioma/light/set";
+pub const SCENE_SET: &str = "helioma/scene/set";
+pub const MODE_SET: &str = "helioma/mode/set";
+pub const RESUME: &str = "helioma/resume";
+
+/// Topics to subscribe to while Home Assistant is on.
+pub const COMMANDS: [&str; 5] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, HA_STATUS];
+
+const ENTITIES: [(&str, &str); 9] = [
+    ("light", "light"),
+    ("select", "scene"),
+    ("select", "mode"),
+    ("button", "resume"),
+    ("sensor", "running"),
+    ("binary_sensor", "problem"),
+    ("sensor", "nodes_online"),
+    ("sensor", "fps"),
+    ("sensor", "current"),
+];
+
+pub const HEALTH_STATE: &str = "helioma/health/state";
+
+fn config_topic(component: &str, object: &str) -> String {
+    format!("{PREFIX}/{component}/{BASE}/{object}/config")
+}
+
+fn device() -> Value {
+    json!({
+        "identifiers": ["helioma"],
+        "name": "Helioma",
+        "manufacturer": "Helioma",
+        "model": "LED mapping engine",
+        "sw_version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+fn scene_names(p: &Project) -> Vec<String> {
+    p.scenes.iter().map(|s| s.name.clone()).collect()
+}
+
+/// Retained discovery messages (topic, JSON payload).
+pub fn discovery(p: &Project) -> Vec<(String, String)> {
+    let common = |object: &str| {
+        json!({
+            "unique_id": format!("helioma_{object}"),
+            "object_id": format!("helioma_{object}"),
+            "availability_topic": AVAILABILITY,
+            "device": device(),
+        })
+    };
+    let merge = |mut a: Value, b: Value| {
+        if let (Some(a), Value::Object(b)) = (a.as_object_mut(), b) {
+            a.extend(b);
+        }
+        a
+    };
+    let mut scenes = scene_names(p);
+    let light = merge(
+        common("light"),
+        json!({
+            "name": null,
+            "schema": "json",
+            "command_topic": LIGHT_SET,
+            "state_topic": "helioma/light/state",
+            "brightness": true,
+            "brightness_scale": 255,
+            "supported_color_modes": ["brightness"],
+            "effect": !scenes.is_empty(),
+            "effect_list": scenes,
+            "icon": "mdi:led-strip-variant",
+        }),
+    );
+    scenes.push(NO_SCENE.into());
+    let scene = merge(
+        common("scene"),
+        json!({
+            "name": "Scene",
+            "command_topic": SCENE_SET,
+            "state_topic": "helioma/scene/state",
+            "options": scenes,
+            "icon": "mdi:palette",
+        }),
+    );
+    let mut modes = vec![NO_MODE.to_string()];
+    modes.extend(p.modes.iter().map(|m| m.name.clone()));
+    let mode = merge(
+        common("mode"),
+        json!({
+            "name": "Mode",
+            "command_topic": MODE_SET,
+            "state_topic": "helioma/mode/state",
+            "options": modes,
+            "icon": "mdi:calendar-clock",
+        }),
+    );
+    let resume = merge(
+        common("resume"),
+        json!({
+            "name": "Resume schedule",
+            "command_topic": RESUME,
+            "payload_press": "PRESS",
+            "icon": "mdi:play-circle-outline",
+        }),
+    );
+    let running = merge(
+        common("running"),
+        json!({
+            "name": "Running",
+            "state_topic": "helioma/running/state",
+            "icon": "mdi:information-outline",
+        }),
+    );
+    let health = |object: &str, extra: Value| {
+        merge(
+            merge(
+                common(object),
+                json!({ "state_topic": HEALTH_STATE, "entity_category": "diagnostic" }),
+            ),
+            extra,
+        )
+    };
+    let problem = health(
+        "problem",
+        json!({
+            "name": "Problem",
+            "device_class": "problem",
+            "value_template": "{{ value_json.problem }}",
+            "json_attributes_topic": HEALTH_STATE,
+        }),
+    );
+    let nodes_online = health(
+        "nodes_online",
+        json!({
+            "name": "Nodes online",
+            "value_template": "{{ value_json.nodes_online }}",
+            "unit_of_measurement": "nodes",
+            "icon": "mdi:lan-connect",
+        }),
+    );
+    let fps = health(
+        "fps",
+        json!({
+            "name": "Frame rate",
+            "value_template": "{{ value_json.fps }}",
+            "unit_of_measurement": "fps",
+            "state_class": "measurement",
+            "icon": "mdi:speedometer",
+        }),
+    );
+    let current = health(
+        "current",
+        json!({
+            "name": "Current",
+            "value_template": "{{ value_json.amps }}",
+            "unit_of_measurement": "A",
+            "device_class": "current",
+            "state_class": "measurement",
+        }),
+    );
+    [
+        light,
+        scene,
+        mode,
+        resume,
+        running,
+        problem,
+        nodes_online,
+        fps,
+        current,
+    ]
+    .into_iter()
+    .zip(ENTITIES)
+    .map(|(v, (c, o))| (config_topic(c, o), v.to_string()))
+    .collect()
+}
+
+/// Empty retained messages that remove the entities from Home Assistant.
+pub fn removal() -> Vec<(String, String)> {
+    ENTITIES
+        .iter()
+        .map(|(c, o)| (config_topic(c, o), String::new()))
+        .collect()
+}
+
+/// Retained state messages (topic, payload).
+pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String, String)> {
+    let scene = l
+        .scene_id
+        .as_deref()
+        .and_then(|id| p.scene(id))
+        .map(|s| s.name.clone());
+    let mode = l
+        .mode
+        .as_deref()
+        .and_then(|id| p.modes.iter().find(|m| m.id == id))
+        .map(|m| m.name.clone());
+    let mut light = json!({
+        "state": if l.on { "ON" } else { "OFF" },
+        "brightness": (l.brightness.clamp(0.0, 1.0) * 255.0).round() as u32,
+        "color_mode": "brightness",
+    });
+    if let Some(s) = &scene {
+        light["effect"] = json!(s);
+    }
+    let running = running_text(l, scene.as_deref(), mode.as_deref(), sched);
+    vec![
+        ("helioma/light/state".into(), light.to_string()),
+        (
+            "helioma/scene/state".into(),
+            scene.unwrap_or_else(|| NO_SCENE.into()),
+        ),
+        (
+            "helioma/mode/state".into(),
+            mode.unwrap_or_else(|| NO_MODE.into()),
+        ),
+        ("helioma/running/state".into(), running),
+    ]
+}
+
+fn running_text(
+    l: &LightState,
+    scene: Option<&str>,
+    mode: Option<&str>,
+    sched: &ScheduleStatus,
+) -> String {
+    if !l.on {
+        return "Off".into();
+    }
+    let scene = scene.unwrap_or(NO_SCENE);
+    let held = l
+        .override_until
+        .is_some_and(|t| t > chrono::Utc::now().timestamp());
+    let s = match (mode, held) {
+        (Some(m), true) => format!("{scene} (by hand, {m} paused)"),
+        (Some(m), false) => match &sched.next_at {
+            Some(t) => format!("{scene} ({m}, until {})", t.rsplit(' ').next().unwrap_or(t)),
+            None => format!("{scene} ({m})"),
+        },
+        (None, _) => format!("{scene} (by hand)"),
+    };
+    // Home Assistant sensor states are limited to 255 characters.
+    s.chars().take(250).collect()
+}
+
+/// Retained health message: problem ON/OFF, nodes online, frame rate, current and which nodes
+/// are offline. Rounded so it changes only when something real changes.
+pub fn health(h: &crate::health::Health) -> (String, String) {
+    let offline: Vec<&str> = h
+        .nodes
+        .iter()
+        .filter(|n| n.online != Some(true))
+        .map(|n| n.name.as_str())
+        .collect();
+    let limited = h.nodes.iter().any(|n| n.power_limited);
+    let fps = h.window.fps.round();
+    let low = fps < h.fps_target as f64 * 0.9;
+    let amps: f32 = h.nodes.iter().map(|n| n.amps).sum();
+    let problem = !offline.is_empty() || low || limited || h.project_error.is_some();
+    let v = json!({
+        "problem": if problem { "ON" } else { "OFF" },
+        "nodes_online": h.nodes.len() - offline.len(),
+        "nodes": h.nodes.len(),
+        "offline": offline.join(", "),
+        "fps": fps,
+        "amps": (amps * 2.0).round() / 2.0,
+        "power_limited": limited,
+    });
+    (HEALTH_STATE.into(), v.to_string())
+}
+
+/// What a command message asks for. Unknown names give an error to log.
+pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePatch, String> {
+    let text = String::from_utf8_lossy(payload);
+    let text = text.trim();
+    let scene_by_name = |name: &str| {
+        p.scenes
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| format!("no scene named '{name}'"))
+    };
+    let mut patch = LightStatePatch::default();
+    match topic {
+        LIGHT_SET => {
+            let v: Value = serde_json::from_str(text).map_err(|e| format!("light command: {e}"))?;
+            match v["state"].as_str() {
+                Some("ON") => patch.on = Some(true),
+                Some("OFF") => patch.on = Some(false),
+                _ => {}
+            }
+            if let Some(b) = v["brightness"].as_f64() {
+                patch.brightness = Some((b / 255.0) as f32);
+            }
+            if let Some(e) = v["effect"].as_str() {
+                patch.scene_id = Some(scene_by_name(e)?);
+            }
+            if let Some(t) = v["transition"].as_f64() {
+                patch.fade = Some(t as f32);
+            }
+        }
+        SCENE_SET => {
+            if text == NO_SCENE {
+                return Err("'Custom look' is shown, not picked".into());
+            }
+            patch.scene_id = Some(scene_by_name(text)?);
+        }
+        MODE_SET => {
+            patch.mode = Some(if text == NO_MODE {
+                None
+            } else {
+                Some(
+                    p.modes
+                        .iter()
+                        .find(|m| m.name == text)
+                        .map(|m| m.id.clone())
+                        .ok_or_else(|| format!("no mode named '{text}'"))?,
+                )
+            });
+        }
+        RESUME => patch.resume = true,
+        _ => return Err(format!("not a command topic: {topic}")),
+    }
+    Ok(patch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schedule::{Mode, SavedScene};
+
+    fn project() -> Project {
+        let mut p = Project::empty();
+        p.scenes = vec![
+            SavedScene {
+                id: "s1".into(),
+                name: "Sunset".into(),
+                scene: crate::render::Scene::warm_white(),
+            },
+            SavedScene {
+                id: "s2".into(),
+                name: "Cozy".into(),
+                scene: crate::render::Scene::warm_white(),
+            },
+        ];
+        p.modes = vec![Mode {
+            id: "m1".into(),
+            name: "Everyday".into(),
+            slots: vec![],
+        }];
+        p
+    }
+
+    #[test]
+    fn discovery_lists_scenes_and_modes() {
+        let d = discovery(&project());
+        assert_eq!(d.len(), 9);
+        let light: Value = serde_json::from_str(&d[0].1).unwrap();
+        assert_eq!(d[0].0, "homeassistant/light/helioma/light/config");
+        assert_eq!(light["effect_list"], json!(["Sunset", "Cozy"]));
+        assert_eq!(light["schema"], "json");
+        let mode: Value = serde_json::from_str(&d[2].1).unwrap();
+        assert_eq!(mode["options"], json!(["No mode", "Everyday"]));
+        assert!(removal().iter().all(|(_, p)| p.is_empty()));
+    }
+
+    #[test]
+    fn commands_become_patches() {
+        let p = project();
+        let c = command(
+            LIGHT_SET,
+            br#"{"state":"ON","brightness":51,"effect":"Cozy","transition":4}"#,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(c.on, Some(true));
+        assert!((c.brightness.unwrap() - 0.2).abs() < 1e-6);
+        assert_eq!(c.scene_id.as_deref(), Some("s2"));
+        assert_eq!(c.fade, Some(4.0));
+        let off = command(LIGHT_SET, br#"{"state":"OFF"}"#, &p).unwrap();
+        assert_eq!(off.on, Some(false));
+        assert_eq!(off.brightness, None);
+        assert_eq!(
+            command(MODE_SET, b"Everyday", &p).unwrap().mode,
+            Some(Some("m1".into()))
+        );
+        assert_eq!(command(MODE_SET, b"No mode", &p).unwrap().mode, Some(None));
+        assert!(command(RESUME, b"PRESS", &p).unwrap().resume);
+        assert_eq!(
+            command(SCENE_SET, b"Sunset", &p)
+                .unwrap()
+                .scene_id
+                .as_deref(),
+            Some("s1")
+        );
+        assert!(command(SCENE_SET, b"Nope", &p).is_err());
+        assert!(command(LIGHT_SET, b"not json", &p).is_err());
+    }
+
+    #[test]
+    fn state_round_trips_through_commands() {
+        let p = project();
+        let mut l = LightState {
+            scene_id: Some("s1".into()),
+            mode: Some("m1".into()),
+            ..Default::default()
+        };
+        l.brightness = 0.5;
+        let st = state(&l, &p, &ScheduleStatus::default());
+        let light: Value = serde_json::from_str(&st[0].1).unwrap();
+        assert_eq!(light["state"], "ON");
+        assert_eq!(light["brightness"], 128);
+        assert_eq!(light["effect"], "Sunset");
+        assert_eq!(st[1].1, "Sunset");
+        assert_eq!(st[2].1, "Everyday");
+        assert_eq!(st[3].1, "Sunset (Everyday)");
+        l.on = false;
+        assert_eq!(state(&l, &p, &ScheduleStatus::default())[3].1, "Off");
+    }
+}

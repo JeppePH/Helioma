@@ -1,37 +1,643 @@
-pub mod artnet;
+//! Output: turns a project into a fixed list of universes once, then fills and sends them each frame
+//! without allocating.
 
-use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use crate::model::{Project, PIXELS_PER_UNIVERSE};
+use crate::render::{PixelCtx, Scene};
+use helioma_artnet as artnet;
+use std::collections::BTreeMap;
+use std::io;
+use std::net::SocketAddr;
 use tokio::net::UdpSocket;
 
-/// Sends universes to nodes by unicast, then one ArtSync per node.
-pub struct ArtNetSender {
-    socket: UdpSocket,
-    sequence: u8,
+/// Bytes of pixel data per universe: 170 RGB pixels.
+const UNIVERSE_BYTES: usize = PIXELS_PER_UNIVERSE as usize * 3;
+
+#[derive(Debug, Clone)]
+pub struct NodeTarget {
+    pub id: String,
+    pub addr: SocketAddr,
+    pub sync: bool,
+    /// Range of `OutputFrame::slots` that belong to this node.
+    slots: std::ops::Range<usize>,
 }
 
-impl ArtNetSender {
-    pub async fn bind() -> anyhow::Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0").await?;
-        socket.set_broadcast(true)?;
-        Ok(Self { socket, sequence: 0 })
+#[derive(Debug, Clone)]
+pub struct Slot {
+    pub universe: u16,
+    pub data: [u8; UNIVERSE_BYTES],
+}
+
+#[derive(Debug, Clone)]
+struct MappedPixel {
+    slot: u32,
+    /// Index of the node in `OutputFrame::nodes`.
+    node: u16,
+    offset: u16,
+    fixture: u32,
+    /// Wire byte k carries colour channel order[k].
+    order: [u8; 3],
+    /// Byte offset of this pixel in the preview buffer.
+    preview: u32,
+    ctx: PixelCtx,
+}
+
+/// Counters for one node since the engine started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeCounters {
+    pub packets: u64,
+    pub errors: u64,
+    pub last_error: Option<String>,
+}
+
+/// Everything the frame loop needs, prepared from the project.
+#[derive(Debug, Clone)]
+pub struct OutputFrame {
+    pub nodes: Vec<NodeTarget>,
+    pub slots: Vec<Slot>,
+    pixels: Vec<MappedPixel>,
+    /// Fixture ids in project order, for identify and preview.
+    pub fixture_ids: Vec<String>,
+    /// Pixels per fixture in the preview (every pixel of its shape, sent or not).
+    pub preview_counts: Vec<u32>,
+    /// RGB of every fixture's pixels in project and wiring order, as sent (after brightness).
+    pub preview: Vec<u8>,
+    pub counters: Vec<NodeCounters>,
+    /// Estimated current per node in the last frame, in amps (after the power limit).
+    pub node_amps: Vec<f32>,
+    /// Per node: the last frame was dimmed to stay under its power limit.
+    pub node_limited: Vec<bool>,
+    /// Per node: the most channel-units (sum of 0..1 channel values) its power supply allows.
+    node_budget: Vec<Option<f32>>,
+    /// Amps per channel unit (a channel at full).
+    amps_per_unit: f32,
+    /// Temporal dithering: carry each channel's rounding error into the next frame.
+    dither: bool,
+    /// Rounding error per pixel channel, carried between frames when dithering.
+    err: Vec<[f32; 3]>,
+    /// This frame's colours (after brightness), before the power limit and rounding.
+    lin: Vec<[f32; 3]>,
+    /// Problems found while patching, e.g. a fixture on an unknown node.
+    pub warnings: Vec<String>,
+    sequence: u8,
+    packet: Vec<u8>,
+    sync_packet: Vec<u8>,
+}
+
+impl OutputFrame {
+    pub fn new(project: &Project) -> Self {
+        let mut warnings = Vec::new();
+        let node_index: BTreeMap<&str, usize> = project
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.as_str(), i))
+            .collect();
+
+        // First pass: find every pixel's (node, universe, offset).
+        struct Pending {
+            node: usize,
+            universe: u16,
+            offset: u16,
+            fixture: u32,
+            order: [u8; 3],
+            preview: u32,
+            ctx: PixelCtx,
+        }
+        let mut pending = Vec::new();
+        let (sw, sh) = (project.stage.width.max(1.0), project.stage.height.max(1.0));
+        let longest = sw.max(sh);
+        let preview_counts: Vec<u32> = project
+            .fixtures
+            .iter()
+            .map(|f| f.pixel_positions().len() as u32)
+            .collect();
+        let mut preview_offsets = Vec::with_capacity(preview_counts.len());
+        let mut total = 0u32;
+        for c in &preview_counts {
+            preview_offsets.push(total);
+            total += c;
+        }
+        for (fi, f) in project.fixtures.iter().enumerate() {
+            let Some(&ni) = node_index.get(f.patch.node.as_str()) else {
+                warnings.push(format!(
+                    "{}: node '{}' is not in the project",
+                    f.name, f.patch.node
+                ));
+                continue;
+            };
+            let node = &project.nodes[ni];
+            if !(1..=8).contains(&f.patch.output) {
+                warnings.push(format!(
+                    "{}: output {} is not 1 to 8",
+                    f.name, f.patch.output
+                ));
+                continue;
+            }
+            let upo = node.universes_per_output.clamp(1, 4);
+            let positions = f.pixel_positions();
+            let n = positions.len();
+            let mut cut = false;
+            for (i, p) in positions.iter().enumerate() {
+                let pixel = f.patch.start_pixel + i as u32;
+                let uni_in_output = (pixel / PIXELS_PER_UNIVERSE) as u16;
+                if uni_in_output >= upo {
+                    cut = true;
+                    break;
+                }
+                pending.push(Pending {
+                    node: ni,
+                    universe: node.first_universe + (f.patch.output - 1) * upo + uni_in_output,
+                    offset: ((pixel % PIXELS_PER_UNIVERSE) * 3) as u16,
+                    fixture: fi as u32,
+                    order: f.color_order.wire(),
+                    preview: (preview_offsets[fi] + i as u32) * 3,
+                    ctx: PixelCtx {
+                        x: p[0] / sw,
+                        y: p[1] / sh,
+                        sx: p[0] / longest,
+                        sy: p[1] / longest,
+                        seed: preview_offsets[fi] + i as u32,
+                        u: if n > 1 {
+                            i as f32 / (n - 1) as f32
+                        } else {
+                            0.0
+                        },
+                        index: i as u32,
+                        cx: p[0],
+                        cy: p[1],
+                        aspect: sw / sh,
+                        zone: f
+                            .zone
+                            .as_deref()
+                            .map(crate::render::zone_hash)
+                            .unwrap_or(crate::render::ZONE_NONE),
+                    },
+                });
+            }
+            if cut {
+                warnings.push(format!(
+                    "{}: pixels past {} on output {} are not sent (node carries {} universe(s) per output)",
+                    f.name,
+                    upo as u32 * PIXELS_PER_UNIVERSE,
+                    f.patch.output,
+                    upo
+                ));
+            }
+        }
+
+        warnings.extend(overlaps(project));
+
+        // Second pass: one slot per (node, universe), ordered so each node's slots are contiguous.
+        let mut keys: BTreeMap<(usize, u16), usize> = BTreeMap::new();
+        for p in &pending {
+            keys.insert((p.node, p.universe), 0);
+        }
+        let mut slots = Vec::with_capacity(keys.len());
+        for (i, ((_, universe), idx)) in keys.iter_mut().enumerate() {
+            *idx = i;
+            slots.push(Slot {
+                universe: *universe,
+                data: [0; UNIVERSE_BYTES],
+            });
+        }
+        let nodes = project
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(ni, n)| {
+                let start = keys
+                    .range((ni, 0)..)
+                    .next()
+                    .map(|(_, &i)| i)
+                    .unwrap_or(slots.len());
+                let end = keys
+                    .range((ni + 1, 0)..)
+                    .next()
+                    .map(|(_, &i)| i)
+                    .unwrap_or(slots.len());
+                NodeTarget {
+                    id: n.id.clone(),
+                    addr: SocketAddr::new(n.ip, n.port),
+                    sync: n.sync,
+                    slots: start..end.max(start),
+                }
+            })
+            .collect::<Vec<_>>();
+        let pixels: Vec<MappedPixel> = pending
+            .into_iter()
+            .map(|p| MappedPixel {
+                slot: keys[&(p.node, p.universe)] as u32,
+                node: p.node as u16,
+                offset: p.offset,
+                fixture: p.fixture,
+                order: p.order,
+                preview: p.preview,
+                ctx: p.ctx,
+            })
+            .collect();
+        let amps_per_unit = project.power.ma_per_channel.max(0.0) / 1000.0;
+        let node_budget = project
+            .nodes
+            .iter()
+            .map(|n| {
+                n.max_amps
+                    .filter(|a| *a > 0.0 && amps_per_unit > 0.0)
+                    .map(|a| a / amps_per_unit)
+            })
+            .collect();
+        Self {
+            node_amps: vec![0.0; nodes.len()],
+            node_limited: vec![false; nodes.len()],
+            node_budget,
+            amps_per_unit,
+            dither: project.power.dither,
+            err: vec![[0.0; 3]; pixels.len()],
+            lin: vec![[0.0; 3]; pixels.len()],
+            fixture_ids: project.fixtures.iter().map(|f| f.id.clone()).collect(),
+            preview: vec![0; total as usize * 3],
+            preview_counts,
+            counters: vec![NodeCounters::default(); nodes.len()],
+            nodes,
+            slots,
+            pixels,
+            warnings,
+            sequence: 0,
+            packet: Vec::with_capacity(18 + 512),
+            sync_packet: artnet::art_sync(),
+        }
     }
 
-    /// `frames`: node IP -> list of (universe, 512-byte DMX data).
-    pub async fn send_frame(
+    pub fn slots_of(&self, node: &NodeTarget) -> &[Slot] {
+        &self.slots[node.slots.clone()]
+    }
+
+    pub fn pixel_count(&self) -> usize {
+        self.pixels.len()
+    }
+
+    /// Fill every universe from `scene` at time `t`, scaled by `gain` (0..1).
+    /// With `identify` (one flag per fixture, in project order), only the flagged fixtures light,
+    /// in white, and the rest is dark.
+    pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
+        self.render_with(|p, t| scene.sample(p, t), t, gain, identify)
+    }
+
+    /// Like `render`, with any colour function (used for crossfades between scenes).
+    pub fn render_with(
         &mut self,
-        frames: &HashMap<IpAddr, Vec<(u16, Vec<u8>)>>,
-    ) -> anyhow::Result<()> {
-        self.sequence = self.sequence.wrapping_add(1).max(1);
-        for (ip, universes) in frames {
-            let addr = SocketAddr::new(*ip, artnet::ARTNET_PORT);
-            for (u, data) in universes {
-                self.socket
-                    .send_to(&artnet::art_dmx(*u, self.sequence, data), addr)
-                    .await?;
-            }
-            self.socket.send_to(&artnet::art_sync(), addr).await?;
+        sample: impl Fn(&crate::render::PixelCtx, f32) -> crate::render::Rgb,
+        t: f32,
+        gain: f32,
+        identify: Option<&[bool]>,
+    ) {
+        // 1. Colour of every pixel after brightness, and the load per node.
+        let mut load = vec![0.0f32; self.nodes.len()];
+        for (i, p) in self.pixels.iter().enumerate() {
+            let c = match identify {
+                Some(mask) if mask.get(p.fixture as usize) == Some(&true) => IDENTIFY_COLOR,
+                Some(_) => [0.0; 3],
+                None => sample(&p.ctx, t),
+            };
+            let gain = if identify.is_some() { 1.0 } else { gain };
+            let c = [
+                (c[0] * gain).clamp(0.0, 1.0),
+                (c[1] * gain).clamp(0.0, 1.0),
+                (c[2] * gain).clamp(0.0, 1.0),
+            ];
+            load[p.node as usize] += c[0] + c[1] + c[2];
+            self.lin[i] = c;
         }
-        Ok(())
+        // 2. Power limit: scale a node down when its strips would draw more than its supply gives.
+        let mut scale = vec![1.0f32; self.nodes.len()];
+        for (n, l) in load.iter().enumerate() {
+            let limit = self.node_budget.get(n).copied().flatten();
+            scale[n] = match limit {
+                Some(b) if *l > b => b / l,
+                _ => 1.0,
+            };
+            self.node_limited[n] = scale[n] < 1.0;
+            self.node_amps[n] = l * scale[n] * self.amps_per_unit;
+        }
+        // 3. To 8 bits, with temporal dithering so low levels fade smoothly instead of in steps.
+        for (i, p) in self.pixels.iter().enumerate() {
+            let s = scale[p.node as usize];
+            let mut rgb = [0u8; 3];
+            #[allow(clippy::needless_range_loop)]
+            for k in 0..3 {
+                let v = self.lin[i][k] * s * 255.0;
+                if self.dither && v > 0.0 && v < 254.5 {
+                    let want = v + self.err[i][k];
+                    let q = want.round().clamp(0.0, 255.0);
+                    self.err[i][k] = (want - q).clamp(-0.5, 0.5);
+                    rgb[k] = q as u8;
+                } else {
+                    self.err[i][k] = 0.0;
+                    rgb[k] = (v + 0.5).clamp(0.0, 255.0) as u8;
+                }
+            }
+            let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
+            for k in 0..3 {
+                d[k] = rgb[p.order[k] as usize];
+            }
+            let o = p.preview as usize;
+            self.preview[o..o + 3].copy_from_slice(&rgb);
+        }
+    }
+
+    /// Send every universe as ArtDmx, unicast per node, then ArtSync to nodes that have sync on.
+    /// Never waits: a send the OS cannot take right now is counted as an error.
+    pub fn send(&mut self, socket: &UdpSocket) -> SendReport {
+        self.sequence = self.sequence.wrapping_add(1).max(1);
+        let mut report = SendReport::default();
+        for (ni, node) in self.nodes.iter().enumerate() {
+            let c = &mut self.counters[ni];
+            for slot in &self.slots[node.slots.clone()] {
+                artnet::write_art_dmx(&mut self.packet, slot.universe, self.sequence, &slot.data);
+                record(socket.try_send_to(&self.packet, node.addr), c, &mut report);
+            }
+            if node.sync && !node.slots.is_empty() {
+                record(
+                    socket.try_send_to(&self.sync_packet, node.addr),
+                    c,
+                    &mut report,
+                );
+            }
+        }
+        report
+    }
+}
+
+/// Identify colour: half white, bright enough to find a strip, gentle on power supplies.
+const IDENTIFY_COLOR: [f32; 3] = [0.5, 0.5, 0.5];
+
+/// Strips whose pixel ranges overlap on the same node output.
+fn overlaps(project: &Project) -> Vec<String> {
+    // (node, output) -> [(first pixel, end pixel, strip name)]
+    type Ranges<'a> = BTreeMap<(&'a str, u16), Vec<(u32, u32, &'a str)>>;
+    let mut by_output: Ranges = BTreeMap::new();
+    for f in &project.fixtures {
+        by_output
+            .entry((f.patch.node.as_str(), f.patch.output))
+            .or_default()
+            .push((
+                f.patch.start_pixel,
+                f.patch.start_pixel + f.pixel_count,
+                f.name.as_str(),
+            ));
+    }
+    let mut out = Vec::new();
+    for ((node, output), mut ranges) in by_output {
+        ranges.sort();
+        for w in ranges.windows(2) {
+            if w[1].0 < w[0].1 {
+                out.push(format!(
+                    "{} and {} overlap on {node} output {output} (pixels {} to {})",
+                    w[0].2,
+                    w[1].2,
+                    w[1].0,
+                    w[0].1.min(w[1].1) - 1
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn record(r: io::Result<usize>, c: &mut NodeCounters, report: &mut SendReport) {
+    match r {
+        Ok(_) => {
+            c.packets += 1;
+            report.packets += 1;
+        }
+        Err(e) => {
+            c.errors += 1;
+            report.errors += 1;
+            if c.last_error.as_deref() != Some(&e.to_string()) {
+                c.last_error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SendReport {
+    pub packets: u64,
+    pub errors: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Fixture, Node, Patch, Stage};
+
+    fn node(id: &str, upo: u16, first: u16, sync: bool) -> Node {
+        Node {
+            id: id.into(),
+            name: id.into(),
+            ip: "127.0.0.1".parse().unwrap(),
+            universes_per_output: upo,
+            first_universe: first,
+            sync,
+            port: 6454,
+            max_amps: None,
+        }
+    }
+
+    fn strip(id: &str, node: &str, output: u16, start: u32, count: u32) -> Fixture {
+        Fixture {
+            id: id.into(),
+            name: id.into(),
+            points: vec![[0.0, 0.0], [100.0, 0.0]],
+            pixel_count: count,
+            patch: Patch {
+                node: node.into(),
+                output,
+                start_pixel: start,
+            },
+            ..Default::default()
+        }
+    }
+
+    fn solid(color: [f32; 3]) -> Scene {
+        Scene {
+            layers: vec![crate::render::Layer {
+                generator: crate::render::Generator::Solid { color },
+                ..Default::default()
+            }],
+        }
+    }
+
+    fn project(nodes: Vec<Node>, fixtures: Vec<Fixture>) -> Project {
+        Project {
+            stage: Stage {
+                width: 100.0,
+                height: 100.0,
+            },
+            nodes,
+            fixtures,
+            ..Project::empty()
+        }
+    }
+
+    #[test]
+    fn universe_math_matches_lightnode() {
+        // UPO 2, first universe 10: output 3 starts at 10 + 2*2 = 14. A 240 px strip spans 14 and 15.
+        let p = project(
+            vec![node("a", 2, 10, false)],
+            vec![strip("s", "a", 3, 0, 240)],
+        );
+        let f = OutputFrame::new(&p);
+        let unis: Vec<u16> = f.slots.iter().map(|s| s.universe).collect();
+        assert_eq!(unis, vec![14, 15]);
+        assert!(f.warnings.is_empty());
+        assert_eq!(f.pixel_count(), 240);
+    }
+
+    #[test]
+    fn pixels_past_the_output_are_cut_with_a_warning() {
+        let p = project(
+            vec![node("a", 1, 0, false)],
+            vec![strip("s", "a", 1, 100, 100)],
+        );
+        let f = OutputFrame::new(&p);
+        assert_eq!(f.pixel_count(), 70);
+        assert_eq!(f.warnings.len(), 1);
+    }
+
+    #[test]
+    fn unknown_node_is_a_warning_not_a_crash() {
+        let p = project(vec![], vec![strip("s", "ghost", 1, 0, 10)]);
+        let f = OutputFrame::new(&p);
+        assert_eq!(f.pixel_count(), 0);
+        assert_eq!(f.warnings.len(), 1);
+    }
+
+    #[test]
+    fn render_writes_rgb_at_offsets_and_applies_gain() {
+        let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 2, 2)]);
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 0.5, 0.0]), 0.0, 0.5, None);
+        let d = &f.slots[0].data;
+        assert_eq!(&d[0..6], &[0; 6]); // pixels 0 and 1 are not mapped
+        assert_eq!(&d[6..12], &[128, 64, 0, 128, 64, 0]);
+    }
+
+    #[test]
+    fn dithering_shows_levels_between_steps_on_average() {
+        let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 1)]);
+        let mut f = OutputFrame::new(&p);
+        // 0.3 of one 8-bit step: without dithering this would always be 0.
+        let level = 0.3 / 255.0;
+        let mut sum = 0u32;
+        for _ in 0..100 {
+            f.render(&solid([level, 0.0, 0.0]), 0.0, 1.0, None);
+            sum += f.slots[0].data[0] as u32;
+        }
+        assert!((25..=35).contains(&sum), "{sum}");
+        let mut p2 = p.clone();
+        p2.power.dither = false;
+        let mut f = OutputFrame::new(&p2);
+        f.render(&solid([level, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(f.slots[0].data[0], 0);
+    }
+
+    #[test]
+    fn power_limit_dims_only_the_node_over_its_supply() {
+        let mut a = node("a", 1, 0, false);
+        a.max_amps = Some(1.2); // 20 mA per channel: 60 channel-units
+        let mut b = node("b", 1, 0, false);
+        b.ip = "127.0.0.2".parse().unwrap();
+        let p = project(
+            vec![a, b],
+            vec![strip("s1", "a", 1, 0, 100), strip("s2", "b", 1, 0, 100)],
+        );
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        assert!(f.node_limited[0] && !f.node_limited[1]);
+        assert!((f.node_amps[0] - 1.2).abs() < 0.01, "{}", f.node_amps[0]);
+        assert!((f.node_amps[1] - 6.0).abs() < 0.01);
+        assert!(f.slots[0].data[0] < 60 && f.slots[1].data[0] == 255);
+    }
+
+    #[test]
+    fn zoned_layers_reach_only_their_zone() {
+        let mut a = strip("s1", "a", 1, 0, 1);
+        a.zone = Some("ceiling".into());
+        let b = strip("s2", "a", 1, 1, 1);
+        let mut p = project(vec![node("a", 1, 0, false)], vec![a, b]);
+        p.zones.push(crate::model::Zone {
+            id: "ceiling".into(),
+            name: "Ceiling".into(),
+            color: "#fff".into(),
+        });
+        let mut scene = solid([0.0, 0.0, 1.0]);
+        scene.layers.push(crate::render::Layer {
+            generator: crate::render::Generator::Solid {
+                color: [1.0, 0.0, 0.0],
+            },
+            zones: vec!["ceiling".into()],
+            ..Default::default()
+        });
+        let mut f = OutputFrame::new(&p);
+        f.render(&scene, 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..6], &[255, 0, 0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn identify_lights_one_fixture_only() {
+        let p = project(
+            vec![node("a", 1, 0, false)],
+            vec![strip("s1", "a", 1, 0, 2), strip("s2", "a", 1, 2, 2)],
+        );
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 0.1, Some(&[false, true]));
+        assert_eq!(
+            &f.slots[0].data[0..12],
+            &[0, 0, 0, 0, 0, 0, 128, 128, 128, 128, 128, 128]
+        );
+    }
+
+    #[test]
+    fn color_order_reorders_bytes() {
+        let mut fx = strip("s", "a", 1, 0, 1);
+        fx.color_order = crate::model::ColorOrder::Grb;
+        let p = project(vec![node("a", 1, 0, false)], vec![fx]);
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..3], &[0, 255, 0]);
+    }
+
+    #[test]
+    fn overlapping_strips_are_warned() {
+        let p = project(
+            vec![node("a", 2, 0, false)],
+            vec![
+                strip("s1", "a", 1, 0, 100),
+                strip("s2", "a", 1, 90, 50),
+                strip("s3", "a", 2, 0, 100),
+            ],
+        );
+        let f = OutputFrame::new(&p);
+        assert_eq!(
+            f.warnings,
+            vec!["s1 and s2 overlap on a output 1 (pixels 90 to 99)".to_string()]
+        );
+    }
+
+    #[test]
+    fn slots_are_grouped_per_node() {
+        let p = project(
+            vec![node("a", 1, 0, false), node("b", 1, 0, true)],
+            vec![
+                strip("s1", "b", 2, 0, 10),
+                strip("s2", "a", 1, 0, 10),
+                strip("s3", "b", 1, 0, 10),
+            ],
+        );
+        let f = OutputFrame::new(&p);
+        assert_eq!(f.nodes[0].slots, 0..1);
+        assert_eq!(f.nodes[1].slots, 1..3);
+        assert_eq!(f.slots[1].universe, 0);
+        assert_eq!(f.slots[2].universe, 1);
     }
 }

@@ -1,0 +1,438 @@
+//! The engine against fake LightNodes on loopback: output, per-node ArtSync, discovery, health,
+//! and state restored from disk.
+
+use helioma_engine::app::{self, Options, Shared};
+use helioma_engine::model::{Fixture, Node, Patch, Project, Stage};
+use helioma_engine::state::{save_json, LightState};
+use helioma_fake_node::{Config, FakeNode};
+use std::net::Ipv4Addr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn node(id: &str, ip: Ipv4Addr, port: u16, sync: bool) -> Node {
+    Node {
+        id: id.into(),
+        name: id.into(),
+        ip: ip.into(),
+        universes_per_output: 2,
+        first_universe: 0,
+        sync,
+        port,
+        max_amps: None,
+    }
+}
+
+fn strip(id: &str, node: &str, output: u16, pixels: u32) -> Fixture {
+    Fixture {
+        id: id.into(),
+        name: id.into(),
+        points: vec![[0.0, 10.0], [200.0, 10.0]],
+        pixel_count: pixels,
+        patch: Patch {
+            node: node.into(),
+            output,
+            start_pixel: 0,
+        },
+        ..Default::default()
+    }
+}
+
+fn fake(ip: Ipv4Addr) -> FakeNode {
+    FakeNode::start(Config {
+        ip,
+        port: 0,
+        universes_per_output: 2,
+        ..Config::default()
+    })
+    .unwrap()
+}
+
+async fn start(dir: &Path, project: &Project) -> Arc<Shared> {
+    let path = dir.join("project.json");
+    save_json(&path, project).unwrap();
+    let shared = Shared::load(Options {
+        data_dir: dir.to_path_buf(),
+        project_path: Some(path),
+        artnet_port: 0,
+    })
+    .unwrap();
+    tokio::spawn(app::run_output(shared.clone()));
+    tokio::spawn(app::run_discovery(shared.clone()));
+    shared
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_to_fake_nodes_with_sync_only_where_enabled() {
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let b = fake(Ipv4Addr::new(127, 0, 0, 2));
+    let project = Project {
+        stage: Stage {
+            width: 200.0,
+            height: 20.0,
+        },
+        nodes: vec![
+            node("a", Ipv4Addr::LOCALHOST, a.local.port(), false),
+            node("b", Ipv4Addr::new(127, 0, 0, 2), b.local.port(), true),
+        ],
+        // 240 px spans two universes on output 1; output 2 starts at universe 2 (UPO 2).
+        fixtures: vec![strip("s1", "a", 1, 240), strip("s2", "b", 2, 100)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+
+    let sa = a.stats();
+    let sb = b.stats();
+    assert_eq!(
+        sa.per_universe.keys().copied().collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    assert_eq!(sb.per_universe.keys().copied().collect::<Vec<_>>(), vec![2]);
+    assert!(sa.dmx > 40, "node a got {} ArtDmx in 2 s", sa.dmx);
+    assert_eq!(sa.syncs, 0, "ArtSync is off by default");
+    assert!(sb.syncs > 20, "node b has sync on, got {}", sb.syncs);
+    assert_eq!(sa.unknown_universe + sb.unknown_universe, 0);
+    // The default scene is visible after the fade-in, and the preview shows the same pixels.
+    assert!(sa.last_data[&0].iter().any(|&v| v > 0));
+    {
+        let pv = shared.preview.lock().unwrap();
+        assert_eq!(pv.ids, vec!["s1", "s2"]);
+        assert_eq!(pv.counts, vec![240, 100]);
+        assert_eq!(pv.rgb.len(), 340 * 3);
+        assert!(pv.rgb.iter().any(|&v| v > 0));
+        assert_eq!(pv.encode().len(), 4 + (1 + 2 + 4) * 2 + 340 * 3);
+    }
+
+    // Discovery found both nodes through unicast ArtPoll.
+    let health = shared
+        .health
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("health published");
+    assert_eq!(health.nodes.len(), 2);
+    assert!(
+        health.nodes.iter().all(|n| n.online == Some(true)),
+        "{:?}",
+        health.nodes
+    );
+    assert_eq!(health.universes, 3);
+    assert_eq!(health.pixels, 340);
+    assert!(health.window.fps > 30.0, "fps {}", health.window.fps);
+    let found = shared
+        .discovery
+        .lock()
+        .unwrap()
+        .list(&project, std::time::Instant::now());
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].universes.len(), 16);
+    assert_eq!(found[0].project_node.as_deref(), Some("a"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restores_saved_state_on_start() {
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let project = Project {
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, a.local.port(), false)],
+        fixtures: vec![strip("s1", "a", 1, 10)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    save_json(
+        &dir.path().join("state.json"),
+        &LightState {
+            on: false,
+            ..LightState::default()
+        },
+    )
+    .unwrap();
+    let shared = start(dir.path(), &project).await;
+    assert!(!shared.light.borrow().on);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let s = a.stats();
+    assert!(s.dmx > 0);
+    assert!(
+        s.last_data[&0].iter().all(|&v| v == 0),
+        "lights stay off after restart"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_edit_reaches_lights_and_save_or_revert_decides_disk() {
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let project = Project {
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, a.local.port(), false)],
+        fixtures: vec![strip("s1", "a", 1, 10)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    let on_disk = || -> Project {
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("project.json")).unwrap())
+            .unwrap()
+    };
+
+    // Live edit: a strip on output 2 reaches the node, the file is unchanged.
+    let mut draft = project.clone();
+    draft.fixtures.push(strip("s2", "a", 2, 10));
+    shared.apply_project(draft.clone(), false).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        a.stats().per_universe.contains_key(&2),
+        "output 2 = universe 2 with UPO 2"
+    );
+    assert_eq!(on_disk().fixtures.len(), 1);
+
+    // Revert: back to the saved project.
+    shared.revert_project();
+    assert_eq!(shared.project.borrow().fixtures.len(), 1);
+
+    // Save: written to disk.
+    shared.apply_project(draft, true).unwrap();
+    assert_eq!(on_disk().fixtures.len(), 2);
+
+    // Invalid drafts are refused and change nothing.
+    let mut bad = project.clone();
+    bad.fixtures.push(strip("s3", "ghost", 1, 10));
+    assert!(shared.apply_project(bad, true).is_err());
+    assert_eq!(shared.project.borrow().fixtures.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn broken_project_file_does_not_stop_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.json");
+    std::fs::write(&path, "{ \"name\": \"x\", \"nodes\": [ }").unwrap();
+    let shared = Shared::load(Options {
+        data_dir: dir.path().to_path_buf(),
+        project_path: Some(path.clone()),
+        artnet_port: 0,
+    })
+    .unwrap();
+    assert!(shared.project_error.lock().unwrap().is_some());
+    assert!(shared.project.borrow().nodes.is_empty());
+
+    // Saving keeps the broken file as project.json.bad and clears the error.
+    shared.apply_project(Project::empty(), true).unwrap();
+    assert!(dir.path().join("project.json.bad").exists());
+    assert!(shared.project_error.lock().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn mode_picks_scenes_and_a_manual_change_holds_it() {
+    use chrono::{FixedOffset, TimeZone};
+    use helioma_engine::render::Scene;
+    use helioma_engine::schedule::{Mode, SavedScene, Slot, Start};
+    use helioma_engine::state::LightStatePatch;
+
+    let dir = tempfile::tempdir().unwrap();
+    let saved = |id: &str| SavedScene {
+        id: id.into(),
+        name: id.into(),
+        scene: Scene::warm_white(),
+    };
+    let slot = |minute, scene: &str, brightness| Slot {
+        start: Start::Clock { minute },
+        scene: scene.into(),
+        brightness,
+        fade: 10.0,
+        instead: None,
+        days: vec![],
+    };
+    let mut project = Project::empty();
+    project.scenes = vec![saved("day"), saved("night"), saved("party")];
+    project.modes = vec![Mode {
+        id: "home".into(),
+        name: "Home".into(),
+        slots: vec![
+            slot(8 * 60, "day", Some(0.8)),
+            slot(22 * 60, "night", Some(0.1)),
+        ],
+    }];
+    let shared = start(dir.path(), &project).await;
+    shared.light.send_modify(|l| l.mode = Some("home".into()));
+
+    let tz = FixedOffset::east_opt(3600).unwrap();
+    let mut applied = None;
+    let noon = tz.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap();
+    app::schedule_tick(&shared, noon, &mut applied);
+    {
+        let l = shared.light.borrow();
+        assert_eq!(l.scene_id.as_deref(), Some("day"));
+        assert_eq!((l.brightness, l.fade), (0.8, 10.0));
+    }
+    let st = shared.schedule.lock().unwrap().clone();
+    assert_eq!(st.slot, Some(0));
+    assert_eq!(st.next_at.as_deref(), Some("2026-12-08 22:00"));
+
+    // Dimming by hand sticks within the slot.
+    shared.light.send_modify(|l| l.brightness = 0.3);
+    app::schedule_tick(&shared, noon + chrono::Duration::minutes(5), &mut applied);
+    assert_eq!(shared.light.borrow().brightness, 0.3);
+
+    // A manual scene holds the mode off for override_minutes (120), then the slot comes back.
+    shared.light.send_modify(|l| {
+        LightStatePatch {
+            scene_id: Some("party".into()),
+            ..Default::default()
+        }
+        .apply(l, noon.timestamp(), 120)
+    });
+    app::schedule_tick(&shared, noon + chrono::Duration::minutes(60), &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("party"));
+    app::schedule_tick(&shared, noon + chrono::Duration::minutes(121), &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("day"));
+    assert_eq!(shared.light.borrow().override_until, None);
+
+    // A cloudy day shows the slot's other scene, and goes back when the clouds clear.
+    shared.light.send_modify(|l| {
+        l.mode = Some("home".into());
+        l.override_until = None;
+    });
+    let mut p2 = (**shared.project.borrow()).clone();
+    p2.modes[0].slots[0].instead = Some(helioma_engine::signals::Instead {
+        signal: "weather.cloud_cover".into(),
+        above: true,
+        value: 80.0,
+        scene: "party".into(),
+    });
+    shared.apply_project(p2, false).unwrap();
+    let t = noon + chrono::Duration::minutes(130);
+    let set_clouds = |v: f64| {
+        shared.signals.send_modify(|s| {
+            s.insert(
+                "weather.cloud_cover".into(),
+                helioma_engine::signals::Signal {
+                    value: v,
+                    updated: t.timestamp(),
+                    source: "weather".into(),
+                    unit: None,
+                },
+            );
+        })
+    };
+    set_clouds(95.0);
+    app::schedule_tick(&shared, t, &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("party"));
+    assert!(shared.schedule.lock().unwrap().instead);
+    set_clouds(20.0);
+    app::schedule_tick(&shared, t, &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("day"));
+
+    // At 22:00 the night slot takes over with its brightness.
+    let late = tz.with_ymd_and_hms(2026, 12, 8, 22, 0, 30).unwrap();
+    app::schedule_tick(&shared, late, &mut applied);
+    let l = shared.light.borrow().clone();
+    assert_eq!((l.scene_id.as_deref(), l.brightness), (Some("night"), 0.1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_saves_and_opens_the_whole_setup_without_secrets() {
+    let project = Project {
+        name: "Living room".into(),
+        fixtures: vec![strip("s1", "a", 1, 10)],
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, 6455, false)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    shared.settings.lock().unwrap().mqtt = Some(helioma_engine::state::MqttSettings {
+        host: "broker".into(),
+        port: 1883,
+        username: Some("jay".into()),
+        password: Some("hunter2".into()),
+        home_assistant: true,
+    });
+    shared
+        .set_floorplan(Some(("image/png", &[9, 8, 7])))
+        .unwrap();
+    shared
+        .change_light(helioma_engine::state::LightStatePatch {
+            brightness: Some(0.3),
+            ..Default::default()
+        })
+        .unwrap();
+
+    // Fresh install: untitled, and Save needs a file first.
+    let info = shared.session_info();
+    assert_eq!((info.name.as_str(), info.changed), ("Untitled", true));
+    assert!(shared.save_session(None).is_err());
+
+    let file = dir.path().join("sessions").join("living");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let info = shared.save_session(Some(file.clone())).unwrap();
+    let file = file.with_extension("helioma");
+    assert_eq!(info.path.as_deref(), Some(file.as_path()));
+    assert_eq!((info.name.as_str(), info.changed), ("living", false));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("helioma-session") && text.contains("Living room"));
+    assert!(
+        !text.contains("hunter2") && !text.contains("broker"),
+        "no settings in a session"
+    );
+
+    // Change everything, then open the file again.
+    let mut other = project.clone();
+    other.name = "Something else".into();
+    other.fixtures.clear();
+    shared.apply_project(other, true).unwrap();
+    shared.set_floorplan(None).unwrap();
+    shared
+        .change_light(helioma_engine::state::LightStatePatch {
+            brightness: Some(0.9),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(shared.session_info().changed);
+
+    let info = shared.open_session(file.clone()).unwrap();
+    assert!(!info.changed);
+    assert_eq!(shared.project.borrow().name, "Living room");
+    assert_eq!(shared.saved.lock().unwrap().fixtures.len(), 1);
+    assert_eq!(
+        shared.floorplan(),
+        Some(("image/png".into(), vec![9, 8, 7]))
+    );
+    assert!((shared.light.borrow().brightness - 0.3).abs() < 1e-6);
+    // The project that was replaced is in the backups.
+    assert!(
+        std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .count()
+            > 0
+    );
+    assert_eq!(info.recent.len(), 1);
+    assert!(info.recent[0].exists);
+
+    // A restart picks up where it left off, with the same session file.
+    drop(shared);
+    let again = Shared::load(Options {
+        data_dir: dir.path().to_path_buf(),
+        project_path: None,
+        artnet_port: 0,
+    })
+    .unwrap();
+    let info = again.session_info();
+    assert_eq!((info.name.as_str(), info.changed), ("living", false));
+    assert_eq!(again.project.borrow().name, "Living room");
+
+    // A plain project file opens too; an invalid one leaves everything as it was.
+    let plain = dir.path().join("plain.json");
+    save_json(
+        &plain,
+        &Project {
+            name: "Plain".into(),
+            ..Project::empty()
+        },
+    )
+    .unwrap();
+    again.open_session(plain).unwrap();
+    assert_eq!(again.project.borrow().name, "Plain");
+    assert_eq!(again.floorplan(), Some(("image/png".into(), vec![9, 8, 7])));
+    let bad = dir.path().join("bad.helioma");
+    std::fs::write(&bad, "{\"format\":\"helioma-session\"}").unwrap();
+    assert!(again.open_session(bad).is_err());
+    assert_eq!(again.project.borrow().name, "Plain");
+}

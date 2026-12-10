@@ -9,42 +9,307 @@ Design proposal: https://claude.ai/artifact/W8rzaB5x4EDNybbBffnnLy
 
 | Folder | What |
 | --- | --- |
-| `engine/` | Rust engine: project model, renderer, per-pixel sampler, Art-Net output, HTTP API on :8080 |
-| `ui/` | React + TypeScript UI (Vite). Shows the stage and patch; will become the map editor |
-| `desktop/` | (next) Tauri shell that bundles the UI and starts/monitors the engine |
+| `engine/` | Rust engine: project model, per-pixel sampler, Art-Net output, ArtPoll discovery, health, HTTP API on :8080 |
+| `artnet/` | Art-Net 4 packets (ArtDmx, ArtSync, ArtPoll, ArtPollReply), shared by the engine and the fake node |
+| `tools/fake-node/` | Pretend LightNode for testing without hardware |
+| `ui/` | React + TypeScript UI (Vite): stage, output controls, nodes, health |
+| `desktop/` | Tauri desktop app: the window, a tray icon, start at login, and a watchdog that keeps the engine running |
 | `examples/` | Example project files |
 | `docs/` | Design notes |
 
-## Run it (milestone 1: lights on)
+## Install on the lighting PC
+
+```
+.\build-installer.cmd
+```
+
+builds `desktop\target\release\bundle\nsis\Helioma_0.1.0_x64-setup.exe` (engine, UI and desktop app in one
+installer; installs for the current user, no admin rights). After installing:
+
+- Start **Helioma** from the Start menu. It keeps running as an icon in the tray next to the clock. **Start at login**
+  is an option in the tray menu, off by default.
+- The **engine** is a separate background process that renders and sends Art-Net. The app starts it and checks it
+  every 3 s; if it stops answering for about 9 s, or exits, it is started again. Closing the window only hides it;
+  the lights keep running. Its log is in `%APPDATA%\Helioma\logs` (tray: **Open log folder**).
+- Tray menu: Open Helioma, engine status (fps, pixels), Restart engine, Start at login, **Close Helioma (lights
+  keep running)**, and **Stop engine and close**.
+- After a restart of the PC, start Helioma again (or tick **Start at login**). The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.
+
+## Develop on Windows (one command)
+
+```
+git clone https://github.com/JeppePH/Helioma D:\Helioma    # once
+cd D:\Helioma
+.\dev.cmd -Watch
+```
+
+`dev.cmd` pulls the branch you have checked out, builds the engine, starts it in the background (log in
+`logs\engine.log`), installs UI packages when they changed, starts the UI dev server (http://localhost:5173,
+reloads by itself on UI changes) and opens it in the Helioma desktop window (`-Browser` to skip the window; the
+first desktop build takes a few minutes). It closes an installed Helioma first so the two don't fight over the
+engine. With `-Watch` it checks GitHub every 30 s and, when new
+commits arrive, stops the engine, pulls, rebuilds and starts it again. It also restarts the engine if it exits.
+Options: `-Branch main`, `-Interval 60`, `-Project D:\path\project.json`, `-NoPull`, `-Browser`.
+
+It uses `npm.cmd` and runs PowerShell with `-ExecutionPolicy Bypass` for this script only, so the system's
+execution policy does not need changing. Local edits are never overwritten: with uncommitted changes it skips the
+pull and says so.
+
+## Run it by hand
 
 Needs Rust (https://rustup.rs) and Node.js 20+.
 
 ```
-# 1. Edit examples/demo-project.json: set your LightNode IP and outputs
+# Real nodes: edit examples/demo-project.json (node IP, universes per output), then
 cargo run -p helioma-engine -- examples/demo-project.json
 
-# 2. In another terminal
+# No hardware: a fake LightNode on this PC (port 6455) and a project that points at it
+cargo run -p helioma-fake-node
+cargo run -p helioma-engine -- examples/fake-node-project.json
+
+# UI, in another terminal
 cd ui
 npm install
 npm run dev        # open the URL it prints
 ```
 
-The engine sends a moving rainbow at 40 fps as ArtDmx, followed by ArtSync, unicast to each node.
-Your PC needs an address on the node network (default LightNode network is 2.0.0.x / 255.0.0.0).
+The project path you pass is remembered, so later starts need no argument. State (on/off, brightness, test
+pattern) and settings (network card) are saved on every change in `%APPDATA%\Helioma` (`--data-dir` to change),
+and restored after a restart, with a 1.5 s fade back in.
+
+Your PC needs an address on the node network (LightNodes default to 2.0.0.x / 255.0.0.0). Pick that card under
+**Map > Network and wiring > Network** so ArtPoll and output go out on it. With **All cards**, ArtPoll goes to
+the broadcast address of every card.
+
+### ArtSync
+
+Off by default for every node: the LightNode runs in timed mode and shows the latest frame at its own rate. Tick
+**ArtSync** for a node only when its DIP switches put it in Sync mode; Helioma then sends ArtSync after each frame.
+
+## Workspaces
+
+The UI has five workspaces, picked at the top: **Live**, **Map**, **Scenes**, **Modes** and **Settings**. The map always shows the
+real colours the engine sends (polled from `/api/preview`).
+
+**Saving.** Map changes (nodes, strips, zones, floor plan) wait for **Save** (Ctrl+S); **Preview on lights** sends them to the
+lights at once before you save, and **Revert** drops them. Scenes, modes and settings save on their own half a second after a
+change; Ctrl+Z / Ctrl+Y undo and redo everywhere. While you edit a scene it is shown on the lights (switch off **Show on the
+lights while editing** to only see it on the map); like any scene picked by hand, that pauses a running mode for the hold time.
+
+### Map: nodes, outputs and fixtures
+
+- **Floor plan** (toolbar): upload a drawing or photo of the room (PNG, JPEG, SVG, WebP; stored in the data folder, its
+  place in the project). **Measure** a wall or door whose length you know and type its real length to scale the plan;
+  **Stage to plan size** makes the stage cover it.
+- **Walk the strips** (toolbar): each strip in turn (by zone, then wiring) lights white on the real LEDs for up to two
+  minutes. Click where its data enters and along it to its end; the strip takes that shape, keeps its LED count and patch,
+  and the next one lights. Back, Skip and Done in the bar.
+- **Left: Rooms and zones** first (one zone per room or area), **Network and wiring** second.
+- **Network and wiring: Network** at the top: the network card picker, **Scan now**, and every node that answers
+  ArtPoll on that card with its IP, name and universes. **Add** puts a found node in the project with its own
+  universe settings; nodes already in it show their name. **+ Node by IP** adds one that does not answer.
+- **Network and wiring: outputs tree.** Each node lists its 8 outputs with a fill bar (pixels used of the output's
+  capacity) and the fixtures on it. Click an output to make new fixtures go there.
+- **Draw tools** (toolbar or keys): **S** strip (click points, snaps to 5 cm and to other strips' ends, Shift for 45
+  degrees, double-click or Enter to finish), **M** matrix (under ⋯), **V** select. Rings in older projects still load and
+  can be edited, but are no longer drawn new. The tool options bar sets LEDs/m
+  and matrix/ring sizes. A new fixture is patched to the active output and continues after the last pixel on it.
+  The draw label turns red when the strip has more pixels than the output has room for.
+- **Select** a fixture to drag it, pull a corner handle to resize it (the LED count stays, the spacing changes), turn
+  it with the round handle (Shift: 15° steps), or drag the blue squares to move a strip's corners. The inspector
+  sets the exact length and turns by 90°. Arrow keys nudge, **R** reverses, Ctrl+D duplicates, Del deletes.
+- **Content** (toolbar switch) draws the generated picture under the LEDs, so you can place strips on it.
+  With **Identify on select** on, the selected fixture lights white on the real LEDs for 15 s.
+- **Inspector** (right): patch, start pixel, **Pack output** (close gaps), pixel count, colour order, LED type and
+  the shape settings. For a node: universes, ArtSync, a fix button when the node reports other universes, light its
+  fixtures, flash its LED, rename it, open its web page.
+- Undo/redo (Ctrl+Z / Ctrl+Y) for every edit. Fixtures not yet on the lights are drawn grey.
+
+#### Mapping at full scale
+
+- **+ Strips…** adds a row of parallel strips in one go (count, length, LEDs/m, direction, spacing, every other
+  one reversed, zone, LED type) and patches them over the nodes you tick, with a preview of the outputs used.
+- **Several at once**: drag a box on empty space, Shift/Ctrl-click, Ctrl+A, or **Select** on a zone. Drag any of them
+  to move them all; arrows nudge, Ctrl+D duplicates, R reverses, Del deletes. The inspector aligns (edges, centres),
+  spreads (even, or a fixed gap), turns the group, sets zone, colour order and LED type, makes **copies in a row**,
+  and **Auto-patch…**: strips one after another on outputs and nodes, in map order, filling each output or one
+  strip per output, after what is already there. Pan with right-drag, Space-drag or Alt-drag.
+- **Zones** (left tab): each strip is in one zone, shown in its colour on the map. Hide or lock a zone to work on
+  the rest. In a scene, a layer can cover only some zones (**Zones** chips under Covers).
+- **Patch** (toolbar, or P): every node and output with pixel ranges, universes and load, plus a list of problems
+  (overlaps, strips past the end of an output, missing nodes, duplicate IPs). Click a row to select, double-click
+  to show it on the map; **Pack** closes gaps on a node.
+- **Files**: export the layout as JSON (nodes, zones, strips) or a CSV strip list for a spreadsheet; import a JSON
+  (replaces the layout, scenes and modes stay) or a CSV (updates strips by name, adds new ones, makes zones by
+  name). Nothing reaches the lights before Save.
+- Checked with the first install's size: 5 nodes, 40 strips, 8,400 px, 80 universes; the engine renders a frame in
+  about 2 ms, and the map only draws what is on screen.
+
+### Scenes: the library
+
+Scenes are saved in the project. **+ Scene** starts one empty, from what the lights show now, or from a ready look
+(warm white, daylight, candle, clouds, fire, rainbow, sunset, night light). Pick a scene to edit its layers;
+**Show on lights** puts it on the lights now. A scene used by a mode can't be deleted.
+
+### Modes: scenes through the day
+
+A mode is a list of slots. A slot can start on some days only (every day, Mon–Fri, Sat–Sun or picked days), for example a
+later morning at weekends. The day bar shows one weekday at a time (today first); drag the edge where a slot starts to move
+it (a sun slot moves its offset). Clock slots and sun times use the site's **time zone** (set under Location; empty: the
+engine PC's zone). Each slot starts at a clock time or a sun event (dawn, sunrise, solar noon, sunset, dusk,
+plus or minus minutes) and shows a scene until the next slot starts, with an optional brightness and a crossfade
+time. The day bar shows the whole day with a marker for now. Set the location (latitude, longitude) for sun times.
+**Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or Home Assistant)
+pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). Priority: off > manual > mode.
+
+### Settings: weather, sensors, Home Assistant, power, access, backups
+
+Signals are live numbers the light can follow:
+- **Weather** (switch on in Settings; needs the location and internet): `weather.cloud_cover`, `temperature`,
+  `precipitation`, `wind_speed`, `humidity`, `code` (WMO), `is_day`, from Open-Meteo every 10 minutes.
+- **Sun height**: `sun.elevation` in degrees, every minute.
+- **Time of day**: `time.hour` (7.5 = 07:30, site time), every minute.
+- **Sensors over MQTT**: set the broker in Settings (stored in settings.json, not the project), then add sensors:
+  topic (wildcards `+` and `#`), optional JSON field (`illuminance`, `battery.level`), unit. Each becomes
+  `sensor.<id>`. Payloads can be a number, ON/OFF/true/false, or JSON.
+- **HTTP**: `PUT /api/signals/sensor.name` with `{"value": 12}` from any script or Home Assistant automation.
+
+A signal older than 3 hours is ignored. Signals steer the light in three places:
+
+- **Follow…** under a layer in Scenes: any number of the layer (opacity, colour temperature, speed, density, size…) follows
+  a signal's range, for example "temperature from 2400 K at sunset to 5000 K with the sun high". Old layer bindings move
+  onto their layer when a project loads.
+- **Master brightness follows** in Settings: a signal's range onto the master brightness (eased over about 1.5 s), for
+  example "more daylight in the room, dimmer LEDs".
+- A mode slot can show **another scene while a signal is above or below a value** ("if cloud cover is above 80 %, show
+  Cozy").
+
+**Power and output** (Settings): LED current per colour (WS2812B about 20 mA), and dithering. Each node can have a power
+supply limit in amps (Map, on the node); a frame that would draw more is dimmed on that node only, and health shows the
+current per node. Brightness is perceptual (50 % looks half as bright, about a fifth of the light), and temporal dithering
+gives levels between the 256 steps so dim scenes and slow fades don't step.
+
+**Other computers** (Settings): anyone on the network (default), with a password (HTTP basic auth, any user name, so
+scripts can send it), or only this PC. This PC is always let in. On Windows the remote password and the MQTT password
+are stored encrypted for the Windows user (DPAPI).
+
+**Backups** (Settings): a copy of the project from before every map Save, and every 30 minutes while scenes and modes
+change, in `%APPDATA%\Helioma\backups` (the last 20). **Restore…** puts one back on the lights and in the editor.
+
+### Sessions (File menu)
+
+A session file (`*.helioma`) is the whole setup in one file: map, patch and zones, scenes, modes, inputs and follows,
+power, the floor plan picture, and what the lights are doing (on, brightness, scene, mode). This PC's settings (network
+card, MQTT broker and passwords, remote access) are not in it, so a session file never carries a secret and can be
+moved to another PC.
+
+- **File > Open session…** (Ctrl+O) and **Recent**: the native Open dialog. The current project goes to Backups first,
+  then the lights switch to the opened session. A plain project `.json` (an old `project.json`, a backup, an example)
+  opens too. Helioma asks first when the session has changes not in its file, or the map has unsaved changes.
+- **Save session** writes to the open session's file; **Save session as…** picks a new one (native Save dialog).
+- The dot after the session name in the top bar (and the window title) means it changed since it was saved to its file.
+- Helioma always runs from its working copy in `%APPDATA%\Helioma`, saved on every change; the session file is only
+  written on Save. So after a restart Helioma is exactly where it left off, with the same session name, even if the
+  session file sits on a USB stick that is gone.
+- In a browser on another computer the menu offers **Download session file** and **Load session file…** instead: other
+  computers cannot pick file paths on the Helioma PC.
+
+### Home Assistant
+
+Turn on **Home Assistant** under the MQTT broker in Settings (use the broker Home Assistant uses, with its MQTT
+integration set up). Helioma announces itself with MQTT discovery and appears as the device **Helioma** with:
+
+- a light (`light.helioma_light`): on/off, brightness, the saved scenes as effects; `transition` sets the crossfade
+- `select.helioma_scene` and `select.helioma_mode` ("No mode" stops the schedule)
+- `button.helioma_resume`: hand control back to the mode
+- `sensor.helioma_running`: what shows now and why, for example "Sunset (Home, until 23:00)"
+- health (diagnostic): `binary_sensor.helioma_problem` (a node offline, frame rate low, a node power limited; the
+  offline nodes as an attribute), `sensor.helioma_nodes_online`, `sensor.helioma_fps`, `sensor.helioma_current` (A)
+
+Home Assistant only sets state (decision 0002). A scene picked there pauses the mode for the hold time, like one
+picked in Helioma. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/resume`,
+states under `helioma/*/state`, availability on `helioma/status` (last will "offline"). Names, not ids, are sent, so
+renaming a scene or mode updates the entities. Turning the switch off removes the entities.
+
+### Layers and generators (pixel mapping)
+
+Every layer draws onto the 2D stage, and every LED takes the colour at the spot where it sits: moving a strip on
+the map changes what it shows. A layer covers the whole stage, or a box you place on the stage: drag it to move,
+pull a corner to resize (Shift keeps its shape), turn it with the round handle, or use **Fit to fixture** / **All
+fixtures**. LEDs outside a layer's box don't see that layer. Effects that run along strips (chase, or a gradient or
+noise set to run along the strip) follow the wiring instead, limited to the box.
+
+A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max) and an
+opacity. There are six basic generators, each with many settings; **+ Layer** offers each with ready presets.
+
+- **Solid** colour, and **White** by colour temperature (Kelvin).
+- **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
+  hard edges), shape linear / radial / angular / diamond, direction, centre, size, offset, repeat
+  (clamp / repeat / mirror), speed, and across the area or along each strip. Rainbow is a gradient preset.
+- **Noise** (was Clouds): colour palette, style (smooth / turbulent / ridged), size, detail (octaves), roughness,
+  detail step, stretch, contrast, balance, variation (seed), evolve speed, drift direction and speed, and a fade
+  towards one side. Fire, aurora, water, lava and candle flicker are noise presets.
+- **Chase**: colour, background, speed, width, count, softness, direction.
+- **Sparkle**: colour, background, density, speed, decay.
+
+Projects saved with the old generators (rainbow, clouds, fire, breathe) still load, converted to the new ones.
+
+### Live
+
+On/off, brightness, what runs now and why (with Resume), the mode, the saved scenes and the engine's health.
+
+## HTTP API
+
+| Route | What |
+| --- | --- |
+| `GET /api/health` | Frame rate, frame time, jitter, dropped frames, memory, uptime, per-node status, warnings |
+| `GET /api/project` | The project the lights show now |
+| `PUT /api/project` | Validate, apply and save a project (`?save=false`: live edit, apply without saving) |
+| `GET /api/project/saved`, `POST /api/project/revert` | The saved project; drop live-edit changes |
+| `POST /api/project/check` | Errors and warnings (overlaps, pixels past an output) for a draft, without applying it |
+| `POST /api/identify` | `{"fixture": "strip1"}`, `{"fixtures": ["strip1", "strip2"]}` or `{"node": "node1"}`, optional `"seconds"`: light it white, everything else dark |
+| `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
+| `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
+| `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `resume`, `fade` (s); PUT takes any subset and saves at once |
+| `GET /api/signals` | All signals with value, unit, source and time, plus weather and MQTT status |
+| `PUT /api/signals/{name}` | `{"value": 12, "unit": "lx"}`: push a sensor value |
+| `GET /api/schedule` | The running mode, its current and next slot, a manual hold, today's sun times |
+| `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |
+| `POST /api/content` | `{"scene": …, "cols": 200}`: binary image of the stage content (the scene on the lights when `scene` is left out) |
+| `GET /api/interfaces` | IPv4 network cards |
+| `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards; `{"mqtt": {"host", "port", "username", "password"}}` or `null` (password masked in GET) |
+| `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
+| `POST /api/discovery/scan` | Clear the list and send ArtPoll now |
+| `GET/PUT /api/floorplan` | The floor plan picture (PUT the file with its content type) |
+| `GET /api/backups`, `GET /api/backups/{name}` | Project backups, newest first, and one of them |
+| `GET /api/session` | The session: file path, name, `changed` since saved to the file, recent files |
+| `POST /api/session/save` | `{}` saves to the session's file; `{"path": "…"}` saves as (this PC only) |
+| `POST /api/session/open` | `{"path": "…"}`: open a session or project file (this PC only) |
+| `GET /api/session/file`, `POST /api/session/load` | Download the session file; upload one (the body is the file) |
+| `POST /api/session/forget` | `{"path": "…"}`: take a file off the recent list |
+
+`PUT /api/project?backup=false` saves without a backup (scenes and modes saving on their own; a backup is still made every
+30 minutes). `PUT /api/settings` also takes `{"remote": "open" | "password" | "off"}` and `{"remote_password": "…"}`.
 
 ## Tests
 
 ```
-cargo test
+cargo test            # includes an end-to-end run against fake nodes on 127.0.0.1 and 127.0.0.2
+cd ui && npm test && npm run build
 ```
 
 ## Status
 
-- [x] Art-Net encoder (ArtDmx, ArtSync, ArtPoll) with tests
-- [x] Project model: nodes, polyline fixtures, patch (node, output, start pixel)
-- [x] Frame loop: generator sampled per pixel, packed into 170-pixel universes per LightNode output
-- [x] HTTP API: /api/health, /api/project
-- [x] UI: draws the mapped pixels and the patch table
-- [ ] Tauri desktop shell + engine watchdog / Windows service
-- [ ] Map editor (draw, move, duplicate, auto-patch), ArtPoll discovery
-- [ ] Layer stack, scenes, inputs (time, sun, weather, MQTT), Home Assistant
+- [x] Milestone 0: Art-Net output of a test pattern, map view
+- [x] Milestone 1: ArtPoll discovery, network card picker, fake node, health panel, state restored after restart,
+  ArtSync per node (default off)
+- [~] Milestone 2: nodes by IP with node tools, fixtures (strip, matrix, ring) per output, draw/move/reshape on the
+  map with snapping, identify, undo, Save and live edit, live colours on the map
+  (next: arrays, floorplan image, walk pixels)
+- [x] Layers and generators with blend modes, opacity and areas on the stage; saved scenes with crossfades
+- [x] Modes: clock and sun slots, manual hold and resume
+- [x] Inputs: weather, sun height, MQTT and HTTP sensors, bindings, slot alternatives
+- [x] Home Assistant over MQTT discovery: light, scene, mode, resume, running sensor
+- [x] Full-scale mapping: zones, multi-select, align/spread, rows of strips, auto-patch, patch overview, CSV/JSON
+- [x] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer (built and run on Linux; Windows installer to be tried on the server)
+- [ ] Later: scenes library, colour pipeline and power budget, inputs and modes

@@ -1,0 +1,20 @@
+//! Helioma engine: the always-on process that renders light and sends it to the nodes.
+
+pub mod api;
+pub mod app;
+pub mod discovery;
+pub mod generators;
+pub mod ha;
+pub mod health;
+pub mod model;
+pub mod mqtt;
+pub mod net;
+pub mod output;
+pub mod render;
+pub mod schedule;
+pub mod secret;
+pub mod session;
+pub mod signals;
+pub mod state;
+pub mod sun;
+pub mod weather;

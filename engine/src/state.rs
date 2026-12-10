@@ -1,0 +1,413 @@
+//! State that must survive a restart, saved to disk on every change.
+//!
+//! - `state.json`: what the lights are doing (on/off, brightness, the scene's layers). Later: mode, overrides.
+//! - `settings.json`: engine settings (network card, project file).
+
+use crate::render::Scene;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LightState {
+    pub on: bool,
+    /// Master brightness, 0..1.
+    pub brightness: f32,
+    /// The look shown when no saved scene is picked (or the picked one is missing).
+    pub scene: Scene,
+    /// The saved scene the lights show (id in the project's library).
+    pub scene_id: Option<String>,
+    /// The mode that picks scenes through the day. None: scenes change only by hand.
+    pub mode: Option<String>,
+    /// A manual scene change holds the mode off until this time (Unix seconds; `i64::MAX`: until
+    /// resumed).
+    pub override_until: Option<i64>,
+    /// Crossfade time for the last scene change, in seconds.
+    pub fade: f32,
+}
+
+impl Default for LightState {
+    fn default() -> Self {
+        Self {
+            on: true,
+            brightness: 0.5,
+            scene: Scene::warm_white(),
+            scene_id: None,
+            mode: None,
+            override_until: None,
+            fade: 1.0,
+        }
+    }
+}
+
+/// Perceived brightness (0..1) to light output (0..1).
+pub fn brightness_curve(b: f32) -> f32 {
+    b.clamp(0.0, 1.0).powf(2.2)
+}
+
+impl LightState {
+    /// The scene to show: the picked saved scene, else the free look.
+    pub fn resolve<'a>(&'a self, project: &'a crate::model::Project) -> &'a Scene {
+        self.scene_id
+            .as_deref()
+            .and_then(|id| project.scene(id))
+            .map(|s| &s.scene)
+            .unwrap_or(&self.scene)
+    }
+
+    /// Light output for the brightness setting. The setting is perceptual: half way looks half as
+    /// bright, which is about a fifth of the light, and the low end gets most of the slider.
+    pub fn gain(&self) -> f32 {
+        if self.on {
+            brightness_curve(self.brightness)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// A partial update from the API: only the fields that are set change.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LightStatePatch {
+    pub on: Option<bool>,
+    pub brightness: Option<f32>,
+    /// A free look (not from the library). Picks no saved scene.
+    pub scene: Option<Scene>,
+    /// Show a saved scene.
+    pub scene_id: Option<String>,
+    /// Present and null: no mode. Absent: unchanged.
+    #[serde(default, with = "double_option")]
+    pub mode: Option<Option<String>>,
+    /// Give control back to the mode now.
+    #[serde(default)]
+    pub resume: bool,
+    /// Crossfade for this scene change, in seconds (default 1).
+    pub fade: Option<f32>,
+}
+
+mod double_option {
+    use serde::{Deserialize, Deserializer};
+    pub fn deserialize<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        Option::<T>::deserialize(d).map(Some)
+    }
+}
+
+impl LightStatePatch {
+    /// Check ids against the project before applying.
+    pub fn check(&self, project: &crate::model::Project) -> Result<(), String> {
+        if let Some(id) = &self.scene_id {
+            if project.scene(id).is_none() {
+                return Err(format!("scene '{id}' is not in the library"));
+            }
+        }
+        if let Some(Some(id)) = &self.mode {
+            if !project.modes.iter().any(|m| &m.id == id) {
+                return Err(format!("mode '{id}' is not in the project"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply to `s`. A scene picked by hand while a mode runs holds the mode off for
+    /// `override_minutes` (0: until resumed). Picking a mode or resuming ends the hold.
+    pub fn apply(self, s: &mut LightState, now_unix: i64, override_minutes: u32) {
+        if let Some(on) = self.on {
+            s.on = on;
+        }
+        if let Some(b) = self.brightness {
+            s.brightness = if b.is_finite() {
+                b.clamp(0.0, 1.0)
+            } else {
+                s.brightness
+            };
+        }
+        let manual = self.scene.is_some() || self.scene_id.is_some();
+        if let Some(sc) = self.scene {
+            s.scene = sc;
+            s.scene_id = None;
+        }
+        if let Some(id) = self.scene_id {
+            s.scene_id = Some(id);
+        }
+        if manual {
+            s.fade = self
+                .fade
+                .filter(|f| f.is_finite())
+                .unwrap_or(1.0)
+                .clamp(0.0, 600.0);
+        }
+        if let Some(mode) = self.mode {
+            s.mode = mode;
+            s.override_until = None;
+        } else if self.resume {
+            s.override_until = None;
+        } else if manual && s.mode.is_some() {
+            s.override_until = Some(if override_minutes == 0 {
+                i64::MAX
+            } else {
+                now_unix + override_minutes as i64 * 60
+            });
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// IPv4 address of the network card used for Art-Net. None: all cards.
+    pub interface: Option<Ipv4Addr>,
+    /// Project file to load at start.
+    pub project_path: Option<PathBuf>,
+    /// MQTT broker for sensors and Home Assistant.
+    pub mqtt: Option<MqttSettings>,
+    /// Who else on the network may open the UI and use the HTTP API. This PC always may.
+    pub remote: RemoteAccess,
+    /// Password for `RemoteAccess::Password` (any user name).
+    #[serde(with = "crate::secret::field", skip_serializing_if = "Option::is_none")]
+    pub remote_password: Option<String>,
+    /// The session file last saved or opened (File > Save writes here). None: not saved to a
+    /// file yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_path: Option<PathBuf>,
+    /// Session files used lately, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_sessions: Vec<PathBuf>,
+    /// Fingerprint of the session when it was last saved to or opened from a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteAccess {
+    /// Anyone on the network.
+    #[default]
+    Open,
+    /// With the password (HTTP basic auth, so scripts can send it too).
+    Password,
+    /// Only this PC.
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MqttSettings {
+    pub host: String,
+    #[serde(default = "mqtt_port")]
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(
+        default,
+        with = "crate::secret::field",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub password: Option<String>,
+    /// Let Home Assistant find Helioma (MQTT discovery) and set on/off, brightness, scene and mode.
+    #[serde(default)]
+    pub home_assistant: bool,
+}
+
+fn mqtt_port() -> u16 {
+    1883
+}
+
+/// Read JSON from `path`, or the default if the file is missing.
+/// A file that exists but cannot be read is kept as `<name>.bad` and the default is used,
+/// so a corrupt file never stops the engine.
+pub fn load_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        Err(e) => {
+            tracing::error!("cannot read {}: {e}; using defaults", path.display());
+            return T::default();
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            let bad = path.with_extension("json.bad");
+            tracing::error!(
+                "{} is not valid ({e}); kept as {} and using defaults",
+                path.display(),
+                bad.display()
+            );
+            let _ = std::fs::rename(path, bad);
+            T::default()
+        }
+    }
+}
+
+/// Write JSON atomically: to a temp file next to it, then rename over the old one,
+/// so a crash or power cut mid-write never leaves a half-written file.
+pub fn save_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// Default folder for state and settings: %APPDATA%\Helioma on Windows, ~/.config/helioma elsewhere.
+pub fn default_data_dir() -> PathBuf {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join("Helioma");
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(xdg).join("helioma");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".config").join("helioma");
+    }
+    PathBuf::from("helioma-data")
+}
+
+/// Copy `file` into `dir` as `project-<UTC time>.json` before it is overwritten, and keep only
+/// the newest `keep` copies. Does nothing when the file does not exist yet.
+pub fn backup(file: &Path, dir: &Path, keep: usize) -> std::io::Result<Option<PathBuf>> {
+    if !file.exists() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(dir)?;
+    let name = format!(
+        "project-{}.json",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S%.3f")
+    );
+    let to = dir.join(name);
+    std::fs::copy(file, &to)?;
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("project-") && n.ends_with(".json"))
+        })
+        .collect();
+    all.sort();
+    let extra = all.len().saturating_sub(keep);
+    for old in &all[..extra] {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(Some(to))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn backups_keep_the_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project.json");
+        let backups = dir.path().join("backups");
+        assert!(super::backup(&file, &backups, 3).unwrap().is_none());
+        for i in 0..5 {
+            std::fs::write(&file, format!("{i}")).unwrap();
+            super::backup(&file, &backups, 3).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&backups)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 3);
+        assert_eq!(std::fs::read_to_string(&names[2]).unwrap(), "4");
+    }
+
+    use super::*;
+
+    #[test]
+    fn round_trip_and_atomic_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        assert_eq!(load_or_default::<LightState>(&path), LightState::default());
+        let s = LightState {
+            on: false,
+            brightness: 0.2,
+            scene: Scene::default(),
+            scene_id: Some("evening".into()),
+            mode: Some("home".into()),
+            override_until: Some(123),
+            fade: 2.0,
+        };
+        save_json(&path, &s).unwrap();
+        assert_eq!(load_or_default::<LightState>(&path), s);
+        assert!(!path.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn corrupt_file_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(load_or_default::<LightState>(&path), LightState::default());
+        assert!(dir.path().join("state.json.bad").exists());
+    }
+
+    #[test]
+    fn patch_clamps_brightness_and_keeps_other_fields() {
+        let mut s = LightState::default();
+        LightStatePatch {
+            brightness: Some(7.0),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 120);
+        assert_eq!(s.brightness, 1.0);
+        assert!(s.on);
+        LightStatePatch {
+            on: Some(false),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 120);
+        assert_eq!(s.gain(), 0.0);
+    }
+
+    #[test]
+    fn manual_scene_holds_the_mode_until_resumed_or_timeout() {
+        let mut s = LightState {
+            mode: Some("home".into()),
+            ..Default::default()
+        };
+        LightStatePatch {
+            scene_id: Some("party".into()),
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 120);
+        assert_eq!(s.override_until, Some(1000 + 120 * 60));
+        assert_eq!(s.fade, 1.0);
+        LightStatePatch {
+            resume: true,
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 120);
+        assert_eq!(s.override_until, None);
+        // 0 minutes: hold until resumed.
+        LightStatePatch {
+            scene_id: Some("party".into()),
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 0);
+        assert_eq!(s.override_until, Some(i64::MAX));
+        // Picking a mode ends the hold; picking no mode never holds.
+        let p: LightStatePatch = serde_json::from_str(r#"{"mode": null}"#).unwrap();
+        p.apply(&mut s, 1000, 120);
+        assert_eq!((s.mode.as_deref(), s.override_until), (None, None));
+        LightStatePatch {
+            scene_id: Some("calm".into()),
+            ..Default::default()
+        }
+        .apply(&mut s, 1000, 120);
+        assert_eq!(s.override_until, None);
+    }
+}

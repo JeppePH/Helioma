@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+
+/** What the lights show: fixture id -> RGB bytes in wiring order. */
+export type PreviewMap = Map<string, Uint8Array>;
+
+/** Parse GET /api/preview (see Preview::encode in engine/src/app.rs). */
+export function parsePreview(buf: ArrayBuffer): PreviewMap {
+  const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  const n = view.getUint32(0, true);
+  let o = 4;
+  const entries: [string, number][] = [];
+  const dec = new TextDecoder();
+  for (let i = 0; i < n; i++) {
+    const len = bytes[o];
+    const id = dec.decode(bytes.subarray(o + 1, o + 1 + len));
+    o += 1 + len;
+    entries.push([id, view.getUint32(o, true)]);
+    o += 4;
+  }
+  const out: PreviewMap = new Map();
+  for (const [id, count] of entries) {
+    out.set(id, bytes.subarray(o, o + count * 3));
+    o += count * 3;
+  }
+  return out;
+}
+
+/** Poll the live preview about 10 times a second while `enabled`. */
+export function usePreview(enabled: boolean): PreviewMap | null {
+  const [data, setData] = useState<PreviewMap | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let stop = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const r = await fetch("/api/preview");
+        if (r.ok && !stop) setData(parsePreview(await r.arrayBuffer()));
+      } catch {
+        // engine away; keep the last frame
+      }
+      if (!stop) timer = window.setTimeout(tick, 100);
+    };
+    void tick();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [enabled]);
+  return data;
+}
+
+/** An image of the stage content (see content_image in engine/src/render.rs). */
+export interface ContentImage {
+  cols: number;
+  rows: number;
+  rgb: Uint8Array;
+}
+
+export function parseContent(buf: ArrayBuffer): ContentImage | null {
+  if (buf.byteLength < 4) return null;
+  const v = new DataView(buf);
+  const cols = v.getUint16(0, true);
+  const rows = v.getUint16(2, true);
+  const rgb = new Uint8Array(buf, 4);
+  return rgb.length === cols * rows * 3 ? { cols, rows, rgb } : null;
+}
+
+/** Poll the content image for `scene` (the draft) about 8 times a second while `enabled`. */
+export function useContent(scene: unknown, enabled: boolean): ContentImage | null {
+  const [img, setImg] = useState<ContentImage | null>(null);
+  const body = enabled ? JSON.stringify({ scene, cols: 200 }) : "";
+  useEffect(() => {
+    if (!enabled) {
+      setImg(null);
+      return;
+    }
+    let stop = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const r = await fetch("/api/content", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        if (r.ok && !stop) setImg(parseContent(await r.arrayBuffer()));
+      } catch {
+        // engine away
+      }
+      if (!stop) timer = window.setTimeout(tick, 120);
+    };
+    void tick();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [body, enabled]);
+  return img;
+}

@@ -1,0 +1,954 @@
+//! The running engine: shared state, the frame loop and the discovery task.
+
+use crate::discovery::{Discovery, POLL_INTERVAL};
+use crate::health::{FrameStats, Health, NetworkHealth, NodeHealth, WindowSummary};
+use crate::model::Project;
+use crate::net;
+use crate::output::OutputFrame;
+use crate::render::Scene;
+use crate::schedule::{active_slot, sun_today, ScheduleStatus};
+use crate::state::{self, LightState, Settings};
+use helioma_artnet as artnet;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::net::UdpSocket;
+use tokio::sync::watch;
+use tokio::time::MissedTickBehavior;
+
+/// Copy the output to the preview every this many frames (10 fps at 40 fps).
+const PREVIEW_EVERY: u32 = 4;
+
+/// What the lights show, per fixture, for the UI's map.
+#[derive(Default)]
+pub struct Preview {
+    pub ids: Vec<String>,
+    pub counts: Vec<u32>,
+    pub rgb: Vec<u8>,
+}
+
+impl Preview {
+    fn update(&mut self, frame: &OutputFrame) {
+        if self.ids != frame.fixture_ids || self.counts != frame.preview_counts {
+            self.ids.clone_from(&frame.fixture_ids);
+            self.counts.clone_from(&frame.preview_counts);
+        }
+        self.rgb.clone_from(&frame.preview); // reuses the buffer when the size is unchanged
+    }
+
+    /// Binary form: u32 fixture count, then per fixture u8 id length, id, u32 pixel count;
+    /// then all RGB bytes. Little-endian.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(4 + self.ids.len() * 24 + self.rgb.len());
+        out.extend_from_slice(&(self.ids.len() as u32).to_le_bytes());
+        for (id, n) in self.ids.iter().zip(&self.counts) {
+            let b = &id.as_bytes()[..id.len().min(255)];
+            out.push(b.len() as u8);
+            out.extend_from_slice(b);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        out.extend_from_slice(&self.rgb);
+        out
+    }
+}
+
+/// After a (re)start the output fades in from black over this long.
+pub const FADE_IN: Duration = Duration::from_millis(1500);
+
+/// The Art-Net socket currently in use. Replaced when the network card changes.
+#[derive(Clone)]
+pub struct NetState {
+    pub socket: Arc<UdpSocket>,
+    pub interface: Option<Ipv4Addr>,
+    pub local: SocketAddr,
+    pub warning: Option<String>,
+}
+
+pub struct Shared {
+    pub data_dir: PathBuf,
+    pub project_path: PathBuf,
+    /// The project the lights show. Equals `saved` unless live-edit changes are pending.
+    pub project: watch::Sender<Arc<Project>>,
+    /// The project as last saved to disk.
+    pub saved: Mutex<Arc<Project>>,
+    /// When the project file was last copied to the backups folder.
+    pub last_backup: Mutex<Option<std::time::Instant>>,
+    /// Why the project file could not be loaded at start, until the next Save.
+    pub project_error: Mutex<Option<String>>,
+    /// Light one fixture or every fixture on one node in white until the given time; everything
+    /// else dark.
+    pub identify: watch::Sender<Option<(IdentifyTarget, Instant)>>,
+    pub light: watch::Sender<LightState>,
+    pub settings: Mutex<Settings>,
+    pub net: watch::Sender<NetState>,
+    pub discovery: Mutex<Discovery>,
+    /// Wakes the discovery task to send ArtPoll at once ("Scan now").
+    pub poll_now: tokio::sync::Notify,
+    pub health: Mutex<Option<Health>>,
+    pub preview: Mutex<Preview>,
+    pub schedule: Mutex<crate::schedule::ScheduleStatus>,
+    /// Live numbers from weather, the sun and sensors.
+    pub signals: watch::Sender<crate::signals::Signals>,
+    pub inputs: Mutex<crate::weather::InputsStatus>,
+    pub started: Instant,
+    /// Art-Net port used for binding and polling; 6454 except in tests.
+    pub artnet_port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentifyTarget {
+    Fixtures(Vec<String>),
+    Node(String),
+}
+
+pub struct Options {
+    pub data_dir: PathBuf,
+    /// Project file given on the command line; overrides (and replaces) the saved one.
+    pub project_path: Option<PathBuf>,
+    pub artnet_port: u16,
+}
+
+impl Shared {
+    /// Load settings, state and project from disk and bind the Art-Net socket.
+    pub fn load(opts: Options) -> anyhow::Result<Arc<Self>> {
+        let settings_path = opts.data_dir.join("settings.json");
+        let mut settings: Settings = state::load_or_default(&settings_path);
+        if let Some(p) = opts.project_path {
+            let p = std::path::absolute(&p).unwrap_or(p);
+            if settings.project_path.as_ref() != Some(&p) {
+                settings.project_path = Some(p);
+                state::save_json(&settings_path, &settings)?;
+            }
+        }
+        let project_path = settings
+            .project_path
+            .clone()
+            .unwrap_or_else(|| opts.data_dir.join("project.json"));
+        // A broken project file must not stop the engine (it would never come back after a reboot).
+        // Start empty, show the error, and keep the file untouched until the next Save backs it up.
+        let (project, project_error) = match load_project(&project_path) {
+            Ok(p) => (p, None),
+            Err(e) => {
+                tracing::error!("{e:#}; starting with an empty project");
+                (Project::empty(), Some(format!("{e:#}")))
+            }
+        };
+        tracing::info!(
+            "project '{}' from {}: {} fixtures on {} nodes",
+            project.name,
+            project_path.display(),
+            project.fixtures.len(),
+            project.nodes.len()
+        );
+        let light: LightState = state::load_or_default(&opts.data_dir.join("state.json"));
+        tracing::info!(
+            "restored state: on={} brightness={:.2}",
+            light.on,
+            light.brightness
+        );
+
+        let net = bind_net(settings.interface, opts.artnet_port)?;
+        let project = Arc::new(project);
+        Ok(Arc::new(Self {
+            data_dir: opts.data_dir,
+            project_path,
+            saved: Mutex::new(project.clone()),
+            last_backup: Mutex::new(None),
+            project_error: Mutex::new(project_error),
+            identify: watch::Sender::new(None),
+            project: watch::Sender::new(project),
+            light: watch::Sender::new(light),
+            settings: Mutex::new(settings),
+            net: watch::Sender::new(net),
+            discovery: Mutex::new(Discovery::default()),
+            poll_now: tokio::sync::Notify::new(),
+            health: Mutex::new(None),
+            preview: Mutex::new(Preview::default()),
+            schedule: Mutex::new(Default::default()),
+            signals: watch::Sender::new(Default::default()),
+            inputs: Mutex::new(Default::default()),
+            started: Instant::now(),
+            artnet_port: opts.artnet_port,
+        }))
+    }
+
+    pub fn save_light(&self) -> std::io::Result<()> {
+        let s = self.light.borrow().clone();
+        state::save_json(&self.data_dir.join("state.json"), &s)
+    }
+
+    /// Change what the lights do (from the UI, Home Assistant or any API client) and save it.
+    pub fn change_light(&self, patch: crate::state::LightStatePatch) -> Result<LightState, String> {
+        let project = self.project.borrow().clone();
+        patch.check(&project)?;
+        let now = chrono::Utc::now().timestamp();
+        self.light
+            .send_modify(|l| patch.apply(l, now, project.override_minutes));
+        if let Err(e) = self.save_light() {
+            tracing::error!("saving state: {e}");
+            return Err(format!("state changed but not saved: {e}"));
+        }
+        Ok(self.light.borrow().clone())
+    }
+
+    pub fn save_settings(&self) -> std::io::Result<()> {
+        let s = self.settings.lock().unwrap().clone();
+        state::save_json(&self.data_dir.join("settings.json"), &s)
+    }
+
+    /// Validate `project` and send it to the lights. With `save`, also write it to disk
+    /// (Save); without, it is a live-edit change that Revert can undo.
+    pub fn apply_project(&self, project: Project, save: bool) -> Result<(), ProjectError> {
+        self.apply_project_with(project, save, true)
+    }
+
+    /// Like `apply_project`. `backup`: copy the old file to the backups first (a Save). Without
+    /// it (scenes and modes saving on their own) a copy is still made every 30 minutes.
+    pub fn apply_project_with(
+        &self,
+        project: Project,
+        save: bool,
+        backup: bool,
+    ) -> Result<(), ProjectError> {
+        project.validate().map_err(ProjectError::Invalid)?;
+        let project = Arc::new(project);
+        if save {
+            if self.project_error.lock().unwrap().is_some() && self.project_path.exists() {
+                // Keep the file that failed to load instead of overwriting it.
+                let bad = self.project_path.with_extension("json.bad");
+                std::fs::copy(&self.project_path, &bad).map_err(ProjectError::Save)?;
+                tracing::warn!("kept the unreadable project as {}", bad.display());
+            }
+            let due = {
+                let last = self.last_backup.lock().unwrap();
+                backup || last.is_none_or(|t| t.elapsed() > Duration::from_secs(30 * 60))
+            };
+            if due {
+                match state::backup(&self.project_path, &self.data_dir.join("backups"), 20) {
+                    Ok(_) => *self.last_backup.lock().unwrap() = Some(std::time::Instant::now()),
+                    Err(e) => tracing::warn!("project backup: {e}"),
+                }
+            }
+            state::save_json(&self.project_path, &*project).map_err(ProjectError::Save)?;
+            *self.project_error.lock().unwrap() = None;
+            *self.saved.lock().unwrap() = project.clone();
+        }
+        self.project.send_replace(project);
+        Ok(())
+    }
+
+    /// Drop live-edit changes: the lights go back to the saved project.
+    pub fn revert_project(&self) {
+        let saved = self.saved.lock().unwrap().clone();
+        self.project.send_replace(saved);
+    }
+
+    /// Switch the Art-Net socket to another network card (None: all cards) and remember it.
+    pub fn set_interface(&self, interface: Option<Ipv4Addr>) -> anyhow::Result<()> {
+        let net = bind_net(interface, self.artnet_port)?;
+        self.settings.lock().unwrap().interface = interface;
+        self.save_settings()?;
+        // Nodes found on the old card would linger as "No reply"; start the list afresh.
+        self.discovery.lock().unwrap().clear();
+        self.net.send_replace(net);
+        Ok(())
+    }
+}
+
+/// The session as the File menu shows it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionInfo {
+    /// The session file, if it has been saved to or opened from one.
+    pub path: Option<PathBuf>,
+    /// Its name (file name without extension), or "Untitled".
+    pub name: String,
+    /// Changed since it was last saved to or opened from a file (map, scenes, modes, inputs,
+    /// floor plan; what the lights show now does not count).
+    pub changed: bool,
+    pub recent: Vec<RecentSession>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecentSession {
+    pub path: PathBuf,
+    pub name: String,
+    /// The file is still there.
+    pub exists: bool,
+}
+
+impl Shared {
+    fn floorplan_files(&self) -> (PathBuf, PathBuf) {
+        (
+            self.data_dir.join("floorplan.bin"),
+            self.data_dir.join("floorplan.type"),
+        )
+    }
+
+    /// The floor plan picture: (MIME type, bytes).
+    pub fn floorplan(&self) -> Option<(String, Vec<u8>)> {
+        let (bin, kind) = self.floorplan_files();
+        let bytes = std::fs::read(bin).ok()?;
+        let kind = std::fs::read_to_string(kind).unwrap_or_default();
+        Some((kind.trim().to_string(), bytes))
+    }
+
+    /// Replace the floor plan picture (None: remove it).
+    pub fn set_floorplan(&self, picture: Option<(&str, &[u8])>) -> std::io::Result<()> {
+        let (bin, kind) = self.floorplan_files();
+        match picture {
+            Some((k, bytes)) => {
+                std::fs::create_dir_all(&self.data_dir)?;
+                std::fs::write(&bin, bytes)?;
+                std::fs::write(&kind, k)
+            }
+            None => {
+                for f in [bin, kind] {
+                    match std::fs::remove_file(f) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Fingerprint of the saved project and the floor plan picture (by size and time, so it is
+    /// cheap to ask often).
+    fn session_digest_now(&self) -> String {
+        let project = self.saved.lock().unwrap().clone();
+        let (bin, kind) = self.floorplan_files();
+        let meta = std::fs::metadata(&bin).ok().map(|m| {
+            let t = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            let k = std::fs::read_to_string(&kind).unwrap_or_default();
+            format!("{}:{}:{t}", k.trim(), m.len())
+        });
+        crate::session::digest(&project, meta.as_deref().map(|m| ("meta", m.as_bytes())))
+    }
+
+    pub fn session_info(&self) -> SessionInfo {
+        let st = self.settings.lock().unwrap().clone();
+        let changed = st.session_digest.as_deref() != Some(&self.session_digest_now());
+        SessionInfo {
+            name: st
+                .session_path
+                .as_deref()
+                .map(crate::session::display_name)
+                .unwrap_or_else(|| "Untitled".into()),
+            path: st.session_path,
+            changed,
+            recent: st
+                .recent_sessions
+                .iter()
+                .map(|p| RecentSession {
+                    path: p.clone(),
+                    name: crate::session::display_name(p),
+                    exists: p.is_file(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The whole session as a file: the saved project (not unsaved map changes), what the lights
+    /// do, and the floor plan picture. No settings, so no passwords.
+    pub fn session_file(&self) -> crate::session::SessionFile {
+        crate::session::SessionFile {
+            format: crate::session::FORMAT.into(),
+            version: crate::session::VERSION,
+            saved_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            project: (**self.saved.lock().unwrap()).clone(),
+            light: Some(self.light.borrow().clone()),
+            floorplan_image: self
+                .floorplan()
+                .map(|(k, b)| crate::session::Picture::new(&k, &b)),
+        }
+    }
+
+    /// File > Save (`path` None: the current session file) and Save As (`path` given).
+    pub fn save_session(&self, path: Option<PathBuf>) -> Result<SessionInfo, String> {
+        let path = match path {
+            Some(p) => crate::session::with_extension(std::path::absolute(&p).unwrap_or(p)),
+            None => self
+                .settings
+                .lock()
+                .unwrap()
+                .session_path
+                .clone()
+                .ok_or("the session has no file yet: use Save as")?,
+        };
+        let file = self.session_file();
+        state::save_json(&path, &file)
+            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        tracing::info!("session saved to {}", path.display());
+        self.remember_session(Some(&path))?;
+        Ok(self.session_info())
+    }
+
+    /// File > Open: read a session (or plain project) file and make it the running one.
+    pub fn open_session(&self, path: PathBuf) -> Result<SessionInfo, String> {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        self.load_session(&text, Some(&path))
+    }
+
+    /// Make the session in `text` the running one: the current project goes to the backups,
+    /// then the project, floor plan and light state are replaced. `path`: the file it came from
+    /// (None for an uploaded copy: it then has no file until Save as).
+    pub fn load_session(&self, text: &str, path: Option<&Path>) -> Result<SessionInfo, String> {
+        let loaded = crate::session::parse(text)?;
+        let project = loaded.project;
+        match self.apply_project(project.clone(), true) {
+            Ok(()) => {}
+            Err(ProjectError::Invalid(errors)) => {
+                return Err(format!("the session cannot run: {}", errors.join("; ")))
+            }
+            Err(ProjectError::Save(e)) => return Err(format!("not opened: {e}")),
+        }
+        if let Some(pic) = loaded.floorplan {
+            if let Err(e) = self.set_floorplan(pic.as_ref().map(|(k, b)| (k.as_str(), &b[..]))) {
+                tracing::warn!("session floor plan: {e}");
+            }
+        }
+        let current = self.light.borrow().clone();
+        let light = crate::session::fit_light(loaded.light.unwrap_or(current), &project);
+        self.light.send_replace(LightState { fade: 1.0, ..light });
+        if let Err(e) = self.save_light() {
+            tracing::error!("saving state: {e}");
+        }
+        match path {
+            Some(p) => tracing::info!("session opened from {}", p.display()),
+            None => tracing::info!("session loaded from an uploaded file"),
+        }
+        self.remember_session(path)?;
+        Ok(self.session_info())
+    }
+
+    /// The session now matches `path` (None: no file).
+    fn remember_session(&self, path: Option<&Path>) -> Result<(), String> {
+        let digest = self.session_digest_now();
+        {
+            let mut st = self.settings.lock().unwrap();
+            st.session_path = path.map(Path::to_path_buf);
+            if let Some(p) = path {
+                crate::session::push_recent(&mut st.recent_sessions, p);
+            }
+            st.session_digest = Some(digest);
+        }
+        self.save_settings()
+            .map_err(|e| format!("could not save settings: {e}"))
+    }
+
+    /// Take a file off the recent list.
+    pub fn forget_recent(&self, path: &Path) -> Result<SessionInfo, String> {
+        self.settings
+            .lock()
+            .unwrap()
+            .recent_sessions
+            .retain(|p| p != path);
+        self.save_settings()
+            .map_err(|e| format!("could not save settings: {e}"))?;
+        Ok(self.session_info())
+    }
+}
+
+#[derive(Debug)]
+pub enum ProjectError {
+    Invalid(Vec<String>),
+    Save(std::io::Error),
+}
+
+fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let mut p: Project = serde_json::from_str(&text)
+                .map_err(|e| anyhow::anyhow!("project {} is not valid: {e}", path.display()))?;
+            if p.version > crate::model::PROJECT_VERSION {
+                anyhow::bail!(
+                    "project {} has version {}, newer than this engine ({})",
+                    path.display(),
+                    p.version,
+                    crate::model::PROJECT_VERSION
+                );
+            }
+            crate::signals::migrate_layer_bindings(&mut p);
+            // Keep running with what can be sent; the problems show up as patch warnings.
+            if let Err(errors) = p.validate() {
+                for e in errors {
+                    tracing::warn!("project: {e}");
+                }
+            }
+            Ok(p)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::warn!("no project at {}; starting empty", path.display());
+            Ok(Project::empty())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn bind_net(interface: Option<Ipv4Addr>, port: u16) -> anyhow::Result<NetState> {
+    let b = net::bind(interface, port)?;
+    match &b.warning {
+        Some(w) => tracing::warn!("{w}"),
+        None => tracing::info!("Art-Net socket on {}", b.local),
+    }
+    Ok(NetState {
+        socket: Arc::new(b.socket),
+        interface,
+        local: b.local,
+        warning: b.warning,
+    })
+}
+
+/// Frame loop: render the current scene at every pixel, send all universes, keep health stats.
+pub async fn run_output(shared: Arc<Shared>) {
+    let mut project_rx = shared.project.subscribe();
+    let mut identify_rx = shared.identify.subscribe();
+    let mut identify: Option<(IdentifyTarget, Instant)> = None;
+    let mut id_mask: Option<Vec<bool>> = None;
+    let mut id_mask_stale = false;
+    let mut frame_no = 0u32;
+    let mut project = project_rx.borrow_and_update().clone();
+    let mut light_rx = shared.light.subscribe();
+    let mut signals_rx = shared.signals.subscribe();
+    // The scene on the lights (with bindings applied), and the one it is fading from.
+    let mut shown: Arc<Scene> = Arc::new(shown_scene(
+        &light_rx.borrow_and_update(),
+        &project,
+        &signals_rx.borrow_and_update(),
+    ));
+    // Brightness factor from bindings, eased so sensor jumps don't flicker.
+    let mut bound_gain = 1.0f32;
+    let mut fading: Option<(Arc<Scene>, Instant, f32)> = None;
+    let mut shown_id: Option<String> = light_rx.borrow().scene_id.clone();
+    let mut frame = OutputFrame::new(&project);
+    log_warnings(&frame);
+    let mut period = period_of(&project);
+    let mut ticker = new_ticker(period);
+    let mut stats = FrameStats::new(period);
+    let mut window_start = Instant::now();
+    let mut last_tick: Option<Instant> = None;
+    let mut late_total = 0u64;
+    let mut errors_total = 0u64;
+    let start = Instant::now();
+
+    loop {
+        ticker.tick().await;
+        let now = Instant::now();
+
+        let project_changed = project_rx.has_changed().unwrap_or(false);
+        let signals_changed = signals_rx.has_changed().unwrap_or(false);
+        if project_changed || light_rx.has_changed().unwrap_or(false) || signals_changed {
+            let next_project = if project_changed {
+                project_rx.borrow().clone()
+            } else {
+                project.clone()
+            };
+            let light = light_rx.borrow_and_update();
+            let next = shown_scene(&light, &next_project, &signals_rx.borrow_and_update());
+            if next != *shown {
+                // Edits of the scene on the lights apply at once; another scene crossfades in.
+                let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
+                let prev = std::mem::replace(&mut shown, Arc::new(next));
+                if other_scene && light.fade > 0.0 {
+                    fading = Some((prev, now, light.fade));
+                }
+            }
+            shown_id.clone_from(&light.scene_id);
+        }
+        if project_changed {
+            project = project_rx.borrow_and_update().clone();
+            let counters = std::mem::take(&mut frame.counters);
+            let old_ids: Vec<String> = frame.nodes.iter().map(|n| n.id.clone()).collect();
+            frame = OutputFrame::new(&project);
+            // Keep per-node counters across project changes.
+            for (i, n) in frame.nodes.iter().enumerate() {
+                if let Some(j) = old_ids.iter().position(|id| *id == n.id) {
+                    frame.counters[i] = counters[j].clone();
+                }
+            }
+            log_warnings(&frame);
+            id_mask_stale = true;
+            if period_of(&project) != period {
+                period = period_of(&project);
+                ticker = new_ticker(period);
+                stats = FrameStats::new(period);
+            }
+        }
+
+        let socket = shared.net.borrow().socket.clone();
+        // Recompute which fixtures to light only when the target or the project changes.
+        if identify_rx.has_changed().unwrap_or(false) || id_mask_stale {
+            identify = identify_rx.borrow_and_update().clone();
+            id_mask = identify.as_ref().map(|(t, _)| identify_mask(&project, t));
+            id_mask_stale = false;
+        }
+        let identify_now = match (&identify, &id_mask) {
+            (Some((_, until)), Some(mask)) if now < *until => Some(mask.as_slice()),
+            _ => None,
+        };
+        let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
+        let target = crate::signals::brightness_factor(
+            &project.bindings,
+            &shared.signals.borrow(),
+            chrono::Utc::now().timestamp(),
+        );
+        bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);
+        let gain = shared.light.borrow().gain() * fade * bound_gain;
+        let t = start.elapsed().as_secs_f32();
+        match &fading {
+            Some((from, since, dur)) if since.elapsed().as_secs_f32() < *dur => {
+                let k = since.elapsed().as_secs_f32() / dur;
+                let k = k * k * (3.0 - 2.0 * k);
+                let to = shown.clone();
+                let from = from.clone();
+                frame.render_with(
+                    |p, t| {
+                        let (a, b) = (from.sample(p, t), to.sample(p, t));
+                        [
+                            a[0] + (b[0] - a[0]) * k,
+                            a[1] + (b[1] - a[1]) * k,
+                            a[2] + (b[2] - a[2]) * k,
+                        ]
+                    },
+                    t,
+                    gain,
+                    identify_now,
+                );
+            }
+            _ => {
+                fading = None;
+                frame.render(&shown, t, gain, identify_now);
+            }
+        }
+        frame_no = frame_no.wrapping_add(1);
+        if frame_no.is_multiple_of(PREVIEW_EVERY) {
+            shared.preview.lock().unwrap().update(&frame);
+        }
+        let report = frame.send(&socket);
+        stats.record(
+            last_tick.map(|t| now - t),
+            now.elapsed(),
+            report.packets,
+            report.errors,
+        );
+        last_tick = Some(now);
+
+        if window_start.elapsed() >= Duration::from_secs(1) {
+            let w = stats.take(window_start.elapsed());
+            window_start = Instant::now();
+            late_total += w.late_frames as u64;
+            errors_total += w.errors;
+            publish_health(&shared, &project, &frame, w, late_total, errors_total);
+        }
+    }
+}
+
+/// Per fixture (in project order): light it while identifying?
+fn identify_mask(project: &Project, target: &IdentifyTarget) -> Vec<bool> {
+    project
+        .fixtures
+        .iter()
+        .map(|f| match target {
+            IdentifyTarget::Fixtures(ids) => ids.contains(&f.id),
+            IdentifyTarget::Node(id) => f.patch.node == *id,
+        })
+        .collect()
+}
+
+fn period_of(p: &Project) -> Duration {
+    Duration::from_secs_f64(1.0 / p.fps.clamp(1, 200) as f64)
+}
+
+fn new_ticker(period: Duration) -> tokio::time::Interval {
+    let mut t = tokio::time::interval(period);
+    // After a stall, carry on at the normal rate instead of bursting to catch up.
+    t.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    t
+}
+
+fn log_warnings(frame: &OutputFrame) {
+    for w in &frame.warnings {
+        tracing::warn!("patch: {w}");
+    }
+    tracing::info!(
+        "output: {} pixels in {} universes",
+        frame.pixel_count(),
+        frame.slots.len()
+    );
+}
+
+fn publish_health(
+    shared: &Shared,
+    project: &Project,
+    frame: &OutputFrame,
+    window: WindowSummary,
+    late_total: u64,
+    errors_total: u64,
+) {
+    let now = Instant::now();
+    let net = shared.net.borrow().clone();
+    let nodes: Vec<NodeHealth> = {
+        let d = shared.discovery.lock().unwrap();
+        project
+            .nodes
+            .iter()
+            .zip(&frame.nodes)
+            .zip(&frame.counters)
+            .enumerate()
+            .map(|(i, ((n, target), c))| {
+                let seen = d.last_seen(n.ip).map(|t| now.saturating_duration_since(t));
+                NodeHealth {
+                    id: n.id.clone(),
+                    name: n.name.clone(),
+                    ip: n.ip,
+                    sync: n.sync,
+                    universes: frame.slots_of(target).len(),
+                    packets: c.packets,
+                    errors: c.errors,
+                    last_error: c.last_error.clone(),
+                    online: seen.map(|s| s < crate::discovery::ONLINE_TIMEOUT),
+                    seconds_since_reply: seen.map(|s| s.as_secs_f32()),
+                    amps: frame.node_amps.get(i).copied().unwrap_or(0.0),
+                    power_limited: frame.node_limited.get(i).copied().unwrap_or(false),
+                }
+            })
+            .collect()
+    };
+    let mut warnings = frame.warnings.clone();
+    for n in nodes.iter().filter(|n| n.power_limited) {
+        warnings.push(format!(
+            "{}: dimmed to stay under its power limit ({:.1} A)",
+            n.name, n.amps
+        ));
+    }
+    if let Some(w) = &net.warning {
+        warnings.push(w.clone());
+    }
+    let health = Health {
+        version: env!("CARGO_PKG_VERSION"),
+        uptime_s: shared.started.elapsed().as_secs(),
+        fps_target: project.fps,
+        window,
+        late_frames_total: late_total,
+        send_errors_total: errors_total,
+        memory_mb: crate::health::memory_mb(),
+        pixels: frame.pixel_count(),
+        universes: frame.slots.len(),
+        nodes,
+        project_error: shared.project_error.lock().unwrap().clone(),
+        project_path: shared.project_path.display().to_string(),
+        network: NetworkHealth {
+            interface: net.interface,
+            local: net.local.to_string(),
+            poll_broadcast: net::poll_broadcast(net.interface),
+            warning: net.warning.clone(),
+        },
+        warnings,
+    };
+    *shared.health.lock().unwrap() = Some(health);
+}
+
+/// Sends ArtPoll every few seconds (broadcast on the chosen card, plus unicast to every project node)
+/// and collects the replies.
+/// The scene to show: the light state's scene with the project's layer bindings applied.
+pub fn shown_scene(
+    light: &LightState,
+    project: &Project,
+    signals: &crate::signals::Signals,
+) -> Scene {
+    let base = light.resolve(project);
+    let now = chrono::Utc::now().timestamp();
+    let bound = crate::signals::bound_scene(
+        base,
+        light.scene_id.as_deref(),
+        &project.bindings,
+        signals,
+        now,
+    );
+    let scene = bound.as_ref().unwrap_or(base);
+    crate::signals::followed_scene(scene, signals, now)
+        .or(bound)
+        .unwrap_or_else(|| base.clone())
+}
+
+/// Scheduler: once a second (and whenever the state or project changes), end an expired manual
+/// hold and, when a mode runs, show the scene of its current slot.
+pub async fn run_scheduler(shared: Arc<Shared>) {
+    let mut light_rx = shared.light.subscribe();
+    let mut project_rx = shared.project.subscribe();
+    let mut applied: Option<(String, usize, chrono::NaiveDateTime)> = None;
+    loop {
+        let tz = crate::schedule::site_tz(&shared.project.borrow());
+        match tz {
+            Some(tz) => schedule_tick(&shared, chrono::Utc::now().with_timezone(&tz), &mut applied),
+            None => schedule_tick(&shared, chrono::Local::now(), &mut applied),
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            _ = light_rx.changed() => {}
+            _ = project_rx.changed() => {}
+        }
+        light_rx.mark_unchanged();
+        project_rx.mark_unchanged();
+    }
+}
+
+/// One scheduler step at local time `now`. `applied` remembers the slot last applied, so a slot's
+/// brightness is set once when it starts and can then be changed by hand.
+pub fn schedule_tick<Tz: chrono::TimeZone>(
+    shared: &Shared,
+    now: chrono::DateTime<Tz>,
+    applied: &mut Option<(String, usize, chrono::NaiveDateTime)>,
+) {
+    let project = shared.project.borrow().clone();
+    let light = shared.light.borrow().clone();
+    let tz = now.timezone();
+    let local = now.naive_local();
+    let mut st = ScheduleStatus {
+        now: local.format("%Y-%m-%d %H:%M:%S").to_string(),
+        mode: light.mode.clone(),
+        override_until: light.override_until,
+        sun: project.site.map(|s| sun_today(s, local.date(), &tz)),
+        ..Default::default()
+    };
+    let mut changed = false;
+    if let Some(until) = light.override_until {
+        if now.timestamp() >= until {
+            shared.light.send_modify(|l| l.override_until = None);
+            st.override_until = None;
+            *applied = None;
+            changed = true;
+        }
+    }
+    let mode = light
+        .mode
+        .as_deref()
+        .and_then(|id| project.modes.iter().find(|m| m.id == id));
+    match (light.mode.as_deref(), mode) {
+        (None, _) => *applied = None,
+        (Some(id), None) => st.problem = Some(format!("mode '{id}' is not in the project")),
+        (Some(_), Some(mode)) => {
+            let needs_site = mode
+                .slots
+                .iter()
+                .any(|s| matches!(s.start, crate::schedule::Start::Sun { .. }));
+            if needs_site && project.site.is_none() {
+                st.problem = Some("set the location to use sun times".into());
+            }
+            match active_slot(mode, project.site, local, &tz) {
+                None => {
+                    st.problem
+                        .get_or_insert_with(|| format!("mode {} has no slots", mode.name));
+                }
+                Some(a) => {
+                    let slot = &mode.slots[a.slot];
+                    let (scene_now, instead) =
+                        slot.scene_now(&shared.signals.borrow(), now.timestamp());
+                    let scene_now = if project.scene(scene_now).is_some() {
+                        scene_now.to_string()
+                    } else {
+                        slot.scene.clone()
+                    };
+                    st.slot = Some(a.slot);
+                    st.scene = Some(scene_now.clone());
+                    st.instead = instead;
+                    st.since = Some(a.since.format("%Y-%m-%d %H:%M").to_string());
+                    st.next_slot = a.next.map(|(i, _)| i);
+                    st.next_at = a.next.map(|(_, t)| t.format("%Y-%m-%d %H:%M").to_string());
+                    let held = st.override_until.is_some();
+                    let key = (mode.id.clone(), a.slot, a.since);
+                    let new_slot = applied.as_ref() != Some(&key);
+                    let wrong_scene = light.scene_id.as_deref() != Some(scene_now.as_str());
+                    if !held && (new_slot || wrong_scene) && project.scene(&scene_now).is_some() {
+                        shared.light.send_modify(|l| {
+                            l.scene_id = Some(scene_now.clone());
+                            l.fade = slot.fade.clamp(0.0, 600.0);
+                            if new_slot {
+                                if let Some(b) = slot.brightness {
+                                    l.brightness = b.clamp(0.0, 1.0);
+                                }
+                            }
+                        });
+                        tracing::info!(
+                            "mode {}: slot {} shows scene {}",
+                            mode.name,
+                            a.slot + 1,
+                            slot.scene
+                        );
+                        *applied = Some(key);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if changed {
+        if let Err(e) = shared.save_light() {
+            tracing::error!("saving state: {e}");
+        }
+    }
+    *shared.schedule.lock().unwrap() = st;
+}
+
+pub async fn run_discovery(shared: Arc<Shared>) {
+    let mut net_rx = shared.net.subscribe();
+    let mut socket = net_rx.borrow_and_update().socket.clone();
+    let mut poll = tokio::time::interval(POLL_INTERVAL);
+    poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let poll_packet = artnet::art_poll();
+    let mut buf = vec![0u8; 1500];
+    loop {
+        tokio::select! {
+            _ = poll.tick() => {
+                let interface = shared.net.borrow().interface;
+                let mut targets: Vec<SocketAddr> = net::poll_broadcasts(interface)
+                    .into_iter()
+                    .map(|b| SocketAddr::new(b.into(), shared.artnet_port))
+                    .collect();
+                let project = shared.project.borrow().clone();
+                for n in &project.nodes {
+                    let a = SocketAddr::new(n.ip, n.port);
+                    if !targets.contains(&a) {
+                        targets.push(a);
+                    }
+                }
+                for t in targets {
+                    if let Err(e) = socket.try_send_to(&poll_packet, t) {
+                        tracing::debug!("ArtPoll to {t} failed: {e}");
+                    }
+                }
+            }
+            r = socket.recv_from(&mut buf) => match r {
+                Ok((len, _from)) => {
+                    if let Some(reply) = artnet::parse_poll_reply(&buf[..len]) {
+                        shared.discovery.lock().unwrap().handle(reply, Instant::now());
+                    }
+                }
+                Err(e) => {
+                    // Windows reports ICMP "port unreachable" from an earlier send as a recv error.
+                    tracing::debug!("Art-Net receive: {e}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
+            _ = shared.poll_now.notified() => {
+                poll.reset_immediately();
+            }
+            changed = net_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                socket = net_rx.borrow_and_update().socket.clone();
+                poll.reset_immediately();
+            }
+        }
+    }
+}

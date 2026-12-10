@@ -1,0 +1,25 @@
+[package]
+name = "helioma-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Helioma desktop app: the UI window, a tray icon and a watchdog that keeps the engine running"
+
+# Not part of the root workspace: Tauri needs WebView libraries that the engine and its tests don't.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+ureq = { version = "2", default-features = false }
+url = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

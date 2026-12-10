@@ -4,3 +4,4 @@ ui/dist/
 *.log
 .env
 *.tsbuildinfo
+logs/

@@ -1,16 +1,383 @@
-// Mirrors engine/src/model/mod.rs
-export interface Project {
+// Mirrors the engine's JSON (engine/src/model, state.rs, health.rs, discovery.rs, net.rs).
+
+export interface Node {
+  id: string;
   name: string;
-  stage: { width: number; height: number };
-  fps: number;
-  nodes: { id: string; name: string; ip: string; universes_per_output: number; first_universe: number }[];
-  fixtures: Fixture[];
+  ip: string;
+  universes_per_output: number;
+  first_universe: number;
+  sync: boolean;
+  port?: number;
+  /** What the node's power supply gives its strips (A); frames that would draw more are dimmed. */
+  max_amps?: number;
 }
+
+export type Corner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
+export type ColorOrder = "RGB" | "RBG" | "GRB" | "GBR" | "BRG" | "BGR";
+
+export type Shape =
+  | { kind: "polyline" }
+  | {
+      kind: "matrix";
+      cols: number;
+      rows: number;
+      spacing: [number, number];
+      serpentine: boolean;
+      vertical: boolean;
+      start: Corner;
+      rotation: number;
+    }
+  | { kind: "ring"; radius: number; start_angle: number; clockwise: boolean };
 
 export interface Fixture {
   id: string;
   name: string;
+  /** Polyline points (cm). Matrix: points[0] is the top-left corner. Ring: points[0] is the centre. */
   points: [number, number][];
   pixel_count: number;
   patch: { node: string; output: number; start_pixel?: number };
+  shape?: Shape;
+  color_order?: ColorOrder;
+  led_type?: string;
+  /** Zone id; a fixture is in at most one zone. */
+  zone?: string;
+}
+
+export interface Zone {
+  id: string;
+  name: string;
+  /** Map colour, #rrggbb. */
+  color: string;
+}
+
+export interface Project {
+  version: number;
+  name: string;
+  stage: { width: number; height: number };
+  fps: number;
+  nodes: Node[];
+  fixtures: Fixture[];
+  zones?: Zone[];
+  scenes?: SavedScene[];
+  modes?: Mode[];
+  site?: Site;
+  override_minutes?: number;
+  weather?: boolean;
+  sensors?: SensorInput[];
+  bindings?: Binding[];
+  /** IANA time zone of the site, e.g. Europe/Copenhagen. Absent: the engine PC's zone. */
+  timezone?: string;
+  power?: Power;
+  floorplan?: Floorplan;
+}
+
+export interface Power {
+  /** mA of one colour channel at full (WS2812B about 20). */
+  ma_per_channel: number;
+  dither: boolean;
+}
+
+/** Placement of the floor plan picture on the stage, in cm. */
+export interface Floorplan {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  opacity: number;
+}
+
+export interface SavedScene {
+  id: string;
+  name: string;
+  layers: Layer[];
+}
+
+export interface Site {
+  latitude: number;
+  longitude: number;
+}
+
+export type SunEvent = "dawn" | "sunrise" | "noon" | "sunset" | "dusk";
+export type Start = { kind: "clock"; minute: number } | { kind: "sun"; event: SunEvent; offset: number };
+
+export interface Slot {
+  start: Start;
+  scene: string;
+  brightness?: number;
+  fade: number;
+  instead?: Instead;
+  /** Days the slot starts on, 1 = Monday to 7 = Sunday. Absent or empty: every day. */
+  days?: number[];
+}
+
+export interface Mode {
+  id: string;
+  name: string;
+  slots: Slot[];
+}
+
+export interface ScheduleStatus {
+  now: string;
+  mode: string | null;
+  slot: number | null;
+  scene: string | null;
+  since: string | null;
+  next_slot: number | null;
+  next_at: string | null;
+  override_until: number | null;
+  sun: Record<SunEvent, string | null> | null;
+  instead: boolean;
+  problem: string | null;
+}
+
+export type Rgb = [number, number, number];
+export type Space = "stage" | "strip";
+export type Blend = "normal" | "add" | "multiply" | "screen" | "max";
+
+export interface Stop {
+  pos: number;
+  color: Rgb;
+}
+
+export type GradientShape = "linear" | "radial" | "angular" | "diamond";
+export type Repeat = "clamp" | "repeat" | "mirror";
+export type NoiseStyle = "smooth" | "turbulent" | "ridged";
+
+export interface GradientParams {
+  stops: Stop[];
+  shape: GradientShape;
+  angle: number;
+  center: [number, number];
+  scale: number;
+  offset: number;
+  repeat: Repeat;
+  speed: number;
+  space: Space;
+  hard: boolean;
+}
+
+export interface NoiseParams {
+  palette: Stop[];
+  style: NoiseStyle;
+  scale: number;
+  detail: number;
+  roughness: number;
+  lacunarity: number;
+  evolve: number;
+  drift_angle: number;
+  drift_speed: number;
+  stretch: number;
+  contrast: number;
+  balance: number;
+  fade: number;
+  fade_angle: number;
+  seed: number;
+  space: Space;
+}
+
+export interface ChaseParams {
+  color: Rgb;
+  background: Rgb;
+  speed: number;
+  width: number;
+  count: number;
+  softness: number;
+  reverse: boolean;
+}
+
+export interface SparkleParams {
+  color: Rgb;
+  background: Rgb;
+  density: number;
+  speed: number;
+  decay: number;
+}
+
+// Mirrors engine/src/generators.rs.
+export type Generator =
+  | { kind: "solid"; color: Rgb }
+  | { kind: "kelvin"; kelvin: number }
+  | ({ kind: "gradient" } & GradientParams)
+  | ({ kind: "noise" } & NoiseParams)
+  | ({ kind: "chase" } & ChaseParams)
+  | ({ kind: "sparkle" } & SparkleParams);
+
+export interface Layer {
+  id: string;
+  name: string;
+  enabled: boolean;
+  generator: Generator;
+  blend: Blend;
+  opacity: number;
+  /** Where on the stage the content is drawn (centre, size in cm, rotation in degrees clockwise). Absent: whole stage. */
+  area?: Area;
+  /** Only fixtures in these zones show the layer. Absent or empty: every fixture. */
+  zones?: string[];
+  /** Settings that follow a signal. */
+  follow?: Follow[];
+}
+
+/** One setting following a signal: the signal's in_min..in_max maps onto out_min..out_max. */
+export interface Follow {
+  /** "opacity" or a number of the generator, e.g. "kelvin", "speed". */
+  param: string;
+  signal: string;
+  in_min: number;
+  in_max: number;
+  out_min: number;
+  out_max: number;
+}
+
+export interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+}
+
+export interface Scene {
+  layers: Layer[];
+}
+
+export interface LightState {
+  on: boolean;
+  brightness: number;
+  /** The free look, shown when no saved scene is picked. */
+  scene: Scene;
+  scene_id: string | null;
+  mode: string | null;
+  /** Unix seconds; a huge number means until resumed. */
+  override_until: number | null;
+  fade: number;
+}
+
+export interface NodeHealth {
+  id: string;
+  name: string;
+  ip: string;
+  sync: boolean;
+  universes: number;
+  packets: number;
+  errors: number;
+  last_error: string | null;
+  online: boolean | null;
+  seconds_since_reply: number | null;
+  amps: number;
+  power_limited: boolean;
+}
+
+export interface Health {
+  version: string;
+  uptime_s: number;
+  fps_target: number;
+  fps: number;
+  frame_time_ms_avg: number;
+  frame_time_ms_max: number;
+  jitter_ms: number;
+  late_frames: number;
+  packets_per_second: number;
+  errors: number;
+  late_frames_total: number;
+  send_errors_total: number;
+  memory_mb: number | null;
+  pixels: number;
+  universes: number;
+  nodes: NodeHealth[];
+  project_error: string | null;
+  project_path: string;
+  network: { interface: string | null; local: string; poll_broadcast: string; warning: string | null };
+  warnings: string[];
+}
+
+export interface NetInterface {
+  name: string;
+  ip: string;
+  netmask: string;
+  broadcast: string;
+  loopback: boolean;
+}
+
+export type RemoteAccess = "open" | "password" | "off";
+
+export interface Settings {
+  interface: string | null;
+  project_path: string | null;
+  mqtt: MqttSettings | null;
+  remote: RemoteAccess;
+  has_remote_password: boolean;
+}
+
+export interface MqttSettings {
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  /** Home Assistant finds Helioma (MQTT discovery) and can set on/off, brightness, scene, mode. */
+  home_assistant?: boolean;
+}
+
+export interface Signal {
+  value: number;
+  updated: number;
+  source: string;
+  unit?: string;
+}
+
+export interface SourceStatus {
+  enabled: boolean;
+  ok: boolean;
+  error: string | null;
+  updated: number | null;
+}
+
+export interface SignalsView {
+  signals: Record<string, Signal>;
+  inputs: { weather: SourceStatus; mqtt: SourceStatus };
+  now: number;
+}
+
+export interface SensorInput {
+  id: string;
+  name: string;
+  topic: string;
+  field?: string;
+  unit?: string;
+}
+
+export type BindingTarget = { kind: "brightness" } | { kind: "layer_opacity"; scene: string; layer: string } | { kind: "layer_kelvin"; scene: string; layer: string };
+
+export interface Binding {
+  id: string;
+  enabled: boolean;
+  signal: string;
+  target: BindingTarget;
+  in_min: number;
+  in_max: number;
+  out_min: number;
+  out_max: number;
+}
+
+export interface Instead {
+  signal: string;
+  above: boolean;
+  value: number;
+  scene: string;
+}
+
+export interface DiscoveredNode {
+  ip: string;
+  short_name: string;
+  long_name: string;
+  node_report: string;
+  mac: string;
+  firmware: number;
+  universes: number[];
+  online: boolean;
+  seconds_since_reply: number;
+  project_node: string | null;
+  universes_match: boolean | null;
+  expected_universes: number[];
+  suggested_first_universe: number;
+  suggested_universes_per_output: number;
 }

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Helioma</title>
+    <style>
+      html, body { height: 100%; margin: 0; background: #0e0f11; color: #e8e9ec; font: 15px system-ui, sans-serif; }
+      body { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 14px; }
+      .sun { width: 56px; height: 56px; border-radius: 50%; background: #f5b041; box-shadow: 0 0 40px #f5b04188; animation: p 1.6s ease-in-out infinite; }
+      @keyframes p { 50% { transform: scale(0.85); opacity: 0.7; } }
+      .muted { color: #8b909a; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <div class="sun"></div>
+    <div>Starting the Helioma engine…</div>
+    <div class="muted">The window opens the editor as soon as the engine answers.</div>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+[package]
+name = "helioma-artnet"
+version = "0.1.0"
+edition = "2021"
+description = "Art-Net 4 packets used by Helioma: ArtDmx, ArtSync, ArtPoll and ArtPollReply"
+
+[dependencies]

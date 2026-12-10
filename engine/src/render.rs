@@ -1,24 +1,225 @@
-//! Stage rendering and per-pixel sampling.
-//! v0: generators are functions of (x, y, t) evaluated at each pixel position.
-//! Later: layers render to a stage canvas (CPU or GPU) that is sampled here.
+//! Generators, layers and per-pixel sampling.
+//!
+//! A scene is a stack of layers. Each layer is a generator evaluated at every pixel, then blended
+//! onto the layers below with a blend mode and opacity. Generators see both coordinate systems:
+//! the stage (room) and the strip (position along the fixture).
 
-pub type Rgb = [u8; 3];
+use serde::{Deserialize, Serialize};
 
-pub trait Generator: Send + Sync {
-    /// `x`, `y` normalised to 0..1 across the stage, `t` seconds since start.
-    fn sample(&self, x: f32, y: f32, t: f32) -> Rgb;
+pub use crate::generators::{Generator, Space, Stop};
+
+/// Linear RGB, 0..1 per channel. Converted to 8 bits only at output.
+pub type Rgb = [f32; 3];
+
+/// Where a pixel is, in both coordinate systems a generator may use.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PixelCtx {
+    /// Stage position normalised to 0..1 across the stage width and height.
+    pub x: f32,
+    pub y: f32,
+    /// Stage position in units of the stage's longest side (keeps shapes round in noise).
+    pub sx: f32,
+    pub sy: f32,
+    /// Position along its fixture, 0 at the first pixel and 1 at the last.
+    pub u: f32,
+    /// Pixel index on its fixture.
+    pub index: u32,
+    /// A number unique to this pixel in the project, for random-looking effects.
+    pub seed: u32,
+    /// Stage position in centimetres, for layers placed in an area of the stage.
+    pub cx: f32,
+    pub cy: f32,
+    /// Width / height of the area the pixel is in (keeps radial shapes round).
+    pub aspect: f32,
+    /// The fixture's zone as `zone_hash(id)`; `ZONE_NONE` without one; 0 (default): any zone,
+    /// used for the content picture where every layer shows.
+    pub zone: u32,
 }
 
-/// Hue wave moving across the stage: a test pattern for checking a new map.
-pub struct RainbowWave {
-    pub speed: f32,
-    pub scale: f32,
-}
+/// `PixelCtx::zone` of a pixel on a fixture without a zone.
+pub const ZONE_NONE: u32 = 1;
 
-impl Generator for RainbowWave {
-    fn sample(&self, x: f32, _y: f32, t: f32) -> Rgb {
-        hsv((x * self.scale + t * self.speed).fract(), 1.0, 1.0)
+/// A zone id as a number for `PixelCtx::zone` (FNV-1a, never 0 or 1).
+pub fn zone_hash(id: &str) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    for b in id.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x01000193);
     }
+    h.max(2)
+}
+
+/// A rectangle on the stage that a layer's content is drawn into: centre, size (cm) and rotation
+/// (degrees, clockwise). Pixels outside it do not see the layer.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    #[serde(default)]
+    pub rotation: f32,
+}
+
+impl Area {
+    /// The pixel in the area's own 0..1 coordinates, or None when it is outside.
+    pub fn local(&self, p: &PixelCtx) -> Option<PixelCtx> {
+        let (w, h) = (self.w.max(0.01), self.h.max(0.01));
+        let (dx, dy) = (p.cx - self.x, p.cy - self.y);
+        let (s, c) = self.rotation.to_radians().sin_cos();
+        let lx = dx * c + dy * s;
+        let ly = -dx * s + dy * c;
+        let (nx, ny) = (lx / w + 0.5, ly / h + 0.5);
+        if !(0.0..=1.0).contains(&nx) || !(0.0..=1.0).contains(&ny) {
+            return None;
+        }
+        let longest = w.max(h);
+        Some(PixelCtx {
+            x: nx,
+            y: ny,
+            sx: nx * w / longest,
+            sy: ny * h / longest,
+            aspect: w / h,
+            ..*p
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Scene {
+    pub layers: Vec<Layer>,
+}
+
+impl Scene {
+    pub fn warm_white() -> Self {
+        Scene {
+            layers: vec![Layer {
+                id: "layer1".into(),
+                name: "Warm white".into(),
+                generator: Generator::Kelvin { kelvin: 2700.0 },
+                ..Layer::default()
+            }],
+        }
+    }
+
+    /// The colour at `p` from the layers `include` picks (used to draw the content image, which
+    /// leaves out effects that only exist along strips).
+    pub fn sample_where(&self, p: &PixelCtx, t: f32, include: impl Fn(&Layer) -> bool) -> Rgb {
+        let mut out = [0.0; 3];
+        for l in self.layers.iter().filter(|l| include(l)) {
+            if !l.enabled || l.opacity <= 0.0 {
+                continue;
+            }
+            if !l.zones.is_empty() && p.zone != 0 && !l.zones.iter().any(|z| zone_hash(z) == p.zone)
+            {
+                continue;
+            }
+            let c = match &l.area {
+                None => l.generator.sample(p, t),
+                Some(a) => match a.local(p) {
+                    Some(q) => l.generator.sample(&q, t),
+                    None => continue,
+                },
+            };
+            out = l.blend.apply(out, c, l.opacity.min(1.0));
+        }
+        out
+    }
+
+    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+        self.sample_where(p, t, |_| true)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layer {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub generator: Generator,
+    pub blend: Blend,
+    pub opacity: f32,
+    /// Where on the stage the content is drawn. None: the whole stage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area: Option<Area>,
+    /// Only pixels on fixtures in these zones see the layer. Empty: every pixel.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<String>,
+    /// Settings of this layer that follow a signal (sun height, time of day, weather, a sensor).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub follow: Vec<crate::signals::Follow>,
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Self {
+            id: "layer".into(),
+            name: "Layer".into(),
+            enabled: true,
+            generator: Generator::default(),
+            blend: Blend::Normal,
+            opacity: 1.0,
+            area: None,
+            zones: vec![],
+            follow: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blend {
+    #[default]
+    Normal,
+    Add,
+    Multiply,
+    Screen,
+    Max,
+}
+
+impl Blend {
+    pub fn apply(self, base: Rgb, c: Rgb, opacity: f32) -> Rgb {
+        let mut out = [0.0; 3];
+        for i in 0..3 {
+            let (b, c) = (base[i], c[i]);
+            let mixed = match self {
+                Blend::Normal => c,
+                Blend::Add => b + c,
+                Blend::Multiply => b * c,
+                Blend::Screen => 1.0 - (1.0 - b.min(1.0)) * (1.0 - c.min(1.0)),
+                Blend::Max => b.max(c),
+            };
+            out[i] = b + (mixed - b) * opacity;
+        }
+        out
+    }
+}
+
+/// Colour of a black body at `kelvin`, scaled so the brightest channel is 1.
+/// Tanner Helland's fit, converted to linear light.
+pub fn kelvin_to_rgb(kelvin: f32) -> Rgb {
+    let t = kelvin.clamp(1000.0, 12000.0) / 100.0;
+    let r = if t <= 66.0 {
+        255.0
+    } else {
+        329.699 * (t - 60.0).powf(-0.133_204_76)
+    };
+    let g = if t <= 66.0 {
+        99.470_8 * t.ln() - 161.119_57
+    } else {
+        288.122_16 * (t - 60.0).powf(-0.075_514_85)
+    };
+    let b = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        138.517_73 * (t - 10.0).ln() - 305.044_8
+    };
+    let lin = |v: f32| (v.clamp(0.0, 255.0) / 255.0).powf(2.2);
+    let c = [lin(r), lin(g), lin(b)];
+    let m = c[0].max(c[1]).max(c[2]).max(1e-6);
+    [c[0] / m, c[1] / m, c[2] / m]
 }
 
 pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
@@ -27,13 +228,168 @@ pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
     let p = v * (1.0 - s);
     let q = v * (1.0 - f * s);
     let t = v * (1.0 - (1.0 - f) * s);
-    let (r, g, b) = match i as i32 % 6 {
-        0 => (v, t, p),
-        1 => (q, v, p),
-        2 => (p, v, t),
-        3 => (p, q, v),
-        4 => (t, p, v),
-        _ => (v, p, q),
-    };
-    [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8]
+    match i as i32 % 6 {
+        0 => [v, t, p],
+        1 => [q, v, p],
+        2 => [p, v, t],
+        3 => [p, q, v],
+        4 => [t, p, v],
+        _ => [v, p, q],
+    }
+}
+
+/// An image of the stage content (spatial layers only, sRGB-encoded for the screen) for the map: `u16 cols, u16 rows` (little
+/// endian), then RGB bytes row by row. Each image pixel is sampled at its centre.
+pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f32) -> Vec<u8> {
+    let (sw, sh) = (stage.0.max(1.0), stage.1.max(1.0));
+    let cols = cols.clamp(1, 400);
+    let rows = ((cols as f32 * sh / sw).round() as u32).clamp(1, 400);
+    let longest = sw.max(sh);
+    let mut out = Vec::with_capacity(4 + (cols * rows * 3) as usize);
+    out.extend_from_slice(&(cols as u16).to_le_bytes());
+    out.extend_from_slice(&(rows as u16).to_le_bytes());
+    for r in 0..rows {
+        for c in 0..cols {
+            let cx = (c as f32 + 0.5) / cols as f32 * sw;
+            let cy = (r as f32 + 0.5) / rows as f32 * sh;
+            let p = PixelCtx {
+                x: cx / sw,
+                y: cy / sh,
+                sx: cx / longest,
+                sy: cy / longest,
+                cx,
+                cy,
+                aspect: sw / sh,
+                seed: r * cols + c,
+                ..Default::default()
+            };
+            let rgb = scene.sample_where(&p, t, |l| l.generator.is_spatial());
+            // Screens expect sRGB: encode so warm white looks like warm white, not orange.
+            out.extend(rgb.iter().map(|v| to_u8(v.max(0.0).powf(1.0 / 2.2))));
+        }
+    }
+    out
+}
+
+/// Linear 0..1 to 8 bits, clamped. Gamma and white balance come with the colour pipeline.
+#[inline]
+pub fn to_u8(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn px(x: f32, u: f32) -> PixelCtx {
+        PixelCtx {
+            x,
+            y: 0.5,
+            sx: x,
+            sy: 0.5,
+            u,
+            index: 0,
+            seed: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn blend_modes() {
+        let base = [0.5, 0.5, 0.5];
+        let c = [1.0, 0.0, 0.5];
+        assert_eq!(Blend::Normal.apply(base, c, 1.0), c);
+        assert_eq!(Blend::Normal.apply(base, c, 0.0), base);
+        assert_eq!(Blend::Add.apply(base, c, 1.0), [1.5, 0.5, 1.0]);
+        assert_eq!(Blend::Multiply.apply(base, c, 1.0), [0.5, 0.0, 0.25]);
+        assert_eq!(Blend::Max.apply(base, c, 1.0), [1.0, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn scene_stacks_layers_and_skips_disabled() {
+        let solid = |color| Layer {
+            generator: Generator::Solid { color },
+            ..Layer::default()
+        };
+        let scene = Scene {
+            layers: vec![
+                solid([1.0, 0.0, 0.0]),
+                Layer {
+                    blend: Blend::Add,
+                    opacity: 0.5,
+                    ..solid([0.0, 0.0, 1.0])
+                },
+                Layer {
+                    enabled: false,
+                    ..solid([0.0, 1.0, 0.0])
+                },
+            ],
+        };
+        assert_eq!(scene.sample(&px(0.0, 0.0), 0.0), [1.0, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn area_places_content_on_the_stage() {
+        let layer = Layer {
+            generator: Generator::Gradient(crate::generators::Gradient {
+                stops: vec![
+                    Stop {
+                        pos: 0.0,
+                        color: [0.0; 3],
+                    },
+                    Stop {
+                        pos: 1.0,
+                        color: [1.0; 3],
+                    },
+                ],
+                ..Default::default()
+            }),
+            area: Some(Area {
+                x: 100.0,
+                y: 50.0,
+                w: 100.0,
+                h: 20.0,
+                rotation: 0.0,
+            }),
+            ..Layer::default()
+        };
+        let scene = Scene {
+            layers: vec![layer.clone()],
+        };
+        let at = |cx: f32, cy: f32| PixelCtx {
+            cx,
+            cy,
+            ..Default::default()
+        };
+        // Left edge of the box is black, the right edge white, outside it nothing.
+        assert!(scene.sample(&at(51.0, 50.0), 0.0)[0] < 0.05);
+        assert!(scene.sample(&at(149.0, 50.0), 0.0)[0] > 0.95);
+        assert_eq!(scene.sample(&at(160.0, 50.0), 0.0), [0.0; 3]);
+        assert_eq!(scene.sample(&at(100.0, 70.0), 0.0), [0.0; 3]);
+        // Rotated 90 degrees clockwise: the gradient now runs top to bottom.
+        let mut rotated = layer;
+        rotated.area.as_mut().unwrap().rotation = 90.0;
+        let scene = Scene {
+            layers: vec![rotated],
+        };
+        assert!(scene.sample(&at(100.0, 1.0), 0.0)[0] < 0.05);
+        assert!(scene.sample(&at(100.0, 99.0), 0.0)[0] > 0.95);
+        assert_eq!(scene.sample(&at(140.0, 50.0), 0.0), [0.0; 3]);
+    }
+
+    #[test]
+    fn content_image_has_stage_aspect() {
+        let img = content_image(&Scene::warm_white(), (400.0, 200.0), 40, 0.0);
+        assert_eq!(u16::from_le_bytes([img[0], img[1]]), 40);
+        assert_eq!(u16::from_le_bytes([img[2], img[3]]), 20);
+        assert_eq!(img.len(), 4 + 40 * 20 * 3);
+        assert_eq!(img[4], 255);
+    }
+
+    #[test]
+    fn to_u8_clamps_and_rounds() {
+        assert_eq!(to_u8(-1.0), 0);
+        assert_eq!(to_u8(2.0), 255);
+        assert_eq!(to_u8(0.5), 128);
+    }
 }
