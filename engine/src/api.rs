@@ -49,6 +49,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/session/save", post(save_session))
         .route("/api/session/open", post(open_session))
         .route("/api/session/forget", post(forget_session))
+        .route("/api/session/new", post(new_session))
         .route("/api/backups/{name}", get(get_backup))
         .with_state(shared)
 }
@@ -382,6 +383,19 @@ async fn open_session(
         return err(StatusCode::BAD_REQUEST, "which file?");
     };
     let r = tokio::task::spawn_blocking(move || s.open_session(path)).await;
+    session_result(r.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+#[derive(Deserialize)]
+struct NewSessionBody {
+    /// Keep the nodes, strips, zones and floor plan.
+    #[serde(default)]
+    keep_map: bool,
+}
+
+/// File > New session.
+async fn new_session(State(s): S, Json(b): Json<NewSessionBody>) -> Response {
+    let r = tokio::task::spawn_blocking(move || s.new_session(b.keep_map)).await;
     session_result(r.unwrap_or_else(|e| Err(e.to_string())))
 }
 
