@@ -5,6 +5,7 @@ import { addMode, describeStart, hhmm, parseHhmm, removeMode, starterSlots, SUN_
 import { fresh, signalLabel, signalNames } from "../signals";
 import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Start, SunEvent } from "../types";
 import { NumberInput } from "../ui";
+import { LocationFinder } from "./LocationFinder";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -77,6 +78,12 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
         </div>
         <div className="section">
           <h3>Location</h3>
+          <LocationFinder setProject={setProject} />
+          {project.place && project.site && (
+            <div className="small" style={{ marginBottom: 6 }}>
+              <Icon name="pin" size={12} /> {project.place}
+            </div>
+          )}
           <div className="grid2">
             <label>Latitude</label>
             <NumberInput
@@ -88,6 +95,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
                   (p) => ({
                     ...p,
                     site: { latitude: v, longitude: p.site?.longitude ?? 0 },
+                    place: undefined,
                   }),
                   "site-lat",
                 )
@@ -103,6 +111,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
                   (p) => ({
                     ...p,
                     site: { latitude: p.site?.latitude ?? 0, longitude: v },
+                    place: undefined,
                   }),
                   "site-lon",
                 )
@@ -122,7 +131,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
           />
           {!project.site && (
             <div className="small warn" style={{ marginTop: 6 }}>
-              Set the location to use sunrise and sunset (e.g. Copenhagen: 55.68, 12.57).
+              Set the location to use sunrise and sunset: search a city, use this PC's location, or type latitude and longitude (e.g. Copenhagen: 55.68, 12.57).
             </div>
           )}
           {schedule?.sun && (

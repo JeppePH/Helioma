@@ -143,7 +143,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
               Use the weather at the location (Open-Meteo, every 10 minutes)
             </label>
             <div className="small muted" style={{ marginTop: 4 }}>
-              {project.site ? `Location ${project.site.latitude}, ${project.site.longitude} (set in Modes).` : "Set the location in Modes first."} Needs
+              {project.site ? `Location ${project.place ?? `${project.site.latitude}, ${project.site.longitude}`} (set in Modes).` : "Set the location in Modes first."} Needs
               internet on the server.
             </div>
             <StatusLine s={signals?.inputs.weather} now={signals?.now} />

@@ -428,6 +428,7 @@ impl Shared {
             project.zones = old.zones.clone();
             project.fps = old.fps;
             project.site = old.site;
+            project.place = old.place.clone();
             project.timezone = old.timezone.clone();
             project.power = old.power.clone();
             project.floorplan = old.floorplan;

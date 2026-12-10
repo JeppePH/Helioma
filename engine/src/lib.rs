@@ -5,6 +5,7 @@ pub mod app;
 pub mod discovery;
 pub mod fade;
 pub mod generators;
+pub mod geo;
 pub mod ha;
 pub mod health;
 pub mod model;
