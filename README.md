@@ -224,7 +224,10 @@ moved to another PC.
 Turn on **Home Assistant** under the MQTT broker in Settings (use the broker Home Assistant uses, with its MQTT
 integration set up). Helioma announces itself with MQTT discovery and appears as the device **Helioma** with:
 
-- a light (`light.helioma_light`): on/off, brightness, the saved scenes as effects; `transition` sets the crossfade
+- a light (`light.helioma_light`): on/off, brightness, the saved scenes as effects; `transition` sets how long
+  that change fades (scene crossfade, dimming and on/off all fade)
+- `number.helioma_fade_time` (config): the fade for changes that send no transition, such as the Scene picker;
+  the same as **Fade** on the Live page (default 1 s)
 - `select.helioma_scene` and `select.helioma_mode` ("No mode" stops the schedule)
 - `button.helioma_resume`: hand control back to the mode
 - `sensor.helioma_running`: what shows now and why, for example "Sunset (Home, until 23:00)"
@@ -232,7 +235,7 @@ integration set up). Helioma announces itself with MQTT discovery and appears as
   offline nodes as an attribute), `sensor.helioma_nodes_online`, `sensor.helioma_fps`, `sensor.helioma_current` (A)
 
 Home Assistant only sets state (decision 0002). A scene picked there pauses the mode for the hold time, like one
-picked in Helioma. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/resume`,
+picked in Helioma. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/resume`, `helioma/fade/set` (seconds),
 states under `helioma/*/state`, availability on `helioma/status` (last will "offline"). Names, not ids, are sent, so
 renaming a scene or mode updates the entities. Turning the switch off removes the entities.
 

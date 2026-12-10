@@ -515,10 +515,13 @@ function HomeAssistant({ saved, onToggle }: { saved: MqttSettings | null; onTogg
       </div>
       <ul className="small muted ha-list">
         <li>
-          a <b>light</b>: on/off, brightness, and the saved scenes as effects (transition sets the crossfade)
+          a <b>light</b>: on/off, brightness, and the saved scenes as effects (transition sets how long the change fades)
         </li>
         <li>
           <b>Scene</b> and <b>Mode</b> pickers, and a <b>Resume schedule</b> button
+        </li>
+        <li>
+          a <b>Fade time</b> setting: how long changes without a transition take (the same as Fade on the Live page)
         </li>
         <li>
           a <b>Running</b> sensor: what shows now and why

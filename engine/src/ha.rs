@@ -7,6 +7,8 @@
 //! - select "Scene": the saved scenes
 //! - select "Mode": the modes, plus "No mode"
 //! - button "Resume schedule": hand control back to the mode
+//! - number "Fade time": how long changes without their own transition take (scenes, on/off,
+//!   brightness)
 //! - sensor "Running": what runs now and why
 //! - binary sensor "Problem": a node is offline, the frame rate is low or a node is power limited
 //! - sensors "Nodes online", "Frame rate" and "Current": engine health
@@ -28,11 +30,15 @@ pub const LIGHT_SET: &str = "helioma/light/set";
 pub const SCENE_SET: &str = "helioma/scene/set";
 pub const MODE_SET: &str = "helioma/mode/set";
 pub const RESUME: &str = "helioma/resume";
+pub const FADE_SET: &str = "helioma/fade/set";
 
 /// Topics to subscribe to while Home Assistant is on.
-pub const COMMANDS: [&str; 5] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, HA_STATUS];
+pub const COMMANDS: [&str; 6] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, FADE_SET, HA_STATUS];
 
-const ENTITIES: [(&str, &str); 9] = [
+/// Largest fade time offered in Home Assistant, in seconds.
+const FADE_MAX_HA: f32 = 300.0;
+
+const ENTITIES: [(&str, &str); 10] = [
     ("light", "light"),
     ("select", "scene"),
     ("select", "mode"),
@@ -42,6 +48,7 @@ const ENTITIES: [(&str, &str); 9] = [
     ("sensor", "nodes_online"),
     ("sensor", "fps"),
     ("sensor", "current"),
+    ("number", "fade"),
 ];
 
 pub const HEALTH_STATE: &str = "helioma/health/state";
@@ -60,6 +67,15 @@ fn device() -> Value {
     })
 }
 
+/// Who sent the discovery message (Home Assistant shows it and asks for it).
+fn origin() -> Value {
+    json!({
+        "name": "Helioma",
+        "sw_version": env!("CARGO_PKG_VERSION"),
+        "support_url": "https://github.com/JeppePH/Helioma",
+    })
+}
+
 fn scene_names(p: &Project) -> Vec<String> {
     p.scenes.iter().map(|s| s.name.clone()).collect()
 }
@@ -72,6 +88,7 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "object_id": format!("helioma_{object}"),
             "availability_topic": AVAILABILITY,
             "device": device(),
+            "origin": origin(),
         })
     };
     let merge = |mut a: Value, b: Value| {
@@ -183,6 +200,22 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "state_class": "measurement",
         }),
     );
+    let fade = merge(
+        common("fade"),
+        json!({
+            "name": "Fade time",
+            "command_topic": FADE_SET,
+            "state_topic": "helioma/fade/state",
+            "min": 0,
+            "max": FADE_MAX_HA,
+            "step": 0.5,
+            "mode": "box",
+            "unit_of_measurement": "s",
+            "device_class": "duration",
+            "entity_category": "config",
+            "icon": "mdi:transition",
+        }),
+    );
     [
         light,
         scene,
@@ -193,6 +226,7 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
         nodes_online,
         fps,
         current,
+        fade,
     ]
     .into_iter()
     .zip(ENTITIES)
@@ -240,6 +274,10 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
             mode.unwrap_or_else(|| NO_MODE.into()),
         ),
         ("helioma/running/state".into(), running),
+        (
+            "helioma/fade/state".into(),
+            format!("{}", (l.default_fade * 10.0).round() / 10.0),
+        ),
     ]
 }
 
@@ -344,6 +382,14 @@ pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePat
             });
         }
         RESUME => patch.resume = true,
+        FADE_SET => {
+            let secs: f32 = text
+                .parse()
+                .ok()
+                .filter(|v: &f32| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| format!("fade time: '{text}' is not a number of seconds"))?;
+            patch.default_fade = Some(secs.min(FADE_MAX_HA));
+        }
         _ => return Err(format!("not a command topic: {topic}")),
     }
     Ok(patch)
@@ -379,7 +425,11 @@ mod tests {
     #[test]
     fn discovery_lists_scenes_and_modes() {
         let d = discovery(&project());
-        assert_eq!(d.len(), 9);
+        assert_eq!(d.len(), 10);
+        assert_eq!(d[9].0, "homeassistant/number/helioma/fade/config");
+        let fade: Value = serde_json::from_str(&d[9].1).unwrap();
+        assert_eq!(fade["command_topic"], FADE_SET);
+        assert_eq!(fade["origin"]["name"], "Helioma");
         let light: Value = serde_json::from_str(&d[0].1).unwrap();
         assert_eq!(d[0].0, "homeassistant/light/helioma/light/config");
         assert_eq!(light["effect_list"], json!(["Sunset", "Cozy"]));
@@ -419,6 +469,16 @@ mod tests {
             Some("s1")
         );
         assert!(command(SCENE_SET, b"Nope", &p).is_err());
+        assert_eq!(
+            command(FADE_SET, b"2.5", &p).unwrap().default_fade,
+            Some(2.5)
+        );
+        assert_eq!(
+            command(FADE_SET, b"9999", &p).unwrap().default_fade,
+            Some(300.0)
+        );
+        assert!(command(FADE_SET, b"-1", &p).is_err());
+        assert!(command(FADE_SET, b"slow", &p).is_err());
         assert!(command(LIGHT_SET, b"not json", &p).is_err());
     }
 
@@ -439,6 +499,7 @@ mod tests {
         assert_eq!(st[1].1, "Sunset");
         assert_eq!(st[2].1, "Everyday");
         assert_eq!(st[3].1, "Sunset (Everyday)");
+        assert_eq!(st[4], ("helioma/fade/state".into(), "1".into()));
         l.on = false;
         assert_eq!(state(&l, &p, &ScheduleStatus::default())[3].1, "Off");
     }
