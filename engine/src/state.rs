@@ -23,8 +23,11 @@ pub struct LightState {
     /// A manual scene change holds the mode off until this time (Unix seconds; `i64::MAX`: until
     /// resumed).
     pub override_until: Option<i64>,
-    /// Crossfade time for the last scene change, in seconds.
+    /// Fade time of the last change (scene, on/off, brightness), in seconds.
     pub fade: f32,
+    /// Fade for changes that don't say how long to take (the UI's buttons, Home Assistant without
+    /// a transition), in seconds.
+    pub default_fade: f32,
 }
 
 impl Default for LightState {
@@ -37,9 +40,13 @@ impl Default for LightState {
             mode: None,
             override_until: None,
             fade: 1.0,
+            default_fade: 1.0,
         }
     }
 }
+
+/// Longest fade, in seconds.
+pub const MAX_FADE: f32 = 600.0;
 
 /// Perceived brightness (0..1) to light output (0..1).
 pub fn brightness_curve(b: f32) -> f32 {
@@ -58,6 +65,15 @@ impl LightState {
 
     /// Light output for the brightness setting. The setting is perceptual: half way looks half as
     /// bright, which is about a fifth of the light, and the low end gets most of the slider.
+    /// Perceived light level, 0..1: the brightness, or 0 when off. Fades move this.
+    pub fn level(&self) -> f32 {
+        if self.on {
+            self.brightness.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     pub fn gain(&self) -> f32 {
         if self.on {
             brightness_curve(self.brightness)
@@ -82,8 +98,10 @@ pub struct LightStatePatch {
     /// Give control back to the mode now.
     #[serde(default)]
     pub resume: bool,
-    /// Crossfade for this scene change, in seconds (default 1).
+    /// Fade for this change (scene, on/off, brightness), in seconds. Absent: `default_fade`.
     pub fade: Option<f32>,
+    /// Set the fade used when a change gives none.
+    pub default_fade: Option<f32>,
 }
 
 mod double_option {
@@ -116,6 +134,20 @@ impl LightStatePatch {
     /// Apply to `s`. A scene picked by hand while a mode runs holds the mode off for
     /// `override_minutes` (0: until resumed). Picking a mode or resuming ends the hold.
     pub fn apply(self, s: &mut LightState, now_unix: i64, override_minutes: u32) {
+        if let Some(d) = self.default_fade.filter(|f| f.is_finite()) {
+            s.default_fade = d.clamp(0.0, MAX_FADE);
+        }
+        let visible = self.on.is_some()
+            || self.brightness.is_some()
+            || self.scene.is_some()
+            || self.scene_id.is_some();
+        if visible {
+            s.fade = self
+                .fade
+                .filter(|f| f.is_finite())
+                .unwrap_or(s.default_fade)
+                .clamp(0.0, MAX_FADE);
+        }
         if let Some(on) = self.on {
             s.on = on;
         }
@@ -133,13 +165,6 @@ impl LightStatePatch {
         }
         if let Some(id) = self.scene_id {
             s.scene_id = Some(id);
-        }
-        if manual {
-            s.fade = self
-                .fade
-                .filter(|f| f.is_finite())
-                .unwrap_or(1.0)
-                .clamp(0.0, 600.0);
         }
         if let Some(mode) = self.mode {
             s.mode = mode;
@@ -340,6 +365,7 @@ mod tests {
             mode: Some("home".into()),
             override_until: Some(123),
             fade: 2.0,
+            default_fade: 3.5,
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_or_default::<LightState>(&path), s);
@@ -371,6 +397,46 @@ mod tests {
         }
         .apply(&mut s, 0, 120);
         assert_eq!(s.gain(), 0.0);
+    }
+
+    #[test]
+    fn changes_fade_over_their_own_time_or_the_default() {
+        let mut s = LightState::default();
+        // Old state files have no default fade: 1 s.
+        let old: LightState = serde_json::from_str(r#"{"on": true, "fade": 4}"#).unwrap();
+        assert_eq!(old.default_fade, 1.0);
+        LightStatePatch {
+            default_fade: Some(5.0),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 120);
+        assert_eq!(s.default_fade, 5.0);
+        assert_eq!(
+            s.fade, 1.0,
+            "setting the default changes nothing on the lights"
+        );
+        LightStatePatch {
+            on: Some(false),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 120);
+        assert_eq!(s.fade, 5.0);
+        LightStatePatch {
+            brightness: Some(0.3),
+            fade: Some(0.2),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 120);
+        assert_eq!(s.fade, 0.2);
+        LightStatePatch {
+            default_fade: Some(f32::NAN),
+            fade: Some(9999.0),
+            on: Some(true),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 120);
+        assert_eq!(s.default_fade, 5.0);
+        assert_eq!(s.fade, MAX_FADE);
     }
 
     #[test]

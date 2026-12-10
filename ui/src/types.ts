@@ -251,7 +251,10 @@ export interface LightState {
   mode: string | null;
   /** Unix seconds; a huge number means until resumed. */
   override_until: number | null;
+  /** Fade time of the last change, in seconds. */
   fade: number;
+  /** Fade for changes that give none (buttons, Home Assistant without a transition), in seconds. */
+  default_fade: number;
 }
 
 export interface NodeHealth {

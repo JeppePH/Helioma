@@ -4,7 +4,7 @@ import { MapCanvas } from "./map/MapCanvas";
 import type { PreviewMap } from "./preview";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
 import type { Health, LightState, Project, SavedScene, ScheduleStatus } from "./types";
-import { Dot } from "./ui";
+import { Dot, NumberInput } from "./ui";
 
 interface Props {
   project: Project;
@@ -51,10 +51,15 @@ export function LiveWorkspace({ project, light, onLight, preview, health, schedu
             max={1}
             step={0.01}
             value={light.brightness}
-            onChange={(e) => onLight({ brightness: Number(e.target.value), on: true })}
+            onChange={(e) => onLight({ brightness: Number(e.target.value), on: true, fade: 0.15 })}
             style={{ width: "100%", marginTop: 14 }}
             aria-label="Brightness"
           />
+          <label className="row small muted" style={{ gap: 6, marginTop: 10 }} title="How long scene changes and on/off take, here and from Home Assistant (unless it sends its own transition)">
+            Fade
+            <NumberInput value={light.default_fade ?? 1} min={0} max={300} step={0.5} width={60} onChange={(v) => onLight({ default_fade: v })} />
+            s
+          </label>
         </div>
 
         <RunningCard light={light} schedule={schedule} project={project} onLight={onLight} />

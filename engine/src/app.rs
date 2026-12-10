@@ -1,6 +1,7 @@
 //! The running engine: shared state, the frame loop and the discovery task.
 
 use crate::discovery::{Discovery, POLL_INTERVAL};
+use crate::fade::{LevelRamp, SceneFade};
 use crate::health::{FrameStats, Health, NetworkHealth, NodeHealth, WindowSummary};
 use crate::model::Project;
 use crate::net;
@@ -534,7 +535,9 @@ pub async fn run_output(shared: Arc<Shared>) {
     ));
     // Brightness factor from bindings, eased so sensor jumps don't flicker.
     let mut bound_gain = 1.0f32;
-    let mut fading: Option<(Arc<Scene>, Instant, f32)> = None;
+    let mut fading: Option<SceneFade> = None;
+    // On/off and brightness, faded (perceived level; 0 when off).
+    let mut level = LevelRamp::new(light_rx.borrow().level(), Instant::now());
     let mut shown_id: Option<String> = light_rx.borrow().scene_id.clone();
     let mut frame = OutputFrame::new(&project);
     log_warnings(&frame);
@@ -574,11 +577,13 @@ pub async fn run_output(shared: Arc<Shared>) {
                 // Edits of the scene on the lights apply at once; another scene crossfades in.
                 let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
                 let prev = std::mem::replace(&mut shown, Arc::new(next));
-                if other_scene && light.fade > 0.0 {
-                    fading = Some((prev, now, light.fade));
+                if other_scene {
+                    fading = (light.fade > 0.0)
+                        .then(|| SceneFade::start(fading.take(), prev, light.fade, now));
                 }
             }
             shown_id.clone_from(&light.scene_id);
+            level.set(light.level(), light.fade, now);
         }
         if project_changed {
             project = project_rx.borrow_and_update().clone();
@@ -618,27 +623,11 @@ pub async fn run_output(shared: Arc<Shared>) {
             chrono::Utc::now().timestamp(),
         );
         bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);
-        let gain = shared.light.borrow().gain() * fade * bound_gain;
+        let gain = state::brightness_curve(level.at(now)) * fade * bound_gain;
         let t = start.elapsed().as_secs_f32();
         match &fading {
-            Some((from, since, dur)) if since.elapsed().as_secs_f32() < *dur => {
-                let k = since.elapsed().as_secs_f32() / dur;
-                let k = k * k * (3.0 - 2.0 * k);
-                let to = shown.clone();
-                let from = from.clone();
-                frame.render_with(
-                    |p, t| {
-                        let (a, b) = (from.sample(p, t), to.sample(p, t));
-                        [
-                            a[0] + (b[0] - a[0]) * k,
-                            a[1] + (b[1] - a[1]) * k,
-                            a[2] + (b[2] - a[2]) * k,
-                        ]
-                    },
-                    t,
-                    gain,
-                    identify_now,
-                );
+            Some(f) if !f.done(now) => {
+                frame.render_with(f.sampler(&shown, now), t, gain, identify_now);
             }
             _ => {
                 fading = None;
