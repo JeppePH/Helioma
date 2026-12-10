@@ -14,7 +14,7 @@ import { FileMenu, useSession, useSessionTitle } from "./session";
 import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
-type Workspace = "map" | "create" | "schedule" | "inputs" | "live";
+type Workspace = "map" | "create" | "schedule" | "inputs" | "live" | "system";
 
 interface Check {
   errors: string[];
@@ -198,16 +198,6 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [save, ws, project.undo, project.redo]);
 
-  // Settings holds Modes and Inputs and system; it remembers which one was open.
-  const inSettings = ws === "schedule" || ws === "inputs";
-  const [settingsPage, setSettingsPage] = useState<"schedule" | "inputs">(() => (localStorage.getItem("settingsPage") === "inputs" ? "inputs" : "schedule"));
-  useEffect(() => {
-    if (inSettings) {
-      setSettingsPage(ws);
-      localStorage.setItem("settingsPage", ws);
-    }
-  }, [ws, inSettings]);
-
   const h = health.data;
   const offline = health.error !== null && h === null;
   const nodesOnline = h?.nodes.filter((n) => n.online).length ?? 0;
@@ -226,6 +216,8 @@ export function App() {
             [
               ["map", "Mapping", "map"],
               ["create", "Scenes", "scenes"],
+              ["schedule", "Modes", "modes"],
+              ["inputs", "Inputs", "sun"],
               ["live", "Live", "live"],
             ] as const
           ).map(([w, label, icon]) => (
@@ -295,12 +287,12 @@ export function App() {
           )}
         </button>
         <button
-          className={`settings-tab ${inSettings ? "active" : ""}`}
-          onClick={() => setWs(inSettings ? ws : settingsPage)}
-          title="Settings: modes, inputs and system"
+          className={`settings-tab ${ws === "system" ? "active" : ""}`}
+          onClick={() => setWs("system")}
+          title="System: power and output, remote access, backups"
         >
           <Icon name="settings" size={15} />
-          Settings
+          System
         </button>
       </header>
 
@@ -328,18 +320,6 @@ export function App() {
       {check.errors.length > 0 && <div className="banner bad">Can't deploy yet: {check.errors.join(" · ")}</div>}
       {check.warnings.length > 0 && ws === "map" && <div className="banner warn">{check.warnings.join(" · ")}</div>}
 
-      {inSettings && (
-        <div className="subnav">
-          <div className="seg-choice">
-            <button className={ws === "schedule" ? "on" : ""} onClick={() => setWs("schedule")}>
-              <Icon name="modes" size={14} /> Modes
-            </button>
-            <button className={ws === "inputs" ? "on" : ""} onClick={() => setWs("inputs")}>
-              <Icon name="settings" size={14} /> Inputs and system
-            </button>
-          </div>
-        </div>
-      )}
       <div key={generation} style={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
         {saved && light && ws === "map" && (
           <MapWorkspace
@@ -382,8 +362,10 @@ export function App() {
             signals={signals.data}
           />
         )}
-        {saved && light && ws === "inputs" && (
+        {saved && light && (ws === "inputs" || ws === "system") && (
           <SettingsWorkspace
+            key={ws}
+            page={ws}
             project={project.value}
             setProject={project.set}
             signals={signals.data}
