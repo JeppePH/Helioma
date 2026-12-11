@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { curve, fresh, mapBinding, signalNames, startCurve } from "./signals";
+import { compass, curve, fresh, mapBinding, signalNames, startCurve } from "./signals";
 import type { Binding, SignalsView } from "./types";
 
 const b: Binding = { id: "b", enabled: true, signal: "sensor.lux", target: { kind: "brightness" }, in_min: 0, in_max: 500, out_min: 1, out_max: 0.2 };
@@ -26,5 +26,15 @@ describe("signals", () => {
     expect(curve(pts, 2, null)).toBe(2200);
     expect(mapBinding({ ...b, signal: "time.hour", points: pts }, 2)).toBeCloseTo(2100);
     expect(startCurve(b, "sensor.lux")).toEqual([[0, 1], [250, 0.6], [500, 0.2]]);
+  });
+
+  it("wind direction wraps through north", () => {
+    const pts: [number, number][] = [[90, 0], [270, 100]];
+    expect(mapBinding({ ...b, signal: "weather.wind_direction", points: pts }, 0)).toBeCloseTo(50);
+    expect(mapBinding({ ...b, signal: "weather.wind_direction", points: pts }, 360)).toBeCloseTo(50);
+    expect(compass(0)).toBe("N");
+    expect(compass(250)).toBe("W");
+    expect(compass(-45)).toBe("NW");
+    expect(compass(350)).toBe("N");
   });
 });

@@ -29,11 +29,14 @@ pub struct InputsStatus {
 /// Signals from an Open-Meteo `current` response: (name, value, unit).
 pub fn parse_open_meteo(v: &serde_json::Value) -> Vec<(&'static str, f64, &'static str)> {
     let cur = &v["current"];
-    let fields: [(&str, &'static str, &'static str); 7] = [
+    let fields: [(&str, &'static str, &'static str); 9] = [
         ("temperature_2m", "weather.temperature", "°C"),
         ("cloud_cover", "weather.cloud_cover", "%"),
         ("precipitation", "weather.precipitation", "mm"),
         ("wind_speed_10m", "weather.wind_speed", "km/h"),
+        // Where the wind comes from, in degrees clockwise from north (0 = N, 90 = E).
+        ("wind_direction_10m", "weather.wind_direction", "°"),
+        ("wind_gusts_10m", "weather.wind_gusts", "km/h"),
         ("relative_humidity_2m", "weather.humidity", "%"),
         ("weather_code", "weather.code", "WMO"),
         ("is_day", "weather.is_day", ""),
@@ -47,7 +50,7 @@ pub fn parse_open_meteo(v: &serde_json::Value) -> Vec<(&'static str, f64, &'stat
 pub fn url(lat: f64, lon: f64) -> String {
     format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.3}&longitude={lon:.3}\
-         &current=temperature_2m,cloud_cover,precipitation,wind_speed_10m,relative_humidity_2m,weather_code,is_day"
+         &current=temperature_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,relative_humidity_2m,weather_code,is_day"
     )
 }
 
@@ -185,11 +188,14 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(
             r#"{"latitude":55.68,"current":{"time":"2026-12-08T15:45","interval":900,
             "temperature_2m":4.1,"cloud_cover":100,"precipitation":0.2,"wind_speed_10m":20.5,
+            "wind_direction_10m":250,"wind_gusts_10m":41.4,
             "relative_humidity_2m":88,"weather_code":61,"is_day":0}}"#,
         )
         .unwrap();
         let out = parse_open_meteo(&v);
-        assert_eq!(out.len(), 7);
+        assert_eq!(out.len(), 9);
+        assert!(out.contains(&("weather.wind_direction", 250.0, "°")));
+        assert!(out.contains(&("weather.wind_gusts", 41.4, "km/h")));
         assert!(out.contains(&("weather.cloud_cover", 100.0, "%")));
         assert!(out.contains(&("weather.temperature", 4.1, "°C")));
         assert!(parse_open_meteo(&serde_json::json!({})).is_empty());

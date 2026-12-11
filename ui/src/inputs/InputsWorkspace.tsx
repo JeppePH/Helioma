@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, usePoll } from "../api";
 import { uniqueId } from "../library";
 import { CurveEditor } from "../CurveEditor";
-import { age, fresh, KNOWN_SIGNALS, mapBinding, signalLabel, signalNames, startCurve } from "../signals";
+import { age, compass, fresh, KNOWN_SIGNALS, mapBinding, signalLabel, signalNames, startCurve } from "../signals";
 import type {
   Binding,
   BindingTarget,
@@ -139,7 +139,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
               >
                 <Dot ok={v !== null ? true : null} />
                 <span className="grow">{signalLabel(n)}</span>
-                <span style={{ opacity: v === null ? 0.5 : 1 }}>{s ? `${round(s.value)}${s.unit ? ` ${s.unit}` : ""}` : "–"}</span>
+                <span style={{ opacity: v === null ? 0.5 : 1 }}>{s ? `${round(s.value)}${s.unit ? ` ${s.unit}` : ""}${n === "weather.wind_direction" ? ` ${compass(s.value)}` : ""}` : "–"}</span>
                 <span className="muted" style={{ width: 70, textAlign: "right" }}>
                   {s && signals ? age(signals.now - s.updated) : ""}
                 </span>

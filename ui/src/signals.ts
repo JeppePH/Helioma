@@ -8,7 +8,9 @@ export const KNOWN_SIGNALS: { name: string; label: string; unit: string }[] = [
   { name: "weather.cloud_cover", label: "Cloud cover", unit: "%" },
   { name: "weather.temperature", label: "Outdoor temperature", unit: "°C" },
   { name: "weather.precipitation", label: "Rain/snow", unit: "mm" },
-  { name: "weather.wind_speed", label: "Wind", unit: "km/h" },
+  { name: "weather.wind_speed", label: "Wind speed", unit: "km/h" },
+  { name: "weather.wind_gusts", label: "Wind gusts", unit: "km/h" },
+  { name: "weather.wind_direction", label: "Wind direction (from)", unit: "°" },
   { name: "weather.humidity", label: "Humidity", unit: "%" },
   { name: "weather.code", label: "Weather code (WMO)", unit: "" },
   { name: "weather.is_day", label: "Daytime (1/0)", unit: "" },
@@ -23,6 +25,8 @@ export function defaultInRange(name: string): [number, number] {
   if (name === "weather.temperature") return [-5, 25];
   if (name === "weather.cloud_cover" || name === "weather.humidity") return [0, 100];
   if (name === "weather.wind_speed") return [0, 50];
+  if (name === "weather.wind_gusts") return [0, 80];
+  if (name === "weather.wind_direction") return [0, 360];
   if (name === "weather.is_day") return [0, 1];
   return [0, 100];
 }
@@ -49,7 +53,15 @@ export function fresh(view: SignalsView | null, name: string): number | null {
 
 /** Signals that go round in a circle, with their period (same as wrap_of in the engine). */
 export function wrapOf(signal: string): number | null {
-  return signal === "time.hour" ? 24 : null;
+  if (signal === "time.hour") return 24;
+  if (signal === "weather.wind_direction") return 360;
+  return null;
+}
+
+/** Compass point for a direction in degrees (0 = N, 90 = E). */
+export function compass(deg: number): string {
+  const names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  return names[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 }
 
 /** Same as curve() in engine/src/signals.rs: straight lines between points, ends hold, and the clock wraps round midnight. */
@@ -90,6 +102,13 @@ export function startCurve(b: Pick<Binding, "in_min" | "in_max" | "out_min" | "o
       [12, hi],
       [18, lo + (hi - lo) * 0.5],
       [22, lo],
+    ];
+  }
+  if (signal === "weather.wind_direction") {
+    // Strongest when the wind comes from the south, weakest from the north (edit to taste).
+    return [
+      [0, b.out_min],
+      [180, b.out_max],
     ];
   }
   const mid = (b.in_min + b.in_max) / 2;
