@@ -53,8 +53,12 @@ export function followableParams(g: Generator): Param[] {
         { key: "evolve", label: "Change", min: 0, max: 3 },
         { key: "drift_speed", label: "Drift", min: 0, max: 3 },
         { key: "scale", label: "Size", min: 0.2, max: 30 },
-        { key: "contrast", label: "Contrast", min: 0, max: 4 },
-        { key: "balance", label: "Balance", min: -1, max: 1 },
+        { key: "contrast", label: "Amplitude", min: 0, max: 4 },
+        { key: "balance", label: "Offset", min: -1, max: 1 },
+        { key: "roughness", label: "Harmonic gain", min: 0, max: 1 },
+        { key: "lacunarity", label: "Harmonic spread", min: 1.2, max: 4 },
+        { key: "sharpness", label: "Sharpness", min: 0, max: 1 },
+        { key: "exponent", label: "Exponent", min: 0.2, max: 5 },
         { key: "fade", label: "Fade out", min: 0, max: 1 },
       ];
     case "chase":

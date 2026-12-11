@@ -183,8 +183,12 @@ export interface NoiseParams {
   drift_angle: number;
   drift_speed: number;
   stretch: number;
+  /** Amplitude. */
   contrast: number;
+  /** Offset. */
   balance: number;
+  exponent: number;
+  sharpness: number;
   fade: number;
   fade_angle: number;
   seed: number;
