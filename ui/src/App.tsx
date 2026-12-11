@@ -340,6 +340,7 @@ export function App() {
           <SettingsWorkspace
             key={ws}
             page={ws}
+            schedule={schedule.data}
             project={project.value}
             setProject={project.set}
             signals={signals.data}

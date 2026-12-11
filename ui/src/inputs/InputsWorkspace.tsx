@@ -3,8 +3,21 @@ import { api, usePoll } from "../api";
 import { uniqueId } from "../library";
 import { CurveEditor } from "../CurveEditor";
 import { age, fresh, KNOWN_SIGNALS, mapBinding, signalLabel, signalNames, startCurve } from "../signals";
-import type { Binding, BindingTarget, Health, MqttSettings, RemoteAccess, Project, SensorInput, Settings, SignalsView, SourceStatus } from "../types";
+import type {
+  Binding,
+  BindingTarget,
+  Health,
+  MqttSettings,
+  RemoteAccess,
+  Project,
+  ScheduleStatus,
+  SensorInput,
+  Settings,
+  SignalsView,
+  SourceStatus,
+} from "../types";
 import { Dot, NumberInput } from "../ui";
+import { LocationSection, ManualChangesSection } from "../schedule/SiteSettings";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -18,6 +31,7 @@ interface Props {
   onRestore: (p: Project) => void;
   /** "inputs": weather, MQTT and Home Assistant, sensors, brightness follows. "system": power and output, remote access, backups. */
   page: "inputs" | "system";
+  schedule: ScheduleStatus | null;
 }
 
 const PRESETS: {
@@ -78,7 +92,7 @@ const PRESETS: {
  * follows, power and output, who may open Helioma from other computers, and backups. Layers
  * follow signals in the scene editor; this page only connects them.
  */
-export function SettingsWorkspace({ project, setProject, signals, onError, health, onRestore, page }: Props) {
+export function SettingsWorkspace({ project, setProject, signals, onError, health, onRestore, page, schedule }: Props) {
   const sensors = project.sensors ?? [];
   const bindings = project.bindings ?? [];
   const names = signalNames(
@@ -93,6 +107,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
       <div className="workspace">
         <div className="center page">
           <div className="page-inner">
+            <ManualChangesSection project={project} setProject={setProject} />
             <OutputSection project={project} setProject={setProject} health={health} />
             <RemoteSection onError={onError} />
             <BackupsSection onRestore={onRestore} onError={onError} />
@@ -136,6 +151,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
 
       <div className="center page">
         <div className="page-inner">
+          <LocationSection project={project} setProject={setProject} schedule={schedule} />
           <section>
             <h3>Weather</h3>
             <label className="switch">
@@ -143,8 +159,10 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
               Use the weather at the location (Open-Meteo, every 10 minutes)
             </label>
             <div className="small muted" style={{ marginTop: 4 }}>
-              {project.site ? `Location ${project.place ?? `${project.site.latitude}, ${project.site.longitude}`} (set in Modes).` : "Set the location in Modes first."} Needs
-              internet on the server.
+              {project.site
+                ? `Location ${project.place ?? `${project.site.latitude}, ${project.site.longitude}`} (set above).`
+                : "Set the location above first."}{" "}
+              Needs internet on the server.
             </div>
             <StatusLine s={signals?.inputs.weather} now={signals?.now} />
           </section>
