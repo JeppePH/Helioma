@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { pixelPositions, type Pt } from "../geometry";
-import { useContent, useShowContent, type PreviewMap } from "../preview";
+import { useContent, usePreview, useShowContent } from "../preview";
 import { Icon } from "../icons";
 import type { PlanUnderlay } from "./Plan";
 import {
@@ -41,7 +41,6 @@ export interface NewFixture {
 
 interface Props {
   project: Project;
-  preview: PreviewMap | null;
   /** Selected fixtures (several with Shift/Ctrl-click or a box drag). */
   selected: string[] | null;
   onSelect?: (ids: string[]) => void;
@@ -104,7 +103,6 @@ const SNAP_PX = 12;
 /** The stage: live colours, selection, drag, zoom and pan, and draw tools. */
 export function MapCanvas({
   project,
-  preview,
   selected,
   onSelect,
   onMove,
@@ -129,6 +127,7 @@ export function MapCanvas({
   const canvas = useRef<HTMLCanvasElement>(null);
   // Offscreen canvas for the LED glow (blurred and added over the map).
   const glowCanvas = useRef<HTMLCanvasElement | null>(null);
+  const glowBlur = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState({ scale: 1.5, ox: 40, oy: 40 }); // px per cm, offset px
   const [cursor, setCursor] = useState<Pt | null>(null);
@@ -138,6 +137,8 @@ export function MapCanvas({
   const drag = useRef<Drag | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   const fitted = useRef(false);
+  // The canvas polls the lights itself, so a new frame redraws only the canvas, not the whole app.
+  const preview = usePreview(true);
   const [showContent, setShowContent] = useShowContent();
   const content = useContent(contentScene, showContent && contentScene !== undefined);
   // The content image as a small canvas, scaled up over the stage when drawing.
@@ -489,14 +490,21 @@ export function MapCanvas({
     }
 
     // 2. Glow: lit LEDs drawn bigger on an offscreen canvas, blurred and added on top, like light on a wall.
+    // Drawn and blurred at quarter resolution, then scaled up: the blur is the costliest step of a frame.
     if (preview) {
+      const GS = 0.25;
+      const gw = Math.max(1, Math.ceil(size.w * GS));
+      const gh = Math.max(1, Math.ceil(size.h * GS));
       const g = (glowCanvas.current ??= document.createElement("canvas"));
-      if (g.width !== c.width || g.height !== c.height) {
-        g.width = c.width;
-        g.height = c.height;
+      const b = (glowBlur.current ??= document.createElement("canvas"));
+      for (const cv of [g, b]) {
+        if (cv.width !== gw || cv.height !== gh) {
+          cv.width = gw;
+          cv.height = gh;
+        }
       }
       const gx = g.getContext("2d")!;
-      gx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      gx.setTransform(GS, 0, 0, GS, 0, 0);
       gx.clearRect(0, 0, size.w, size.h);
       let any = false;
       let sumR = 0;
@@ -519,15 +527,24 @@ export function MapCanvas({
       }
       if (any) {
         const avgR = sumR / Math.max(1, positions.length);
-        const blur = Math.max(4, Math.min(28, avgR * 4));
+        const blur = Math.max(4, Math.min(28, avgR * 4)) * GS;
+        const bx = b.getContext("2d")!;
+        bx.setTransform(1, 0, 0, 1, 0, 0);
+        bx.clearRect(0, 0, gw, gh);
+        bx.globalCompositeOperation = "lighter";
+        bx.filter = `blur(${blur}px)`;
+        bx.globalAlpha = 0.85;
+        bx.drawImage(g, 0, 0);
+        bx.filter = `blur(${blur * 2.5}px)`;
+        bx.globalAlpha = 0.45;
+        bx.drawImage(g, 0, 0);
+        bx.filter = "none";
+        bx.globalAlpha = 1;
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        ctx.filter = `blur(${blur}px)`;
-        ctx.globalAlpha = 0.85;
-        ctx.drawImage(g, 0, 0, size.w, size.h);
-        ctx.filter = `blur(${blur * 2.5}px)`;
-        ctx.globalAlpha = 0.45;
-        ctx.drawImage(g, 0, 0, size.w, size.h);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "low";
+        ctx.drawImage(b, 0, 0, gw / GS, gh / GS);
         ctx.restore();
       }
     }

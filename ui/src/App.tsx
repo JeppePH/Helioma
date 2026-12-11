@@ -6,7 +6,6 @@ import { useHistory } from "./history";
 import { Icon } from "./icons";
 import { LiveWorkspace } from "./LiveWorkspace";
 import { MapWorkspace } from "./map/MapWorkspace";
-import { usePreview } from "./preview";
 import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
@@ -46,7 +45,6 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [showHealth, setShowHealth] = useState(false);
   const health = usePoll<Health>("/api/health", 1000);
-  const preview = usePreview(true);
   const session = useSession();
   useSessionTitle(session.data);
   // Bumped when another session is opened, so every workspace starts fresh.
@@ -119,21 +117,16 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.value, saved, projectDirty]);
 
-  // Editing a scene shows it on the lights, once the edit is saved (a manual change: a running
-  // mode pauses for the hold time). Can be switched off in the scene editor.
-  const [showWhileEditing, setShowWhileEditing] = useState(() => localStorage.getItem("showWhileEditing") !== "0");
-  useEffect(() => localStorage.setItem("showWhileEditing", showWhileEditing ? "1" : "0"), [showWhileEditing]);
-  const lastEdited = useRef<string>("");
+  // The scene open in Scenes is what the lights show: opening it or editing it puts it on the lights
+  // (once saved, a moment later). Like any scene picked by hand, a running mode pauses for the hold time.
+  // Only on open and on edits, so a mode can take over again once the hold ends, even with Scenes left open.
+  const sceneJson = JSON.stringify(editingScene);
+  const savedHasEdit = !!editingScene && (saved?.project.scenes ?? []).some((s) => same(s, editingScene));
   useEffect(() => {
-    const json = JSON.stringify(editingScene);
-    const changed = lastEdited.current !== "" && lastEdited.current !== json && ws === "create";
-    lastEdited.current = json;
-    if (!showWhileEditing || !changed || !editingScene || light?.scene_id === editingScene.id) return;
-    const savedIt = (saved?.project.scenes ?? []).find((s) => s.id === editingScene.id);
-    if (!savedIt || !same(savedIt, editingScene)) return;
+    if (ws !== "create" || !editingScene || !savedHasEdit || light?.scene_id === editingScene.id) return;
     setLightNow({ scene_id: editingScene.id, on: true, fade: 0.5 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingScene, saved, showWhileEditing]);
+  }, [sceneJson, savedHasEdit, ws]);
 
   /** Save now instead of after the short wait (Ctrl+S). */
   const save = useCallback(async () => {
@@ -301,7 +294,6 @@ export function App() {
             redo={project.redo}
             canUndo={project.canUndo}
             canRedo={project.canRedo}
-            preview={preview}
             pending={pending}
             health={h}
             onError={setError}
@@ -318,10 +310,7 @@ export function App() {
             savedProject={saved.project}
             lightsScene={lightsScene}
             onLight={setLightNow}
-            preview={preview}
             signals={signals.data}
-            showWhileEditing={showWhileEditing}
-            setShowWhileEditing={setShowWhileEditing}
           />
         )}
         {saved && light && ws === "schedule" && (
@@ -364,7 +353,6 @@ export function App() {
             project={saved.project}
             light={light}
             onLight={setLightNow}
-            preview={preview}
             health={h}
             schedule={schedule.data}
           />

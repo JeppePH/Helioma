@@ -22,7 +22,6 @@ import {
   updatePatch,
   updateShape,
 } from "../edit";
-import type { PreviewMap } from "../preview";
 import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
 import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Shape } from "../types";
 import { ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
@@ -38,7 +37,6 @@ interface Props {
   redo: () => void;
   canUndo: boolean;
   canRedo: boolean;
-  preview: PreviewMap | null;
   pending: Set<string>;
   health: Health | null;
   /** The scene the lights show, for the content picture under the LEDs. */
@@ -51,7 +49,7 @@ type Selection = { kind: "fixture"; id: string } | { kind: "node"; id: string } 
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, preview, pending, health, onError, contentScene }: Props) {
+export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pending, health, onError, contentScene }: Props) {
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selNode, setSelNode] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
@@ -438,7 +436,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pr
           <>
             <MapCanvas
               project={draft}
-              preview={preview}
               selected={live}
               onSelect={selectFixtures}
               onMove={(ids, dx, dy, key) => setDraft((p) => moveMany(p, ids, dx, dy), key)}

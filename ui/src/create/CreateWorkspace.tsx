@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { addScene, modesUsing, removeScene, updateScene } from "../library";
 import { MapCanvas } from "../map/MapCanvas";
-import type { PreviewMap } from "../preview";
 import { usePlanUnderlay } from "../map/Plan";
 import { areaAround, stageArea } from "../transform";
 import type { Area, Blend, Generator, Layer, LightState, Project, Scene, SignalsView } from "../types";
@@ -24,10 +23,7 @@ interface Props {
   /** The scene the lights show, for the content picture under the LEDs (the same on every tab). */
   lightsScene?: Scene;
   onLight: (patch: Partial<LightState>) => void;
-  preview: PreviewMap | null;
   signals: SignalsView | null;
-  showWhileEditing: boolean;
-  setShowWhileEditing: (on: boolean) => void;
 }
 
 /** The scene library: pick a scene to edit, make new ones, show one on the lights. */
@@ -46,8 +42,6 @@ export function CreateWorkspace(props: Props) {
     setMenu(false);
   };
   const usedBy = cur ? modesUsing(project, cur.id) : [];
-  const savedHasIt = cur ? (savedProject.scenes ?? []).some((s) => s.id === cur.id) : false;
-  const onLights = cur !== null && light.scene_id === cur.id;
 
   const header = (
     <div className="section">
@@ -109,14 +103,6 @@ export function CreateWorkspace(props: Props) {
             style={{ fontWeight: 600 }}
           />
           <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
-            <button
-              className={onLights ? "ghost small" : "small"}
-              disabled={onLights || !savedHasIt}
-              title={!savedHasIt ? "Saving…" : "Show this scene on the lights now"}
-              onClick={() => onLight({ scene_id: cur.id })}
-            >
-              {onLights ? "On the lights" : "▶ Show on lights"}
-            </button>
             <button className="ghost small" onClick={() => create(`${cur.name} copy`, cur)}>
               Duplicate
             </button>
@@ -148,7 +134,7 @@ export function CreateWorkspace(props: Props) {
           </div>
         </aside>
         <div className="center">
-          <MapCanvas project={savedProject} preview={props.preview} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />
+          <MapCanvas project={savedProject} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />
         </div>
       </div>
     );
@@ -171,10 +157,7 @@ export function CreateWorkspace(props: Props) {
           key,
         )
       }
-      preview={props.preview}
       signals={props.signals}
-      showWhileEditing={props.showWhileEditing}
-      setShowWhileEditing={props.setShowWhileEditing}
     />
   );
 }
@@ -187,16 +170,13 @@ interface EditorProps {
   lightsScene?: Scene;
   scene: Scene;
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
-  preview: PreviewMap | null;
   signals: SignalsView | null;
-  showWhileEditing: boolean;
-  setShowWhileEditing: (on: boolean) => void;
 }
 
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, preview, signals, showWhileEditing, setShowWhileEditing }: EditorProps) {
+function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals }: EditorProps) {
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Shown top-down like an image editor: last layer on top.
@@ -341,20 +321,12 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
       </aside>
       <div className="center">
         <div className="toolbar">
-          <label
-            className="switch small"
-            title="Edits save on their own; with this on, the scene you edit is put on the lights (a running mode pauses for the hold time)"
-          >
-            <input type="checkbox" checked={showWhileEditing} onChange={(e) => setShowWhileEditing(e.target.checked)} />
-            Show on the lights while editing
-          </label>
-          <span className="small muted">
-            {showWhileEditing ? "Edits save on their own. Ctrl+Z undoes." : "The map shows what the lights do now, not this scene."}
+          <span className="small muted" style={{ padding: "0 8px" }}>
+            The scene you open here is on the lights. Edits show at once and save on their own; Ctrl+Z undoes.
           </span>
         </div>
         <MapCanvas
           project={mapProject}
-          preview={preview}
           selected={null}
           look="show"
           floorplan={plan}
