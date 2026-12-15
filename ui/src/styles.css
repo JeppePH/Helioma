@@ -483,3 +483,9 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .layer:has(.sig-pop) { overflow: visible; }
 .sig-seg { flex-wrap: nowrap; gap: 0; }
 .sig-seg button { padding: 0 5px; font-size: 11.5px; }
+
+/* The number beside a slider: double-click to type an exact value. */
+.value-editable { cursor: text; border-radius: 4px; }
+.value-editable:hover { background: rgba(255, 255, 255, 0.06); }
+input.value-edit { min-height: 0; padding: 1px 4px; font-size: 12px; text-align: right; box-sizing: border-box; }
+input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }

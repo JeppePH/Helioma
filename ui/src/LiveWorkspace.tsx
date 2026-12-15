@@ -4,7 +4,7 @@ import { MapCanvas } from "./map/MapCanvas";
 import { usePlanUnderlay } from "./map/Plan";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
 import type { Health, LightState, Project, SavedScene, Scene, ScheduleStatus } from "./types";
-import { Dot, NumberInput } from "./ui";
+import { Dot, EditableValue, NumberInput } from "./ui";
 
 interface Props {
   project: Project;
@@ -29,7 +29,6 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
   const plan = usePlanUnderlay(project);
   const scenes = project.scenes ?? [];
   const modes = project.modes ?? [];
-  const pct = Math.round(light.brightness * 100);
   return (
     <div className="workspace">
       <aside className="side live-side">
@@ -44,7 +43,20 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
             </button>
             <div className="grow">
               <div className="small muted">{light.on ? "Lights on" : "Lights off"}</div>
-              <div className="big-value">{light.on ? `${pct}%` : "Off"}</div>
+              {light.on ? (
+                <EditableValue
+                  className="big-value"
+                  value={light.brightness}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  format={(v) => `${Math.round(v * 100)}%`}
+                  style={{ display: "block", width: 90 }}
+                  onChange={(v) => onLight({ brightness: v, on: true, fade: 0.15 })}
+                />
+              ) : (
+                <div className="big-value">Off</div>
+              )}
             </div>
           </div>
           <input
