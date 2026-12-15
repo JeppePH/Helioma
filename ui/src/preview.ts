@@ -26,21 +26,31 @@ export function parsePreview(buf: ArrayBuffer): PreviewMap {
   return out;
 }
 
-/** Poll the live preview about 10 times a second while `enabled`. */
+/** Frames per second the map shows the lights at. */
+export const PREVIEW_FPS = 30;
+
+/** Poll the live preview PREVIEW_FPS times a second while `enabled` (paused while the window is hidden). */
 export function usePreview(enabled: boolean): PreviewMap | null {
   const [data, setData] = useState<PreviewMap | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let stop = false;
     let timer: number | undefined;
+    const period = 1000 / PREVIEW_FPS;
+    let due = performance.now();
     const tick = async () => {
-      try {
-        const r = await fetch("/api/preview");
-        if (r.ok && !stop) setData(parsePreview(await r.arrayBuffer()));
-      } catch {
-        // engine away; keep the last frame
+      if (!document.hidden) {
+        try {
+          const r = await fetch("/api/preview");
+          if (r.ok && !stop) setData(parsePreview(await r.arrayBuffer()));
+        } catch {
+          // engine away; keep the last frame
+        }
       }
-      if (!stop) timer = window.setTimeout(tick, 100);
+      // Fixed deadlines, so slow fetches and late timers don't stretch the rate; after a stall, start afresh.
+      const now = performance.now();
+      due = Math.max(due + period, now);
+      if (!stop) timer = window.setTimeout(tick, due - now);
     };
     void tick();
     return () => {
