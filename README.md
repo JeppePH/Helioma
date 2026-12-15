@@ -55,6 +55,19 @@ It uses `npm.cmd` and runs PowerShell with `-ExecutionPolicy Bypass` for this sc
 execution policy does not need changing. Local edits are never overwritten: with uncommitted changes it skips the
 pull and says so.
 
+## Update to the latest version
+
+```
+cd D:\Helioma
+.\update.cmd
+```
+
+(or double-click `update.cmd` in Explorer). It pulls the latest `main` from GitHub, shows what is new, installs UI
+packages when they changed and builds the engine and the desktop app, without starting anything; start it as usual
+with `dev.cmd`. A Helioma started from this folder by `dev.cmd` is stopped first so its files can be replaced.
+Local edits are never overwritten: with uncommitted changes it stops and says so.
+Options: `-Installer` (also build a new setup .exe), `-Branch <name>`, `-NoBuild` (only pull).
+
 ## Run it by hand
 
 Needs Rust (https://rustup.rs) and Node.js 20+.
