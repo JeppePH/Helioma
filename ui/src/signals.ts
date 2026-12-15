@@ -1,5 +1,5 @@
 // Signals: names, labels and binding maths shared by the Inputs and Modes screens.
-import type { Binding, SignalsView } from "./types";
+import type { Binding, LinkShape, SignalsView } from "./types";
 
 export const STALE_AFTER_S = 3 * 3600;
 
@@ -85,11 +85,45 @@ export function curve(points: [number, number][], v: number, wrap: number | null
 }
 
 /** Same mapping as Binding::map in engine/src/signals.rs (a curve when it has two or more points). */
-export function mapBinding(b: Pick<Binding, "in_min" | "in_max" | "out_min" | "out_max"> & { points?: [number, number][]; signal?: string }, v: number): number {
+export function mapBinding(
+  b: Pick<Binding, "in_min" | "in_max" | "out_min" | "out_max"> & { points?: [number, number][]; signal?: string; shape?: LinkShape; steps?: number },
+  v: number,
+): number {
   if (b.points && b.points.length >= 2) return curve(b.points, v, wrapOf(b.signal ?? ""));
   const span = b.in_max - b.in_min;
   const k = Math.abs(span) < 1e-12 ? (v >= b.in_max ? 1 : 0) : Math.min(1, Math.max(0, (v - b.in_min) / span));
-  return b.out_min + (b.out_max - b.out_min) * k;
+  return b.out_min + (b.out_max - b.out_min) * shaped(k, b.shape, b.steps);
+}
+
+/** 0..1 along the range, shaped (same as shaped() in the engine). */
+export function shaped(k: number, shape: LinkShape | undefined, steps: number | undefined): number {
+  if (shape === "smooth") return k * k * (3 - 2 * k);
+  if (shape === "steps") {
+    const n = Math.min(10, Math.max(2, Math.round(steps ?? 3)));
+    return Math.min(Math.floor(k * n), n - 1) / (n - 1);
+  }
+  return k;
+}
+
+/** Signals grouped for the picker. */
+export function signalGroup(name: string): string {
+  if (name.startsWith("sun.") || name.startsWith("time.")) return "Sun and time";
+  if (name.startsWith("weather.")) return "Weather";
+  if (name.startsWith("sensor.")) return "Sensors (MQTT)";
+  return "Other";
+}
+
+export function signalUnit(view: SignalsView | null, name: string): string {
+  return KNOWN_SIGNALS.find((k) => k.name === name)?.unit ?? view?.signals[name]?.unit ?? "";
+}
+
+/** A signal value for people: the clock as 10:31, wind direction with its compass point. */
+export function formatSignal(name: string, v: number, unit = ""): string {
+  if (name === "time.hour") return `${String(Math.floor(v)).padStart(2, "0")}:${String(Math.floor((v % 1) * 60)).padStart(2, "0")}`;
+  if (name === "weather.wind_direction") return `${compass(v)} ${Math.round(v)}°`;
+  const a = Math.abs(v);
+  const r = a >= 100 ? Math.round(v) : a >= 10 ? +v.toFixed(1) : +v.toFixed(2);
+  return `${r}${unit ? (unit === "°" ? "°" : ` ${unit}`) : ""}`;
 }
 
 /** A first curve from a straight range: for the clock a day shape, otherwise the range's two ends plus a middle point. */

@@ -102,44 +102,92 @@ pub fn glide_seconds(source: &str) -> f64 {
     }
 }
 
+/// Name under which a link's own smoothing is kept: `signal` itself for the automatic glide,
+/// `signal~<ms>` for a set time (`~0` is the raw signal, no smoothing).
+pub fn glide_key(signal: &str, glide: Option<f64>) -> std::borrow::Cow<'_, str> {
+    match glide {
+        None => std::borrow::Cow::Borrowed(signal),
+        Some(t) => {
+            let ms = (t.max(0.0) * 1000.0).round() as u64;
+            std::borrow::Cow::Owned(format!("{signal}~{ms}"))
+        }
+    }
+}
+
 /// Signals as the lights see them: each value eases towards the latest reading instead of
-/// jumping, so a weather update or a noisy sensor never makes a visible step.
+/// jumping, so a weather update or a noisy sensor never makes a visible step. Links with their
+/// own smoothing time get an extra copy under [`glide_key`].
 #[derive(Debug, Default, Clone)]
 pub struct Glide {
     pub smooth: Signals,
+    /// (signal, seconds) for every link with its own smoothing.
+    links: Vec<(String, f64)>,
+}
+
+/// Ease `s` towards `sig` over about `tau` seconds. Returns true while still moving.
+fn ease(s: &mut Signal, sig: &Signal, name: &str, tau: f64, dt: f64) -> bool {
+    let mut moving = false;
+    if tau > 0.0 && s.value.is_finite() && sig.value.is_finite() {
+        let mut diff = sig.value - s.value;
+        if let Some(w) = wrap_of(name) {
+            diff = (diff + w / 2.0).rem_euclid(w) - w / 2.0;
+        }
+        // Linear-ish ease: an exponential approach that also finishes.
+        let k = (dt / tau * 3.0).min(1.0);
+        let step = diff * k;
+        if diff.abs() <= 1e-3 * sig.value.abs().max(1.0) || step.abs() >= diff.abs() {
+            s.value = sig.value;
+        } else {
+            s.value += step;
+            if let Some(w) = wrap_of(name) {
+                s.value = s.value.rem_euclid(w);
+            }
+            moving = true;
+        }
+    } else {
+        s.value = sig.value;
+    }
+    s.updated = sig.updated;
+    s.source.clone_from(&sig.source);
+    s.unit.clone_from(&sig.unit);
+    moving
 }
 
 impl Glide {
+    /// Links with their own smoothing time: (signal, seconds). Call [`Glide::step`] afterwards
+    /// (with `dt` 0 to start new ones at the current value).
+    pub fn set_links(&mut self, mut links: Vec<(String, f64)>) {
+        links.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        links.dedup();
+        self.links = links;
+    }
+
+    pub fn links(&self) -> &[(String, f64)] {
+        &self.links
+    }
+
     /// Move every value `dt` seconds towards `raw`. Returns true while any value is still moving.
     pub fn step(&mut self, raw: &Signals, dt: f64) -> bool {
-        self.smooth.retain(|k, _| raw.contains_key(k));
+        let keys: Vec<String> = self
+            .links
+            .iter()
+            .map(|(n, t)| glide_key(n, Some(*t)).into_owned())
+            .collect();
+        self.smooth
+            .retain(|k, _| raw.contains_key(k) || keys.contains(k));
         let mut moving = false;
-        for (name, sig) in raw {
-            let tau = glide_seconds(&sig.source);
-            match self.smooth.get_mut(name) {
-                Some(s) if tau > 0.0 && s.value.is_finite() && sig.value.is_finite() => {
-                    let mut diff = sig.value - s.value;
-                    if let Some(w) = wrap_of(name) {
-                        diff = (diff + w / 2.0).rem_euclid(w) - w / 2.0;
-                    }
-                    // Linear-ish ease: an exponential approach that also finishes.
-                    let k = (dt / tau * 3.0).min(1.0);
-                    let step = diff * k;
-                    if diff.abs() <= 1e-3 * sig.value.abs().max(1.0) || step.abs() >= diff.abs() {
-                        s.value = sig.value;
-                    } else {
-                        s.value += step;
-                        if let Some(w) = wrap_of(name) {
-                            s.value = s.value.rem_euclid(w);
-                        }
-                        moving = true;
-                    }
-                    s.updated = sig.updated;
-                    s.source.clone_from(&sig.source);
-                    s.unit.clone_from(&sig.unit);
-                }
-                _ => {
-                    self.smooth.insert(name.clone(), sig.clone());
+        let jobs =
+            raw.iter()
+                .map(|(name, sig)| (name.clone(), name.as_str(), sig, glide_seconds(&sig.source)))
+                .chain(self.links.iter().zip(&keys).filter_map(|((n, t), k)| {
+                    raw.get(n).map(|sig| (k.clone(), n.as_str(), sig, *t))
+                }))
+                .collect::<Vec<_>>();
+        for (key, name, sig, tau) in jobs {
+            match self.smooth.get_mut(&key) {
+                Some(s) => moving |= ease(s, sig, name, tau, dt),
+                None => {
+                    self.smooth.insert(key, sig.clone());
                 }
             }
         }
@@ -202,6 +250,23 @@ pub enum Target {
     LayerKelvin { scene: String, layer: String },
 }
 
+/// How the signal's range maps onto the setting's range.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    /// A straight line between the ends.
+    #[default]
+    Linear,
+    /// Eases in and out at the ends (smoothstep).
+    Smooth,
+    /// Jumps between `steps` levels.
+    Steps,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
 /// Maps a signal from `in_min..in_max` to `out_min..out_max` (clamped; reversed ranges invert).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Binding {
@@ -218,10 +283,35 @@ pub struct Binding {
     /// points replace `in_*`/`out_*`. Points on `time.hour` wrap round midnight.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: Shape,
+    /// Number of levels for [`Shape::Steps`] (2..=10, default 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<u32>,
+    /// Smoothing in seconds: None follows the signal's own glide (weather 2 min, sensors 4 s),
+    /// 0 takes the raw value, more eases over that time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glide: Option<f64>,
 }
 
 fn yes() -> bool {
     true
+}
+
+fn is_yes(v: &bool) -> bool {
+    *v
+}
+
+/// 0..1 along the range, shaped.
+fn shaped(k: f64, shape: Shape, steps: Option<u32>) -> f64 {
+    match shape {
+        Shape::Linear => k,
+        Shape::Smooth => k * k * (3.0 - 2.0 * k),
+        Shape::Steps => {
+            let n = steps.unwrap_or(3).clamp(2, 10) as f64;
+            (k * n).floor().min(n - 1.0) / (n - 1.0)
+        }
+    }
 }
 
 impl Binding {
@@ -239,6 +329,7 @@ impl Binding {
         } else {
             ((v - self.in_min) / span).clamp(0.0, 1.0)
         };
+        let k = shaped(k, self.shape, self.steps);
         self.out_min + (self.out_max - self.out_min) * k
     }
 
@@ -247,7 +338,9 @@ impl Binding {
         if !self.enabled {
             return None;
         }
-        fresh(signals, &self.signal, now).map(|v| self.map(v))
+        fresh(signals, &glide_key(&self.signal, self.glide), now)
+            .or_else(|| fresh(signals, &self.signal, now))
+            .map(|v| self.map(v))
     }
 }
 
@@ -305,6 +398,9 @@ pub fn bound_scene(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Follow {
     pub param: String,
+    /// False: paused, the setting keeps its own value.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub enabled: bool,
     pub signal: String,
     pub in_min: f64,
     pub in_max: f64,
@@ -313,13 +409,38 @@ pub struct Follow {
     /// A curve instead of the straight range; see [`Binding::points`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: Shape,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<u32>,
+    /// See [`Binding::glide`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glide: Option<f64>,
+}
+
+impl Default for Follow {
+    fn default() -> Self {
+        Follow {
+            param: String::new(),
+            enabled: true,
+            signal: String::new(),
+            in_min: 0.0,
+            in_max: 1.0,
+            out_min: 0.0,
+            out_max: 1.0,
+            points: vec![],
+            shape: Shape::Linear,
+            steps: None,
+            glide: None,
+        }
+    }
 }
 
 impl Follow {
     fn value(&self, signals: &Signals, now: i64) -> Option<f64> {
         let b = Binding {
             id: String::new(),
-            enabled: true,
+            enabled: self.enabled,
             signal: self.signal.clone(),
             target: Target::Brightness,
             in_min: self.in_min,
@@ -327,6 +448,9 @@ impl Follow {
             out_min: self.out_min,
             out_max: self.out_max,
             points: self.points.clone(),
+            shape: self.shape,
+            steps: self.steps,
+            glide: self.glide,
         };
         b.output(signals, now)
     }
@@ -371,6 +495,25 @@ pub fn set_param(layer: &mut crate::render::Layer, param: &str, v: f64) {
     }
 }
 
+/// Every (signal, seconds) that a link smooths with its own time: brightness bindings, the
+/// follows in the project's scenes and in `extra` (the scene on the lights, when not saved).
+pub fn glide_links(project: &crate::model::Project, extra: Option<&Scene>) -> Vec<(String, f64)> {
+    let follows = project
+        .scenes
+        .iter()
+        .map(|s| &s.scene)
+        .chain(extra)
+        .flat_map(|s| s.layers.iter())
+        .flat_map(|l| l.follow.iter())
+        .filter_map(|f| f.glide.map(|t| (f.signal.clone(), t)));
+    project
+        .bindings
+        .iter()
+        .filter_map(|b| b.glide.map(|t| (b.signal.clone(), t)))
+        .chain(follows)
+        .collect()
+}
+
 /// Old project files kept layer bindings in `bindings`; they now live on the layer as follows.
 /// Moves them there (for every scene) and keeps only brightness bindings in the list.
 pub fn migrate_layer_bindings(project: &mut crate::model::Project) {
@@ -402,6 +545,10 @@ pub fn migrate_layer_bindings(project: &mut crate::model::Project) {
                 out_min: b.out_min,
                 out_max: b.out_max,
                 points: b.points.clone(),
+                shape: b.shape,
+                steps: b.steps,
+                glide: b.glide,
+                ..Follow::default()
             });
         }
     }
@@ -466,6 +613,9 @@ mod tests {
             out_min: range.2,
             out_max: range.3,
             points: vec![],
+            shape: Shape::Linear,
+            steps: None,
+            glide: None,
         }
     }
 
@@ -531,7 +681,7 @@ mod tests {
                         in_max: 100.0,
                         out_min: 0.0,
                         out_max: 0.4,
-                        points: vec![],
+                        ..Follow::default()
                     },
                     Follow {
                         param: "opacity".into(),
@@ -540,7 +690,7 @@ mod tests {
                         in_max: 100.0,
                         out_min: 1.0,
                         out_max: 0.5,
-                        points: vec![],
+                        ..Follow::default()
                     },
                 ],
                 ..Layer::default()
@@ -628,6 +778,7 @@ mod tests {
             out_min: 0.0,
             out_max: 1.0,
             points: pts.to_vec(),
+            ..Follow::default()
         };
         let mut s = Signals::new();
         s.insert("time.hour".into(), sig(2.0, 0));
@@ -711,5 +862,84 @@ mod tests {
         g.step(&raw, 0.5);
         let v = g.smooth["time.hour"].value;
         assert!(!(1.0..=23.0).contains(&v), "{v}");
+    }
+
+    #[test]
+    fn shapes_and_invert() {
+        let mut b = binding(Target::Brightness, (0.0, 100.0, 0.0, 1.0));
+        assert_eq!(b.map(25.0), 0.25);
+        b.shape = Shape::Smooth;
+        assert!((b.map(25.0) - 0.15625).abs() < 1e-9);
+        assert_eq!(b.map(50.0), 0.5);
+        b.shape = Shape::Steps;
+        b.steps = Some(3);
+        assert_eq!(b.map(10.0), 0.0);
+        assert_eq!(b.map(50.0), 0.5);
+        assert_eq!(b.map(100.0), 1.0);
+        // Inverted: swapped ends.
+        b.shape = Shape::Linear;
+        (b.out_min, b.out_max) = (1.0, 0.0);
+        assert_eq!(b.map(25.0), 0.75);
+    }
+
+    #[test]
+    fn paused_follow_keeps_the_setting() {
+        let scene = Scene {
+            layers: vec![Layer {
+                follow: vec![Follow {
+                    param: "opacity".into(),
+                    signal: "sensor.lux".into(),
+                    enabled: false,
+                    out_min: 0.0,
+                    out_max: 0.5,
+                    ..Follow::default()
+                }],
+                ..Layer::default()
+            }],
+        };
+        let mut s = Signals::new();
+        s.insert("sensor.lux".into(), sig(1.0, 0));
+        assert!(followed_scene(&scene, &s, 0).is_none());
+    }
+
+    #[test]
+    fn a_link_with_its_own_smoothing_eases_separately() {
+        let mut g = Glide::default();
+        g.set_links(vec![
+            ("sensor.lux".into(), 0.0),
+            ("sensor.lux".into(), 10.0),
+        ]);
+        let mut raw = Signals::new();
+        raw.insert("sensor.lux".into(), sig(0.0, 0));
+        g.step(&raw, 0.0);
+        raw.insert("sensor.lux".into(), sig(100.0, 1));
+        g.step(&raw, 0.5);
+        let auto = g.smooth["sensor.lux"].value; // 4 s glide
+        let off = g.smooth["sensor.lux~0"].value;
+        let slow = g.smooth["sensor.lux~10000"].value;
+        assert_eq!(off, 100.0);
+        assert!(slow < auto && auto < 100.0, "{slow} {auto}");
+        let mut b = binding(Target::Brightness, (0.0, 100.0, 0.0, 1.0));
+        b.glide = Some(0.0);
+        assert_eq!(b.output(&g.smooth, 1), Some(1.0));
+        // A link whose key is not there yet falls back to the signal's own glide.
+        b.glide = Some(3.0);
+        assert_eq!(b.output(&g.smooth, 1), Some(auto / 100.0));
+        g.set_links(vec![]);
+        g.step(&raw, 0.1);
+        assert!(!g.smooth.contains_key("sensor.lux~0"));
+    }
+
+    #[test]
+    fn old_follows_load_with_defaults() {
+        let f: Follow = serde_json::from_str(
+            r#"{"param":"kelvin","signal":"sun.elevation","in_min":0,"in_max":30,"out_min":2700,"out_max":5000}"#,
+        )
+        .unwrap();
+        assert!(f.enabled);
+        assert_eq!(f.shape, Shape::Linear);
+        assert_eq!(f.glide, None);
+        let back = serde_json::to_string(&f).unwrap();
+        assert!(!back.contains("enabled") && !back.contains("shape") && !back.contains("glide"));
     }
 }

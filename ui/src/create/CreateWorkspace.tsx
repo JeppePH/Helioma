@@ -5,7 +5,9 @@ import { usePlanUnderlay } from "../map/Plan";
 import { areaAround, stageArea } from "../transform";
 import type { Area, Blend, Generator, Layer, LightState, Project, Scene, SignalsView } from "../types";
 import { NumberInput, Slider } from "../ui";
-import { FollowEditor } from "./FollowEditor";
+import { Icon } from "../icons";
+import { signalLabel, signalNames } from "../signals";
+import { LayerLinksProvider, orphanFollows, ParamRow } from "./SignalLink";
 import { GeneratorEditor, swatch } from "./GeneratorEditor";
 import { GENERATORS, labelOf, PRESETS } from "./generators";
 import { LOOKS } from "./looks";
@@ -267,6 +269,15 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                 <span className="grow" style={{ opacity: l.enabled ? 1 : 0.5 }}>
                   {l.name}
                 </span>
+                {(l.follow?.length ?? 0) > 0 && (
+                  <span
+                    className="sig-badge"
+                    title={`Follows signals: ${(l.follow ?? []).map((f) => `${f.param} ← ${signalLabel(f.signal)}${f.enabled === false ? " (paused)" : ""}`).join(", ")}`}
+                  >
+                    <Icon name="signal" size={12} />
+                    {l.follow!.length}
+                  </span>
+                )}
                 <span className="small muted">
                   {l.blend !== "normal" ? l.blend : ""} {Math.round(l.opacity * 100)}%
                 </span>
@@ -279,6 +290,12 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
               </div>
               {open === l.id && (
                 <div className="layer-body">
+                  <LayerLinksProvider
+                    layer={l}
+                    signals={signals}
+                    names={signalNames(signals, (project.sensors ?? []).map((x) => x.id))}
+                    onChange={(follow, key) => update(l.id, { follow }, key ? `${key}-${l.id}` : undefined)}
+                  >
                   <div className="grid2" style={{ marginBottom: 8 }}>
                     <label>Name</label>
                     <input value={l.name} onChange={(e) => update(l.id, { name: e.target.value }, `name-${l.id}`)} />
@@ -288,18 +305,30 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                         <option key={b}>{b}</option>
                       ))}
                     </select>
-                    <label>Opacity</label>
-                    <Slider value={l.opacity} onChange={(v) => update(l.id, { opacity: v }, `op-${l.id}`)} format={(v) => `${Math.round(v * 100)}%`} />
+                    <ParamRow label="Opacity" param="opacity">
+                      <Slider value={l.opacity} onChange={(v) => update(l.id, { opacity: v }, `op-${l.id}`)} format={(v) => `${Math.round(v * 100)}%`} />
+                    </ParamRow>
                   </div>
                   <AreaEditor layer={l} project={project} onChange={(a, key) => update(l.id, { area: a }, key ? `${key}-${l.id}` : undefined)} />
                   <ZoneTargets layer={l} project={project} onChange={(zones) => update(l.id, { zones: zones.length ? zones : undefined })} />
                   <GeneratorEditor g={l.generator} onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)} />
-                  <FollowEditor
-                    layer={l}
-                    signals={signals}
-                    sensorIds={(project.sensors ?? []).map((x) => x.id)}
-                    onChange={(follow, key) => update(l.id, { follow }, key ? `${key}-${l.id}` : undefined)}
-                  />
+                  </LayerLinksProvider>
+                  {orphanFollows(l).map((f) => (
+                    <div key={f.param} className="small muted row" style={{ marginTop: 6 }}>
+                      <span className="grow">
+                        {f.param} followed {signalLabel(f.signal)}, but this kind of layer has no such setting.
+                      </span>
+                      <button
+                        className="ghost small"
+                        onClick={() => {
+                          const rest = (l.follow ?? []).filter((x) => x !== f);
+                          update(l.id, { follow: rest.length ? rest : undefined });
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
                   <div className="row" style={{ marginTop: 8 }}>
                     <span className="small muted grow">{labelOf(l.generator.kind)}</span>
                     <button

@@ -38,3 +38,15 @@ describe("signals", () => {
     expect(compass(350)).toBe("N");
   });
 });
+
+describe("link shapes", () => {
+  const b = { in_min: 0, in_max: 100, out_min: 0, out_max: 1 };
+  it("match the engine: linear, smooth, steps and invert", () => {
+    expect(mapBinding(b, 25)).toBe(0.25);
+    expect(mapBinding({ ...b, shape: "smooth" }, 25)).toBeCloseTo(0.15625);
+    expect(mapBinding({ ...b, shape: "steps", steps: 3 }, 10)).toBe(0);
+    expect(mapBinding({ ...b, shape: "steps", steps: 3 }, 50)).toBe(0.5);
+    expect(mapBinding({ ...b, shape: "steps", steps: 3 }, 100)).toBe(1);
+    expect(mapBinding({ ...b, out_min: 1, out_max: 0 }, 25)).toBe(0.75);
+  });
+});
