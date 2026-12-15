@@ -19,7 +19,7 @@ memory-stats = "1.2.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 base64 = "0.22"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots", "system-proxy"] }
 rumqttc = "0.24"
 helioma-artnet = { version = "0.1.0", path = "../artnet" }
 

@@ -71,11 +71,7 @@ pub fn set_signal(shared: &Shared, name: &str, value: f64, source: &str, unit: O
 
 /// Fetch the weather while it is switched on and the site is set.
 pub async fn run_weather(shared: Arc<Shared>) {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("Helioma")
-        .build()
-        .expect("http client");
+    let client = crate::http::client(Duration::from_secs(20));
     let mut project_rx = shared.project.subscribe();
     loop {
         let (enabled, site) = {
@@ -134,7 +130,10 @@ async fn fetch(
     lon: f64,
 ) -> anyhow::Result<Vec<(&'static str, f64, &'static str)>> {
     let short = |e: reqwest::Error| {
-        anyhow::anyhow!("can't get the weather from Open-Meteo: {}", e.without_url())
+        anyhow::anyhow!(crate::http::explain(
+            "can't get the weather from Open-Meteo",
+            &e
+        ))
     };
     let v: serde_json::Value = client
         .get(url(lat, lon))

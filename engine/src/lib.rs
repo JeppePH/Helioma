@@ -8,6 +8,7 @@ pub mod generators;
 pub mod geo;
 pub mod ha;
 pub mod health;
+pub mod http;
 pub mod model;
 pub mod mqtt;
 pub mod net;

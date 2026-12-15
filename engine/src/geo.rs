@@ -21,11 +21,7 @@ pub struct Place {
 }
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("Helioma")
-        .build()
-        .expect("http client")
+    crate::http::client(Duration::from_secs(10))
 }
 
 fn text(v: &serde_json::Value) -> Option<String> {
@@ -56,9 +52,13 @@ pub async fn search(name: &str) -> anyhow::Result<Vec<Place>> {
             ("language", "en"),
         ])
         .send()
-        .await?
-        .error_for_status()?;
-    let v: serde_json::Value = r.json().await?;
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| anyhow::anyhow!(crate::http::explain("place search failed", &e)))?;
+    let v: serde_json::Value = r
+        .json()
+        .await
+        .map_err(|e| anyhow::anyhow!(crate::http::explain("place search failed", &e)))?;
     Ok(parse_search(&v))
 }
 
@@ -92,7 +92,10 @@ pub async fn here() -> anyhow::Result<Place> {
         ("https://ipwho.is/", parse_ipwhois),
     ] {
         let got = async {
-            let v: serde_json::Value = c.get(url).send().await?.error_for_status()?.json().await?;
+            let v: serde_json::Value =
+                async { c.get(url).send().await?.error_for_status()?.json().await }
+                    .await
+                    .map_err(|e| anyhow::anyhow!(crate::http::explain("request failed", &e)))?;
             parse(&v).ok_or_else(|| anyhow::anyhow!("no position in the answer"))
         }
         .await;
