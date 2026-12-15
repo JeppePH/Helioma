@@ -33,9 +33,14 @@ pub fn fresh(signals: &Signals, name: &str, now: i64) -> Option<f64> {
         .map(|s| s.value)
 }
 
-/// Signals that go round in a circle, with their period: the clock (24 h).
+/// Signals that go round in a circle, with their period: the clock (24 h) and the wind
+/// direction (360°), so 350° → 10° glides through north and curves join across it.
 pub fn wrap_of(signal: &str) -> Option<f64> {
-    (signal == "time.hour").then_some(24.0)
+    match signal {
+        "time.hour" => Some(24.0),
+        "weather.wind_direction" => Some(360.0),
+        _ => None,
+    }
 }
 
 /// Piecewise-linear curve through `points` (x, y), in any order. Outside the points the end
@@ -627,6 +632,30 @@ mod tests {
         let mut s = Signals::new();
         s.insert("time.hour".into(), sig(2.0, 0));
         assert!((f.value(&s, 0).unwrap() - 2100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn wind_direction_glides_through_north() {
+        let mut raw = Signals::new();
+        let wind = |v| Signal {
+            source: "weather".into(),
+            ..sig(v, 0)
+        };
+        raw.insert("weather.wind_direction".into(), wind(350.0));
+        let mut g = Glide::default();
+        g.step(&raw, 0.0);
+        raw.insert("weather.wind_direction".into(), wind(10.0));
+        g.step(&raw, 20.0);
+        let v = g.smooth["weather.wind_direction"].value;
+        // Turning the short way: past 350 towards 360/0, never down through 180.
+        assert!(!(10.0..=350.0).contains(&v), "{v}");
+        for _ in 0..100 {
+            g.step(&raw, 20.0);
+        }
+        assert_eq!(g.smooth["weather.wind_direction"].value, 10.0);
+        // A curve over direction joins across north.
+        let pts = [[90.0, 0.0], [270.0, 100.0]];
+        assert_eq!(curve(&pts, 0.0, wrap_of("weather.wind_direction")), 50.0);
     }
 
     #[test]

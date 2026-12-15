@@ -1,4 +1,4 @@
-import { curve, wrapOf } from "./signals";
+import { compass, curve, wrapOf } from "./signals";
 import { NumberInput } from "./ui";
 
 /**
@@ -57,12 +57,13 @@ export function CurveEditor({
     const r = Math.round(x * 100) / 100;
     onChange([...points, [r, curve(points, r, wrap)]]);
   };
-  const fmtX = (x: number) => (wrap ? `${String(Math.floor(x)).padStart(2, "0")}:${String(Math.round((x % 1) * 60)).padStart(2, "0")}` : `${+x.toFixed(2)}`);
+  const clock = wrap === 24;
+  const ticks = clock ? [6, 12, 18] : wrap ? [90, 180, 270] : [];
+  const fmtX = (x: number) => (!clock && wrap ? compass(x) : wrap ? `${String(Math.floor(x)).padStart(2, "0")}:${String(Math.round((x % 1) * 60)).padStart(2, "0")}` : `${+x.toFixed(2)}`);
   return (
     <div className="curve">
       <svg width={W} height={H} style={{ display: "block", background: "var(--panel-2, rgba(127,127,127,0.08))", borderRadius: 4 }}>
-        {wrap &&
-          [6, 12, 18].map((h) => <line key={h} x1={px(h)} x2={px(h)} y1={0} y2={H} stroke="currentColor" opacity={0.12} />)}
+        {ticks.map((h) => <line key={h} x1={px(h)} x2={px(h)} y1={0} y2={H} stroke="currentColor" opacity={0.12} />)}
         <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} />
         {points.map((p, i) => (
           <circle key={i} cx={px(p[0])} cy={py(p[1])} r={3} fill="currentColor" />
@@ -72,7 +73,7 @@ export function CurveEditor({
       {order.map(([, i]) => (
         <div key={i} className="row small" style={{ gap: 4, marginTop: 2 }}>
           <span className="muted">at</span>
-          <NumberInput value={points[i][0]} width={56} min={wrap ? 0 : undefined} max={wrap ? 24 : undefined} step={wrap ? 0.25 : undefined} onChange={(x) => set(i, [x, points[i][1]], `cx-${i}`)} />
+          <NumberInput value={points[i][0]} width={56} min={wrap ? 0 : undefined} max={wrap ?? undefined} step={clock ? 0.25 : wrap ? 15 : undefined} onChange={(x) => set(i, [x, points[i][1]], `cx-${i}`)} />
           <span className="muted" style={{ minWidth: 34 }}>{wrap ? fmtX(points[i][0]) : unitIn}</span>
           <span className="muted">→</span>
           <NumberInput value={+(points[i][1] * scale).toFixed(2)} width={64} onChange={(y) => set(i, [points[i][0], y / scale], `cy-${i}`)} />
