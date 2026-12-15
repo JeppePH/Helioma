@@ -364,6 +364,8 @@ export interface SourceStatus {
   ok: boolean;
   error: string | null;
   updated: number | null;
+  /** Where the data came from when not the usual source. */
+  via?: string | null;
 }
 
 export interface SignalsView {

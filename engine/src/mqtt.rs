@@ -107,7 +107,7 @@ pub async fn run_mqtt(shared: Arc<Shared>) {
                             }
                         }
                         connected = true;
-                        set_status(&shared, SourceStatus { enabled: true, ok: true, error: None, updated: Some(chrono::Utc::now().timestamp()) });
+                        set_status(&shared, SourceStatus { enabled: true, ok: true, error: None, updated: Some(chrono::Utc::now().timestamp()), via: None });
                     }
                     Ok(Event::Incoming(Packet::Publish(p))) if use_ha && ha::COMMANDS.contains(&p.topic.as_str()) => {
                         if p.topic == ha::HA_STATUS {
@@ -143,7 +143,7 @@ pub async fn run_mqtt(shared: Arc<Shared>) {
                     Ok(_) => {}
                     Err(e) => {
                         tracing::warn!("MQTT {}:{}: {e}", m.host, m.port);
-                        set_status(&shared, SourceStatus { enabled: true, ok: false, error: Some(e.to_string()), updated: None });
+                        set_status(&shared, SourceStatus { enabled: true, ok: false, error: Some(e.to_string()), updated: None, via: None });
                         failed = true;
                         connected = false;
                     }

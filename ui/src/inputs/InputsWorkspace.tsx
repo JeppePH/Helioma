@@ -156,7 +156,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
             <h3>Weather</h3>
             <label className="switch">
               <input type="checkbox" checked={project.weather ?? false} onChange={(e) => setProject((p) => ({ ...p, weather: e.target.checked }))} />
-              Use the weather at the location (Open-Meteo, every 10 minutes)
+              Use the weather at the location (Open-Meteo, or MET Norway as backup, every 10 minutes)
             </label>
             <div className="small muted" style={{ marginTop: 4 }}>
               {project.site
@@ -465,7 +465,7 @@ function StatusLine({ s, now }: { s?: SourceStatus; now?: number }) {
   return (
     <div className="row small" style={{ marginTop: 6 }}>
       <Dot ok={s.ok} />
-      {s.ok ? `Working${s.updated && now ? `, last data ${age(now - s.updated)}` : ""}` : (s.error ?? "Connecting…")}
+      {s.ok ? `Working${s.via ? ` via ${s.via}` : ""}${s.updated && now ? `, last data ${age(now - s.updated)}` : ""}` : (s.error ?? "Connecting…")}
     </div>
   );
 }
