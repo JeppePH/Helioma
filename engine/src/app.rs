@@ -90,6 +90,11 @@ pub struct Shared {
     pub poll_now: tokio::sync::Notify,
     pub health: Mutex<Option<Health>>,
     pub preview: Mutex<Preview>,
+    /// The scene the frame loop renders right now, with signal links applied. The map's content
+    /// image is drawn from this, so the canvas and the strips always show the same.
+    pub shown: Mutex<Arc<Scene>>,
+    /// Signals as the lights see them (eased; see [`crate::signals::Glide`]).
+    pub smooth: Mutex<crate::signals::Signals>,
     pub schedule: Mutex<crate::schedule::ScheduleStatus>,
     /// Live numbers from weather, the sun and sensors.
     pub signals: watch::Sender<crate::signals::Signals>,
@@ -169,6 +174,8 @@ impl Shared {
             poll_now: tokio::sync::Notify::new(),
             health: Mutex::new(None),
             preview: Mutex::new(Preview::default()),
+            shown: Mutex::new(Arc::new(Scene::default())),
+            smooth: Mutex::new(Default::default()),
             schedule: Mutex::new(Default::default()),
             signals: watch::Sender::new(Default::default()),
             inputs: Mutex::new(Default::default()),
@@ -590,6 +597,8 @@ pub async fn run_output(shared: Arc<Shared>) {
         &project,
         &glide.smooth,
     ));
+    *shared.shown.lock().unwrap() = shown.clone();
+    shared.smooth.lock().unwrap().clone_from(&glide.smooth);
     // Brightness factor from bindings, eased so sensor jumps don't flicker.
     let mut bound_gain = 1.0f32;
     let mut fading: Option<SceneFade> = None;
@@ -618,6 +627,7 @@ pub async fn run_output(shared: Arc<Shared>) {
             let dt = last_glide.elapsed().as_secs_f64().min(1.0);
             last_glide = now;
             gliding = glide.step(&signals_rx.borrow_and_update(), dt);
+            shared.smooth.lock().unwrap().clone_from(&glide.smooth);
             signals_changed = true;
         } else {
             signals_changed = false;
@@ -643,6 +653,7 @@ pub async fn run_output(shared: Arc<Shared>) {
                 // Edits of the scene on the lights apply at once; another scene crossfades in.
                 let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
                 let prev = std::mem::replace(&mut shown, Arc::new(next));
+                *shared.shown.lock().unwrap() = shown.clone();
                 if other_scene {
                     fading = (light.fade > 0.0)
                         .then(|| SceneFade::start(fading.take(), prev, light.fade, now));
