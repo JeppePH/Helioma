@@ -1,5 +1,5 @@
 // Small shared controls.
-import type { ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import type { ColorOrder, Corner, Rgb } from "./types";
 import { COLOR_ORDERS } from "./templates";
 
@@ -78,6 +78,98 @@ export function rgbCss(c: Rgb): string {
   return toHex(c);
 }
 
+/**
+ * How a slider's shown number relates to its value: a format ending in "%" shows value × 100,
+ * so a typed 50 means 0.5. Everything else is typed as the value itself.
+ */
+export function displayScale(format: ((v: number) => string) | undefined, probe: number): number {
+  if (!format) return 1;
+  return /%\s*$/.test(format(probe)) ? 100 : 1;
+}
+
+/** Reads a typed number ("50", "50 %", "1,5", "-3.2°"); null if there is none. */
+export function parseTyped(text: string): number | null {
+  const m = text.replace(",", ".").match(/-?\d*\.?\d+(?:e-?\d+)?/i);
+  if (!m) return null;
+  const v = Number(m[0]);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** A typed value as a slider value: undo the display scale, clamp to the range, whole numbers for whole steps. */
+export function typedValue(typed: number, { min, max, step, scale }: { min: number; max: number; step: number; scale: number }): number {
+  let v = typed / scale;
+  if (step >= 1) v = Math.round(v);
+  else v = +v.toFixed(6);
+  return Math.min(max, Math.max(min, v));
+}
+
+/**
+ * The number beside a slider. Double-click to type an exact value: Enter or clicking away sets it
+ * (clamped to the slider's range), Esc cancels.
+ */
+export function EditableValue({
+  value,
+  onChange,
+  min,
+  max,
+  step,
+  format,
+  className = "small muted",
+  style,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  min: number;
+  max: number;
+  step: number;
+  format?: (v: number) => string;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const scale = displayScale(format, value);
+  const commit = () => {
+    if (text === null) return;
+    const t = parseTyped(text);
+    setText(null);
+    if (t !== null) {
+      const v = typedValue(t, { min, max, step, scale });
+      if (v !== value) onChange(v);
+    }
+  };
+  if (text !== null) {
+    return (
+      <input
+        className={`value-edit ${className.includes("big-value") ? "big-value" : ""}`}
+        autoFocus
+        value={text}
+        style={style}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          else if (e.key === "Escape") {
+            e.stopPropagation();
+            setText(null);
+          }
+        }}
+      />
+    );
+  }
+  const shown = +(value * scale).toFixed(step >= 1 ? 0 : 4);
+  return (
+    <span
+      className={`${className} value-editable`}
+      style={style}
+      title={`Double-click to type a value (${+(min * scale).toFixed(4)} to ${+(max * scale).toFixed(4)})`}
+      onDoubleClick={() => setText(String(shown))}
+    >
+      {format ? format(value) : value.toFixed(2)}
+    </span>
+  );
+}
+
 export function Slider({
   value,
   onChange,
@@ -96,9 +188,7 @@ export function Slider({
   return (
     <div className="row">
       <input type="range" className="grow" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
-      <span className="small muted" style={{ width: 48, textAlign: "right" }}>
-        {format ? format(value) : value.toFixed(2)}
-      </span>
+      <EditableValue value={value} onChange={onChange} min={min} max={max} step={step} format={format} style={{ width: 48, textAlign: "right" }} />
     </div>
   );
 }
