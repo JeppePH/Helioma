@@ -415,7 +415,6 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-.follow { border: 1px solid var(--line); border-left: 3px solid var(--accent-2); border-radius: var(--radius); padding: 8px 10px; margin-bottom: 8px; background: rgba(106,168,255,0.04); }
 .banner.walk { position: absolute; top: 64px; box-shadow: var(--shadow); backdrop-filter: blur(10px); left: 12px; right: 12px; z-index: 3; display: flex; gap: 10px; align-items: center; background: rgba(17, 40, 64, 0.92); border: 1px solid #2f6f9f; border-radius: 12px; }
 
 /* File menu (sessions) */
@@ -432,3 +431,55 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .menu-label { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 6px 10px 2px; }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 0; }
 .menu-note { padding: 6px 10px; line-height: 1.4; }
+
+/* Signal links: a button on every setting that can follow a signal, the picker and the mapping. */
+.param-ctl { position: relative; gap: 6px; }
+.sig-btn { width: 24px; min-height: 24px; height: 24px; padding: 0; flex: none; background: transparent; border-color: transparent; color: #5b616b; }
+.sig-btn:hover:not(:disabled) { color: var(--text-2); background: var(--panel-3); border-color: var(--line-2); }
+.sig-btn.on { color: #0c1a2e; background: var(--accent-2); border-color: var(--accent-2); }
+.sig-btn.on:hover:not(:disabled) { background: #8dbcff; border-color: #8dbcff; color: #0c1a2e; }
+.sig-btn.on.open { box-shadow: 0 0 0 3px var(--accent-2-soft); }
+.sig-btn.on.paused { background: transparent; color: var(--accent-2); border: 1px dashed var(--accent-2); }
+.sig-track { position: relative; height: 16px; }
+.sig-track .bar { position: absolute; left: 0; right: 0; top: 7px; height: 3px; border-radius: 2px; background: #2a2f36; }
+.sig-track .range { position: absolute; top: 5px; height: 7px; border-radius: 4px; background: var(--accent-2-soft); border: 1px solid rgba(106, 168, 255, 0.5); min-width: 4px; }
+.sig-track .live { position: absolute; top: 0; width: 4px; height: 16px; border-radius: 2px; background: var(--accent-2); margin-left: -2px; box-shadow: 0 0 8px var(--accent-2); transition: left 0.4s; }
+.sig-track .base { position: absolute; top: 2px; width: 12px; height: 12px; border-radius: 6px; background: #6b717b; margin-left: -6px; }
+.sig-track.paused .range { opacity: 0.4; }
+.sig-live { color: var(--accent-2); font-variant-numeric: tabular-nums; }
+.sig-badge { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: var(--accent-2); }
+.sig-pop { position: absolute; z-index: 30; right: 0; top: calc(100% + 4px); width: 290px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 8px; text-align: left; }
+.sig-map .sig-pop { left: 0; right: auto; }
+.sig-pop > input { width: 100%; margin-bottom: 4px; }
+.sig-list { max-height: 340px; overflow: auto; }
+.sig-grp { font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 8px 4px 3px; }
+.sig-item { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.sig-item.hl { background: var(--panel-3); }
+.sig-item.cur { box-shadow: inset 2px 0 0 var(--accent-2); }
+.sig-item.stale { color: var(--muted); }
+.sig-ic { color: var(--muted); text-align: center; }
+.sig-v { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sig-foot { border-top: 1px solid var(--line); margin-top: 6px; padding: 6px 6px 0; }
+.sig-dot { width: 6px; height: 6px; border-radius: 3px; display: inline-block; margin-right: 6px; background: var(--ok); vertical-align: middle; }
+.sig-dot.grey { background: #4a4f57; }
+.sig-map { margin: 2px 0 6px; border: 1px solid rgba(106, 168, 255, 0.35); border-radius: 9px; background: rgba(106, 168, 255, 0.05); padding: 10px; }
+.sig-map.paused { border-style: dashed; opacity: 0.85; }
+.sig-chip { min-height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; }
+.sig-graph { display: block; width: 100%; height: auto; margin: 8px 0 4px; user-select: none; touch-action: none; }
+.sig-graph .bg { fill: #0e1013; stroke: var(--line); rx: 5; }
+.sig-graph .grid { stroke: #1d2126; }
+.sig-graph .span { fill: rgba(106, 168, 255, 0.06); }
+.sig-graph .line { fill: none; stroke: var(--accent-2); stroke-width: 2; }
+.sig-graph .now { stroke: var(--accent); stroke-dasharray: 3 3; }
+.sig-graph .now-dot { fill: var(--accent); }
+.sig-graph .end { fill: var(--panel); stroke: var(--accent-2); stroke-width: 2; cursor: grab; }
+.sig-graph .end:hover, .sig-graph .end.drag { fill: var(--accent-2); }
+.sig-graph .lbl { fill: var(--muted); font-size: 10px; }
+.sig-ranges { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto 34px; gap: 5px; align-items: center; font-size: 12px; margin-top: 4px; }
+.sig-ranges > span:first-child, .sig-ranges > span:nth-child(6) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sig-opts { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 8px; align-items: center; font-size: 12px; margin-top: 8px; }
+.sig-opts select { min-height: 24px; font-size: 12px; }
+.sig-actions { gap: 6px; margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.layer:has(.sig-pop) { overflow: visible; }
+.sig-seg { flex-wrap: nowrap; gap: 0; }
+.sig-seg button { padding: 0 5px; font-size: 11.5px; }

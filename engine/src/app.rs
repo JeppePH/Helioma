@@ -578,6 +578,10 @@ pub async fn run_output(shared: Arc<Shared>) {
     // The scene on the lights (with bindings applied), and the one it is fading from.
     // Signals as the lights see them: eased towards each new reading (weather, sensors).
     let mut glide = crate::signals::Glide::default();
+    glide.set_links(crate::signals::glide_links(
+        &project,
+        Some(&light_rx.borrow().scene),
+    ));
     glide.step(&signals_rx.borrow_and_update(), 0.0);
     let mut gliding = false;
     let mut last_glide = Instant::now();
@@ -625,6 +629,15 @@ pub async fn run_output(shared: Arc<Shared>) {
                 project.clone()
             };
             let light = light_rx.borrow_and_update();
+            // Links with their own smoothing time: start new ones at the current value.
+            let links = crate::signals::glide_links(&next_project, Some(&light.scene));
+            let mut sorted = links.clone();
+            sorted.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            sorted.dedup();
+            if sorted != glide.links() {
+                glide.set_links(links);
+                gliding |= glide.step(&signals_rx.borrow(), 0.0);
+            }
             let next = shown_scene(&light, &next_project, &glide.smooth);
             if next != *shown {
                 // Edits of the scene on the lights apply at once; another scene crossfades in.

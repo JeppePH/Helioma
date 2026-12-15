@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, usePoll } from "../api";
 import { uniqueId } from "../library";
-import { CurveEditor } from "../CurveEditor";
-import { age, compass, fresh, KNOWN_SIGNALS, mapBinding, signalLabel, signalNames, startCurve } from "../signals";
+import { LinkPanel, type Param } from "../create/SignalLink";
+import { age, compass, fresh, signalLabel, signalNames } from "../signals";
 import type {
   Binding,
   BindingTarget,
@@ -303,7 +303,6 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
                 <BindingRow
                   key={b.id}
                   b={b}
-                  project={project}
                   names={names}
                   signals={signals}
                   onChange={(nb, key) => setBindings((list) => list.map((x, j) => (j === i ? nb : x)), key ? `${key}-${b.id}` : undefined)}
@@ -566,106 +565,25 @@ function HomeAssistant({ saved, onToggle }: { saved: MqttSettings | null; onTogg
   );
 }
 
+/** One signal steering the master brightness: the same mapping panel as a layer's settings. */
 function BindingRow({
   b,
-  project,
   names,
   signals,
   onChange,
   onRemove,
 }: {
   b: Binding;
-  project: Project;
   names: string[];
   signals: SignalsView | null;
   onChange: (b: Binding, key?: string) => void;
   onRemove: () => void;
 }) {
-  const scenes = project.scenes ?? [];
-  const t = b.target;
-  const scene = t.kind !== "brightness" ? scenes.find((s) => s.id === t.scene) : undefined;
-  const isKelvin = t.kind === "layer_kelvin";
-  // Brightness and opacity are shown in %, Kelvin as is.
-  const k = isKelvin ? 1 : 100;
-  const unitOut = isKelvin ? "K" : "%";
-  const unitIn = KNOWN_SIGNALS.find((s) => s.name === b.signal)?.unit ?? signals?.signals[b.signal]?.unit ?? "";
-  const v = fresh(signals, b.signal);
-  const out = v === null ? null : mapBinding(b, v);
-  const curved = (b.points?.length ?? 0) >= 2;
-  const setTarget = (kind: BindingTarget["kind"]) => {
-    if (kind === "brightness") onChange({ ...b, target: { kind }, out_min: 1, out_max: 0.3 });
-    else {
-      const sc = scenes[0];
-      const layer = (kind === "layer_kelvin" ? sc?.layers.find((l) => l.generator.kind === "kelvin") : sc?.layers[0])?.id ?? "";
-      onChange({
-        ...b,
-        target: { kind, scene: sc?.id ?? "", layer },
-        ...(kind === "layer_kelvin" ? { out_min: 4500, out_max: 2700 } : { out_min: 1, out_max: 0 }),
-      });
-    }
-  };
   return (
-    <div className="binding">
-      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-        <input type="checkbox" checked={b.enabled} onChange={(e) => onChange({ ...b, enabled: e.target.checked })} title="On" />
-        <select value={b.signal} onChange={(e) => onChange({ ...b, signal: e.target.value, points: undefined })}>
-          {!names.includes(b.signal) && <option value={b.signal}>{b.signal}</option>}
-          {names.map((n) => (
-            <option key={n} value={n}>
-              {signalLabel(n)}
-            </option>
-          ))}
-        </select>
-        <span className="muted">steers the master brightness</span>
-        <span className="grow" />
-        <button
-          className="ghost small"
-          title={curved ? "Back to a straight range" : "Use a curve with several points, e.g. dimmer late in the evening"}
-          onClick={() => onChange({ ...b, points: curved ? undefined : startCurve(b, b.signal) })}
-        >
-          {curved ? "Straight" : "Curve"}
-        </button>
-        <button className="ghost small" onClick={onRemove} title="Remove">
-          ✕
-        </button>
-      </div>
-      {curved ? (
-        <div style={{ marginTop: 6 }}>
-          <CurveEditor
-            points={b.points!}
-            signal={b.signal}
-            scale={k}
-            unitIn={unitIn}
-            unitOut={unitOut}
-            now={v}
-            onChange={(points, key) => onChange({ ...b, points }, key)}
-          />
-          <div className={out === null ? "small muted" : "small"}>
-            {out === null ? "no signal: no effect" : `now ${round(v!)} ${unitIn} → ${Math.round(out * k)} ${unitOut}`}
-          </div>
-        </div>
-      ) : (
-        <div className="row small" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-          <span className="muted">At</span>
-          <NumberInput value={b.in_min} width={64} onChange={(x) => onChange({ ...b, in_min: x }, "in_min")} />
-          {unitIn}
-          <span className="muted">→</span>
-          <NumberInput value={Math.round(b.out_min * k)} width={64} onChange={(x) => onChange({ ...b, out_min: x / k }, "out_min")} />
-          {unitOut}
-          <span className="muted" style={{ marginLeft: 10 }}>
-            at
-          </span>
-          <NumberInput value={b.in_max} width={64} onChange={(x) => onChange({ ...b, in_max: x }, "in_max")} />
-          {unitIn}
-          <span className="muted">→</span>
-          <NumberInput value={Math.round(b.out_max * k)} width={64} onChange={(x) => onChange({ ...b, out_max: x / k }, "out_max")} />
-          {unitOut}
-          <span className="grow" />
-          <span className={out === null ? "muted" : ""}>
-            {out === null ? "no signal: no effect" : `now ${round(v!)} ${unitIn} → ${Math.round(out * k)} ${unitOut}`}
-          </span>
-        </div>
-      )}
+    <div style={{ marginBottom: 8, maxWidth: 440 }}>
+      <LinkPanel link={b} param={BRIGHTNESS} names={names} signals={signals} onChange={onChange} onRemove={onRemove} />
     </div>
   );
 }
+
+const BRIGHTNESS: Param = { key: "brightness", label: "Brightness", min: 0, max: 1, scale: 100, unit: "%" };

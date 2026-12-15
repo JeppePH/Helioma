@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
 import { colorAt, PALETTES, stopsCss } from "./generators";
+import { ParamRow } from "./SignalLink";
 
 type OnChange = (g: Generator, key: string) => void;
 
@@ -36,20 +37,22 @@ export function swatch(g: Generator): string {
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const deg = (v: number) => `${Math.round(v)}°`;
 
+/** A setting: label and control. With `param` (the generator field) it gets a signal button. */
 function Row({
   label,
   children,
   hint,
+  param,
 }: {
   label: string;
   children: ReactNode;
   hint?: string;
+  param?: string;
 }) {
   return (
-    <>
-      <label title={hint}>{label}</label>
+    <ParamRow label={label} hint={hint} param={param}>
       {children}
-    </>
+    </ParamRow>
   );
 }
 
@@ -125,7 +128,7 @@ export function GeneratorEditor({
     case "kelvin":
       return (
         <div className="grid2">
-          <Row label="Temperature">
+          <Row param="kelvin" label="Temperature">
             <Slider
               value={g.kelvin}
               min={1800}
@@ -176,7 +179,7 @@ export function GeneratorEditor({
               </Row>
             )}
             {g.space === "stage" && g.shape !== "radial" && (
-              <Row label={g.shape === "angular" ? "Start angle" : "Direction"}>
+              <Row param="angle" label={g.shape === "angular" ? "Start angle" : "Direction"}>
                 <Slider
                   value={g.angle}
                   min={0}
@@ -209,7 +212,7 @@ export function GeneratorEditor({
                 </Row>
               </>
             )}
-            <Row label="Repeats" hint="How many times the colours fit across">
+            <Row param="scale" label="Repeats" hint="How many times the colours fit across">
               <Slider
                 value={g.scale}
                 min={0.1}
@@ -230,7 +233,7 @@ export function GeneratorEditor({
                 onChange={(v) => set({ repeat: v }, "repeat")}
               />
             </Row>
-            <Row label="Shift">
+            <Row param="offset" label="Shift">
               <Slider
                 value={g.offset}
                 min={-1}
@@ -241,7 +244,7 @@ export function GeneratorEditor({
             </Row>
           </Group>
           <Group title="Motion">
-            <Row
+            <Row param="speed"
               label="Speed"
               hint="Repeats per second; negative runs the other way"
             >
@@ -275,7 +278,7 @@ export function GeneratorEditor({
             </div>
           </Group>
           <Group title="Noise">
-            <Row label="Size" hint="How many features fit across (frequency)">
+            <Row param="scale" label="Size" hint="How many features fit across (frequency)">
               <Slider
                 value={g.scale}
                 min={0.2}
@@ -287,7 +290,7 @@ export function GeneratorEditor({
                 }
               />
             </Row>
-            <Row
+            <Row param="contrast"
               label="Amplitude"
               hint="How far the noise swings: 0 is one flat colour"
             >
@@ -300,7 +303,7 @@ export function GeneratorEditor({
                 format={(v) => (v === 0 ? "flat" : `${v.toFixed(2)}×`)}
               />
             </Row>
-            <Row
+            <Row param="balance"
               label="Offset"
               hint="Shifts every value toward the low or the high colours"
             >
@@ -330,7 +333,7 @@ export function GeneratorEditor({
                 format={(v) => `${v}`}
               />
             </Row>
-            <Row
+            <Row param="roughness"
               label="Harmonic gain"
               hint="Persistence: how strong each finer layer is"
             >
@@ -342,7 +345,7 @@ export function GeneratorEditor({
                 format={pct}
               />
             </Row>
-            <Row
+            <Row param="lacunarity"
               label="Harmonic spread"
               hint="Lacunarity: size step between layers"
             >
@@ -357,7 +360,7 @@ export function GeneratorEditor({
             </Row>
           </Group>
           <Group title="Motion">
-            <Row label="Change" hint="How fast the pattern changes shape">
+            <Row param="evolve" label="Change" hint="How fast the pattern changes shape">
               <Slider
                 value={g.evolve}
                 min={0}
@@ -367,7 +370,7 @@ export function GeneratorEditor({
                 format={(v) => (v === 0 ? "frozen" : v.toFixed(2))}
               />
             </Row>
-            <Row label="Drift">
+            <Row param="drift_speed" label="Drift">
               <Slider
                 value={g.drift_speed}
                 min={0}
@@ -394,7 +397,7 @@ export function GeneratorEditor({
           {more && (
             <>
               <Group title="Shape">
-                <Row
+                <Row param="sharpness"
                   label="Sharpness"
                   hint="Soft gradients or crisp edges between low and high"
                 >
@@ -406,7 +409,7 @@ export function GeneratorEditor({
                     format={(v) => (v === 0 ? "soft" : pct(v))}
                   />
                 </Row>
-                <Row
+                <Row param="exponent"
                   label="Exponent"
                   hint="Above 1: sparse bright peaks; below 1: sparse dark gaps"
                 >
@@ -432,7 +435,7 @@ export function GeneratorEditor({
                 </Row>
                 {space(g.space)}
                 {g.space === "stage" && (
-                  <Row
+                  <Row param="stretch"
                     label="Stretch"
                     hint="Above 1: wide features; below 1: tall features"
                   >
@@ -471,7 +474,7 @@ export function GeneratorEditor({
               </Group>
               {g.space === "stage" && (
                 <Group title="Fade">
-                  <Row
+                  <Row param="fade"
                     label="Fade out"
                     hint="Darken toward one side, like flames fading upward"
                   >
@@ -515,7 +518,7 @@ export function GeneratorEditor({
             </Row>
           </Group>
           <Group title="Segments">
-            <Row label="Count">
+            <Row param="count" label="Count">
               <Slider
                 value={g.count}
                 min={1}
@@ -525,7 +528,7 @@ export function GeneratorEditor({
                 format={(v) => `${v}`}
               />
             </Row>
-            <Row label="Length">
+            <Row param="width" label="Length">
               <Slider
                 value={g.width}
                 min={0.01}
@@ -534,7 +537,7 @@ export function GeneratorEditor({
                 format={pct}
               />
             </Row>
-            <Row label="Tail" hint="0: hard block; 100%: fades out behind">
+            <Row param="softness" label="Tail" hint="0: hard block; 100%: fades out behind">
               <Slider
                 value={g.softness}
                 min={0}
@@ -545,7 +548,7 @@ export function GeneratorEditor({
             </Row>
           </Group>
           <Group title="Motion">
-            <Row label="Speed" hint="Laps per second">
+            <Row param="speed" label="Speed" hint="Laps per second">
               <Slider
                 value={g.speed}
                 min={-2}
@@ -586,7 +589,7 @@ export function GeneratorEditor({
             </Row>
           </Group>
           <Group title="Flashes">
-            <Row label="Density">
+            <Row param="density" label="Density">
               <Slider
                 value={g.density}
                 min={0}
@@ -595,7 +598,7 @@ export function GeneratorEditor({
                 format={pct}
               />
             </Row>
-            <Row label="Rate">
+            <Row param="speed" label="Rate">
               <Slider
                 value={g.speed}
                 min={0.05}
@@ -605,7 +608,7 @@ export function GeneratorEditor({
                 format={(v) => `${v.toFixed(2)}/s`}
               />
             </Row>
-            <Row label="Length" hint="How long each flash glows">
+            <Row param="decay" label="Length" hint="How long each flash glows">
               <Slider
                 value={g.decay}
                 min={0.05}

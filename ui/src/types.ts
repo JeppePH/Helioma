@@ -248,7 +248,17 @@ export interface Follow {
   out_max: number;
   /** A curve instead of the straight range: [signal value, output] points (two or more). */
   points?: [number, number][];
+  /** False: paused, the setting keeps its own value. Absent: on. */
+  enabled?: boolean;
+  /** How the range maps: straight, eased at the ends, or in steps. Absent: linear. */
+  shape?: LinkShape;
+  /** Levels for the "steps" shape (2–10, default 3). */
+  steps?: number;
+  /** Smoothing in seconds: absent follows the signal's own glide (weather 2 min, sensors 4 s), 0 is raw. */
+  glide?: number;
 }
+
+export type LinkShape = "linear" | "smooth" | "steps";
 
 export interface Area {
   x: number;
@@ -386,6 +396,12 @@ export interface Binding {
   out_max: number;
   /** A curve instead of the straight range: [signal value, output] points (two or more). */
   points?: [number, number][];
+  /** How the range maps: straight, eased at the ends, or in steps. Absent: linear. */
+  shape?: LinkShape;
+  /** Levels for the "steps" shape (2–10, default 3). */
+  steps?: number;
+  /** Smoothing in seconds: absent follows the signal's own glide (weather 2 min, sensors 4 s), 0 is raw. */
+  glide?: number;
 }
 
 export interface Instead {
