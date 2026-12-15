@@ -368,6 +368,8 @@ export interface SourceStatus {
 
 export interface SignalsView {
   signals: Record<string, Signal>;
+  /** The values the lights use: eased, plus "name~ms" copies for links with their own smoothing. */
+  smooth?: Record<string, Signal>;
   inputs: { weather: SourceStatus; mqtt: SourceStatus };
   now: number;
 }

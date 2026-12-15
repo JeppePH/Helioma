@@ -580,8 +580,10 @@ async fn preview(State(s): S) -> Response {
 
 #[derive(Deserialize)]
 struct ContentRequest {
-    /// The scene to draw (the UI's draft); the scene on the lights when left out.
-    scene: Option<crate::render::Scene>,
+    /// Ignored: the image always shows the scene on the lights (older UIs sent their draft).
+    #[serde(default)]
+    #[allow(dead_code)]
+    scene: Option<serde_json::Value>,
     #[serde(default = "default_cols")]
     cols: u32,
 }
@@ -590,9 +592,10 @@ fn default_cols() -> u32 {
     160
 }
 
-/// An image of the stage content, drawn under the LEDs on the map.
+/// An image of the stage content, drawn under the LEDs on the map: the very scene the frame loop
+/// renders (signal links applied), so the canvas never differs from the strips.
 async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
-    let scene = req.scene.unwrap_or_else(|| s.light.borrow().scene.clone());
+    let scene = s.shown.lock().unwrap().clone();
     let stage = {
         let p = s.project.borrow();
         (p.stage.width, p.stage.height)
@@ -613,6 +616,8 @@ async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
 #[derive(Serialize)]
 struct SignalsView {
     signals: crate::signals::Signals,
+    /// The values the lights use: eased, plus `name~ms` copies for links with their own smoothing.
+    smooth: crate::signals::Signals,
     inputs: crate::weather::InputsStatus,
     now: i64,
 }
@@ -620,6 +625,7 @@ struct SignalsView {
 async fn signals(State(s): S) -> Response {
     Json(SignalsView {
         signals: s.signals.borrow().clone(),
+        smooth: s.smooth.lock().unwrap().clone(),
         inputs: s.inputs.lock().unwrap().clone(),
         now: chrono::Utc::now().timestamp(),
     })

@@ -77,10 +77,15 @@ export function parseContent(buf: ArrayBuffer): ContentImage | null {
   return rgb.length === cols * rows * 3 ? { cols, rows, rgb } : null;
 }
 
-/** Poll the content image for `scene` (the draft) about 8 times a second while `enabled`. */
+/**
+ * Poll the content image about 8 times a second while `enabled`. The engine draws the scene its
+ * frame loop renders (signal links applied), so the canvas shows exactly what the strips get;
+ * `scene` (the draft) only makes it fetch again at once after an edit.
+ */
 export function useContent(scene: unknown, enabled: boolean): ContentImage | null {
   const [img, setImg] = useState<ContentImage | null>(null);
-  const body = enabled ? JSON.stringify({ scene, cols: 200 }) : "";
+  const body = enabled ? JSON.stringify({ cols: 200 }) : "";
+  const changed = enabled ? JSON.stringify(scene) : "";
   useEffect(() => {
     if (!enabled) {
       setImg(null);
@@ -102,7 +107,7 @@ export function useContent(scene: unknown, enabled: boolean): ContentImage | nul
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [body, enabled]);
+  }, [body, changed, enabled]);
   return img;
 }
 

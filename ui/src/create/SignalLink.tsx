@@ -4,7 +4,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { CurveEditor } from "../CurveEditor";
 import { Icon } from "../icons";
-import { defaultInRange, formatSignal, KNOWN_SIGNALS, fresh, mapBinding, signalGroup, signalLabel, signalUnit, startCurve, wrapOf } from "../signals";
+import { defaultInRange, formatSignal, KNOWN_SIGNALS, lightsValue, fresh, mapBinding, signalGroup, signalLabel, signalUnit, startCurve, wrapOf } from "../signals";
 import type { Follow, Generator, Layer, LinkShape, SignalsView } from "../types";
 import { NumberInput } from "../ui";
 
@@ -114,7 +114,7 @@ export function newLink(signal: string, p: Param, now: number, signals: SignalsV
 
 /** "Follows Wind speed, now 18 km/h → 1.02" */
 function linkTitle(l: Link, p: Param, signals: SignalsView | null): string {
-  const v = fresh(signals, l.signal);
+  const v = lightsValue(signals, l.signal, l.glide);
   const paused = l.enabled === false ? " (paused)" : "";
   if (v === null) return `Follows ${signalLabel(l.signal)}${paused}: no value yet, so the slider's own value is used`;
   return `Follows ${signalLabel(l.signal)}${paused}, now ${formatSignal(l.signal, v, signalUnit(signals, l.signal))} → ${formatParam(p, mapBinding(l, v))}`;
@@ -243,7 +243,7 @@ export function SignalPicker({
 
 /** The slider of a linked setting: the range the signal moves it in, and where it is now. */
 export function LinkedTrack({ link, param, base, signals, onClick }: { link: Link; param: Param; base: number; signals: SignalsView | null; onClick: () => void }) {
-  const v = fresh(signals, link.signal);
+  const v = lightsValue(signals, link.signal, link.glide);
   const paused = link.enabled === false;
   const out = v === null || paused ? null : mapBinding(link, v);
   const pos = (x: number) => `${Math.min(100, Math.max(0, ((x - param.min) / (param.max - param.min)) * 100))}%`;
@@ -415,7 +415,8 @@ export function LinkPanel<L extends Link>({
 }) {
   const [picking, setPicking] = useState(false);
   const set = (c: Partial<Link>, key?: string) => onChange({ ...link, ...c }, key);
-  const v = fresh(signals, link.signal);
+  // The value the lights use (eased), so "Now" matches the strips exactly.
+  const v = lightsValue(signals, link.signal, link.glide);
   const unitIn = signalUnit(signals, link.signal);
   const sc = param.scale ?? 1;
   const curved = (link.points?.length ?? 0) >= 2;
@@ -598,7 +599,12 @@ export function ParamRow({ label, hint, param, children }: { label: string; hint
     <>
       <label title={hint}>{label}</label>
       <div className="row param-ctl">
-        {f ? <LinkedTrack link={f} param={p} base={base} signals={ctx.signals} onClick={toggle} /> : <div className="grow">{children}</div>}
+        {f && f.enabled !== false ? (
+          <LinkedTrack link={f} param={p} base={base} signals={ctx.signals} onClick={toggle} />
+        ) : (
+          // Not linked, or paused: the setting's own slider, set by hand.
+          <div className="grow">{children}</div>
+        )}
         <SignalButton
           linked={!!f}
           open={isOpen}
@@ -626,7 +632,7 @@ export function ParamRow({ label, hint, param, children }: { label: string; hint
             param={p}
             names={ctx.names}
             signals={ctx.signals}
-            fallback={children}
+            fallback={f.enabled === false ? undefined : children}
             onChange={(nf, key) =>
               ctx.setFollow(
                 list.map((x, j) => (j === i ? nf : x)),

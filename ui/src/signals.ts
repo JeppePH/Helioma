@@ -51,6 +51,19 @@ export function fresh(view: SignalsView | null, name: string): number | null {
   return s.value;
 }
 
+/**
+ * A link's signal value as the lights use it: the engine's eased value (the link's own smoothing
+ * when it has one), else the latest reading. Same lookup as Binding::output in the engine.
+ */
+export function lightsValue(view: SignalsView | null, signal: string, glide?: number): number | null {
+  const pick = (name: string) => {
+    const s = view?.smooth?.[name];
+    return s && view && view.now - s.updated <= STALE_AFTER_S && Number.isFinite(s.value) ? s.value : null;
+  };
+  const own = glide === undefined ? null : pick(`${signal}~${Math.round(Math.max(0, glide) * 1000)}`);
+  return own ?? pick(signal) ?? fresh(view, signal);
+}
+
 /** Signals that go round in a circle, with their period (same as wrap_of in the engine). */
 export function wrapOf(signal: string): number | null {
   if (signal === "time.hour") return 24;
