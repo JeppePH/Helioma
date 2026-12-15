@@ -274,8 +274,8 @@ export function GeneratorEditor({
               />
             </div>
           </Group>
-          <Group title="Pattern">
-            <Row label="Size" hint="How many features fit across">
+          <Group title="Noise">
+            <Row label="Size" hint="How many features fit across (frequency)">
               <Slider
                 value={g.scale}
                 min={0.2}
@@ -285,6 +285,74 @@ export function GeneratorEditor({
                 format={(v) =>
                   v < 2 ? "huge" : v < 5 ? "large" : v < 12 ? "medium" : "fine"
                 }
+              />
+            </Row>
+            <Row
+              label="Amplitude"
+              hint="How far the noise swings: 0 is one flat colour"
+            >
+              <Slider
+                value={g.contrast}
+                min={0}
+                max={4}
+                step={0.05}
+                onChange={(v) => set({ contrast: v }, "contrast")}
+                format={(v) => (v === 0 ? "flat" : `${v.toFixed(2)}×`)}
+              />
+            </Row>
+            <Row
+              label="Offset"
+              hint="Shifts every value toward the low or the high colours"
+            >
+              <Slider
+                value={g.balance}
+                min={-1}
+                max={1}
+                onChange={(v) => set({ balance: v }, "balance")}
+                format={(v) =>
+                  v === 0
+                    ? "even"
+                    : v < 0
+                      ? `${Math.round(-v * 100)}% low`
+                      : `${Math.round(v * 100)}% high`
+                }
+              />
+            </Row>
+          </Group>
+          <Group title="Harmonics">
+            <Row label="Harmonics" hint="Octaves: layers of finer noise">
+              <Slider
+                value={g.detail}
+                min={1}
+                max={8}
+                step={1}
+                onChange={(v) => set({ detail: v }, "detail")}
+                format={(v) => `${v}`}
+              />
+            </Row>
+            <Row
+              label="Harmonic gain"
+              hint="Persistence: how strong each finer layer is"
+            >
+              <Slider
+                value={g.roughness}
+                min={0}
+                max={1}
+                onChange={(v) => set({ roughness: v }, "rough")}
+                format={pct}
+              />
+            </Row>
+            <Row
+              label="Harmonic spread"
+              hint="Lacunarity: size step between layers"
+            >
+              <Slider
+                value={g.lacunarity}
+                min={1.2}
+                max={4}
+                step={0.05}
+                onChange={(v) => set({ lacunarity: v }, "lac")}
+                format={(v) => `${v.toFixed(2)}×`}
               />
             </Row>
           </Group>
@@ -325,37 +393,32 @@ export function GeneratorEditor({
           </div>
           {more && (
             <>
-              <Group title="Colour mix">
-                <Row label="Contrast">
+              <Group title="Shape">
+                <Row
+                  label="Sharpness"
+                  hint="Soft gradients or crisp edges between low and high"
+                >
                   <Slider
-                    value={g.contrast}
+                    value={g.sharpness}
                     min={0}
-                    max={4}
-                    step={0.05}
-                    onChange={(v) => set({ contrast: v }, "contrast")}
-                    format={(v) => v.toFixed(2)}
+                    max={1}
+                    onChange={(v) => set({ sharpness: v }, "sharp")}
+                    format={(v) => (v === 0 ? "soft" : pct(v))}
                   />
                 </Row>
                 <Row
-                  label="Balance"
-                  hint="More of the left or the right colours"
+                  label="Exponent"
+                  hint="Above 1: sparse bright peaks; below 1: sparse dark gaps"
                 >
                   <Slider
-                    value={g.balance}
-                    min={-1}
-                    max={1}
-                    onChange={(v) => set({ balance: v }, "balance")}
-                    format={(v) =>
-                      v === 0
-                        ? "even"
-                        : v < 0
-                          ? `${Math.round(-v * 100)}% low`
-                          : `${Math.round(v * 100)}% high`
-                    }
+                    value={g.exponent}
+                    min={0.2}
+                    max={5}
+                    step={0.05}
+                    onChange={(v) => set({ exponent: v }, "exp")}
+                    format={(v) => v.toFixed(2)}
                   />
                 </Row>
-              </Group>
-              <Group title="Pattern detail">
                 <Row label="Style">
                   <Choice<NoiseStyle>
                     value={g.style}
@@ -368,38 +431,6 @@ export function GeneratorEditor({
                   />
                 </Row>
                 {space(g.space)}
-                <Row label="Detail" hint="Octaves: layers of finer noise">
-                  <Slider
-                    value={g.detail}
-                    min={1}
-                    max={8}
-                    step={1}
-                    onChange={(v) => set({ detail: v }, "detail")}
-                    format={(v) => `${v}`}
-                  />
-                </Row>
-                <Row label="Roughness" hint="How strong the finer layers are">
-                  <Slider
-                    value={g.roughness}
-                    min={0}
-                    max={1}
-                    onChange={(v) => set({ roughness: v }, "rough")}
-                    format={pct}
-                  />
-                </Row>
-                <Row
-                  label="Detail step"
-                  hint="Size step between layers (lacunarity)"
-                >
-                  <Slider
-                    value={g.lacunarity}
-                    min={1.2}
-                    max={4}
-                    step={0.05}
-                    onChange={(v) => set({ lacunarity: v }, "lac")}
-                    format={(v) => `${v.toFixed(2)}×`}
-                  />
-                </Row>
                 {g.space === "stage" && (
                   <Row
                     label="Stretch"
@@ -415,7 +446,7 @@ export function GeneratorEditor({
                     />
                   </Row>
                 )}
-                <Row label="Variation">
+                <Row label="Seed" hint="Another number gives another pattern">
                   <div className="row">
                     <NumberInput
                       value={g.seed}

@@ -132,9 +132,16 @@ pub struct Noise {
     pub drift_speed: f32,
     /// Above 1: features stretched sideways; below 1: stretched up and down.
     pub stretch: f32,
+    /// Amplitude: how far the noise swings around its level. 0 gives one flat colour.
     pub contrast: f32,
-    /// -1..1: more of the low or the high colours.
+    /// Offset, -1..1: shifts every value toward the low or the high colours.
     pub balance: f32,
+    /// Exponent applied to the 0..1 value: above 1 the low colours spread and the highs become
+    /// sparse peaks; below 1 the opposite.
+    pub exponent: f32,
+    /// 0..1: 0 keeps soft gradients, 1 gives near-hard edges between low and high. Unlike
+    /// amplitude it never pushes values past the ends of the palette.
+    pub sharpness: f32,
     /// Darken toward one side, 0..1 (flames fade upward).
     pub fade: f32,
     /// Side to darken toward, degrees (270 = top).
@@ -168,6 +175,8 @@ impl Default for Noise {
             stretch: 1.0,
             contrast: 1.0,
             balance: 0.0,
+            exponent: 1.0,
+            sharpness: 0.0,
             fade: 0.0,
             fade_angle: 270.0,
             seed: 0,
@@ -541,7 +550,15 @@ impl Noise {
             let g = along(p, self.fade_angle, Space::Stage);
             v -= self.fade.clamp(0.0, 1.0) * g * 1.2;
         }
-        v.clamp(0.0, 1.0)
+        let mut v = v.clamp(0.0, 1.0);
+        if self.sharpness > 0.0 {
+            v = gain(v, 0.5 + self.sharpness.clamp(0.0, 1.0) * 0.49);
+        }
+        let e = self.exponent.clamp(0.1, 10.0);
+        if e != 1.0 {
+            v = v.powf(e);
+        }
+        v
     }
 
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
@@ -606,6 +623,17 @@ fn lerp(a: Rgb, b: Rgb, k: f32) -> Rgb {
         a[1] + (b[1] - a[1]) * k,
         a[2] + (b[2] - a[2]) * k,
     ]
+}
+
+/// Perlin's gain: an S-curve through (0,0), (0.5,0.5) and (1,1); `g` 0.5 is no change, toward 1
+/// it steepens the middle.
+fn gain(x: f32, g: f32) -> f32 {
+    let bias = |x: f32, b: f32| x.powf(b.ln() / 0.5f32.ln());
+    if x < 0.5 {
+        bias(2.0 * x, 1.0 - g) / 2.0
+    } else {
+        1.0 - bias(2.0 - 2.0 * x, 1.0 - g) / 2.0
+    }
 }
 
 fn fade5(x: f32) -> f32 {
@@ -834,6 +862,53 @@ mod tests {
             ..n
         };
         assert!(f.value(&px(0.5, 0.0, 0.0), 0.0) < f.value(&px(0.5, 1.0, 0.0), 0.0));
+    }
+
+    #[test]
+    fn amplitude_sharpness_and_exponent() {
+        let n = Noise::default();
+        let at = |g: &Noise, i: usize| {
+            g.value(
+                &px((i % 20) as f32 / 20.0, (i / 20) as f32 / 20.0, 0.0),
+                0.0,
+            )
+        };
+        // Zero amplitude: one flat level, moved by the offset.
+        let flat = Noise {
+            contrast: 0.0,
+            balance: 0.4,
+            ..n.clone()
+        };
+        assert!((0..400).all(|i| (at(&flat, i) - 0.7).abs() < 1e-5));
+        // Sharpness pushes values away from the middle but keeps them in range and in order.
+        let sharp = Noise {
+            sharpness: 1.0,
+            ..n.clone()
+        };
+        let mid = |g: &Noise| (0..400).filter(|&i| (0.3..0.7).contains(&at(g, i))).count();
+        assert!(mid(&sharp) < mid(&n) / 2, "{} vs {}", mid(&sharp), mid(&n));
+        for i in 0..400 {
+            let (a, b) = (at(&n, i), at(&sharp, i));
+            assert!((0.0..=1.0).contains(&b));
+            assert_eq!(a < 0.5, b < 0.5);
+        }
+        // Exponent above 1 lowers the average, below 1 raises it.
+        let mean = |g: &Noise| (0..400).map(|i| at(g, i)).sum::<f32>() / 400.0;
+        assert!(
+            mean(&Noise {
+                exponent: 2.0,
+                ..n.clone()
+            }) < mean(&n) - 0.1
+        );
+        assert!(
+            mean(&Noise {
+                exponent: 0.5,
+                ..n.clone()
+            }) > mean(&n) + 0.1
+        );
+        // Older files without the new fields load with both off.
+        let old: Noise = serde_json::from_str(r#"{"scale": 4.0}"#).unwrap();
+        assert_eq!((old.exponent, old.sharpness), (1.0, 0.0));
     }
 
     #[test]

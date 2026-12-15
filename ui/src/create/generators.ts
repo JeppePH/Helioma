@@ -42,6 +42,8 @@ export const NOISE: NoiseParams = {
   stretch: 1,
   contrast: 1,
   balance: 0,
+  exponent: 1,
+  sharpness: 0,
   fade: 0,
   fade_angle: 270,
   seed: 0,
