@@ -9,6 +9,7 @@ import { MapWorkspace } from "./map/MapWorkspace";
 import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
+import { useSimulation } from "./sim/useSimulation";
 import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
@@ -47,6 +48,8 @@ export function App() {
   const health = usePoll<Health>("/api/health", 1000);
   const session = useSession();
   useSessionTitle(session.data);
+  // The day simulator: shown on the canvas in Scenes and Live (Scenes: the scene being edited through the day).
+  const sim = useSimulation(ws === "create" || ws === "live", ws === "create", schedule.data?.now);
   // Bumped when another session is opened, so every workspace starts fresh.
   const [generation, setGeneration] = useState(0);
 
@@ -311,6 +314,7 @@ export function App() {
             lightsScene={lightsScene}
             onLight={setLightNow}
             signals={signals.data}
+            sim={sim}
           />
         )}
         {saved && light && ws === "schedule" && (
@@ -323,6 +327,10 @@ export function App() {
             onLight={setLightNow}
             dirty={projectDirty}
             signals={signals.data}
+            onSimulate={(mode) => {
+              sim.start(mode);
+              setWs("live");
+            }}
           />
         )}
         {saved && light && (ws === "inputs" || ws === "system") && (
@@ -355,6 +363,8 @@ export function App() {
             onLight={setLightNow}
             health={h}
             schedule={schedule.data}
+            sim={sim}
+            signals={signals.data}
           />
         )}
         {showHealth && (

@@ -11,6 +11,8 @@ import { LayerLinksProvider, orphanFollows, ParamRow } from "./SignalLink";
 import { GeneratorEditor, swatch } from "./GeneratorEditor";
 import { GENERATORS, labelOf, PRESETS } from "./generators";
 import { LOOKS } from "./looks";
+import { SimStage } from "../sim/SimulateBar";
+import type { Simulation } from "../sim/useSimulation";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -26,11 +28,18 @@ interface Props {
   lightsScene?: Scene;
   onLight: (patch: Partial<LightState>) => void;
   signals: SignalsView | null;
+  sim: Simulation;
 }
 
 /** The scene library: pick a scene to edit, make new ones, show one on the lights. */
 export function CreateWorkspace(props: Props) {
   const { project, setProject, editing, setEditing, light, savedProject, onLight } = props;
+  // The canvas with the day simulator: the scene open here, through the day and the weather.
+  const stage = (canvas: ReactNode) => (
+    <SimStage sim={props.sim} project={savedProject} light={light} signals={props.signals} noMode>
+      {canvas}
+    </SimStage>
+  );
   const scenes = project.scenes ?? [];
   const cur = scenes.find((s) => s.id === editing) ?? null;
   const [menu, setMenu] = useState(false);
@@ -136,7 +145,7 @@ export function CreateWorkspace(props: Props) {
           </div>
         </aside>
         <div className="center">
-          <MapCanvas project={savedProject} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />
+          {stage(<MapCanvas project={savedProject} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />)}
         </div>
       </div>
     );
@@ -160,6 +169,7 @@ export function CreateWorkspace(props: Props) {
         )
       }
       signals={props.signals}
+      stage={stage}
     />
   );
 }
@@ -173,12 +183,13 @@ interface EditorProps {
   scene: Scene;
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
   signals: SignalsView | null;
+  stage: (canvas: ReactNode) => ReactNode;
 }
 
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals }: EditorProps) {
+function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage }: EditorProps) {
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Shown top-down like an image editor: last layer on top.
@@ -354,19 +365,21 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             The scene you open here is on the lights. Edits show at once and save on their own; Ctrl+Z undoes.
           </span>
         </div>
-        <MapCanvas
-          project={mapProject}
-          selected={null}
-          look="show"
-          floorplan={plan}
-          contentScene={lightsScene}
-          layerEdit={{
-            layers: scene.layers.filter((l) => l.enabled),
-            selected: open,
-            onSelect: setOpen,
-            onArea: (id, area, key) => update(id, { area }, key),
-          }}
-        />
+        {stage(
+  <MapCanvas
+            project={mapProject}
+            selected={null}
+            look="show"
+            floorplan={plan}
+            contentScene={lightsScene}
+            layerEdit={{
+              layers: scene.layers.filter((l) => l.enabled),
+              selected: open,
+              onSelect: setOpen,
+              onArea: (id, area, key) => update(id, { area }, key),
+            }}
+          />,
+        )}
       </div>
     </div>
   );
