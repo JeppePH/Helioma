@@ -35,7 +35,9 @@ installer; installs for the current user, no admin rights). After installing:
   `engine.console.log` only holds a crash's last words.
 - Tray menu: Open Helioma, engine status (fps, pixels), Restart engine, Start at login, **Close Helioma (lights
   keep running)**, and **Stop engine and close**.
-- After a restart of the PC, start Helioma again (or tick **Start at login**). The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.
+- After a restart of the PC, start Helioma again (or tick **Start at login**). For lights that come back by
+  themselves after a power cut, Windows must also sign in by itself (Sysinternals **Autologon**) and the PC's BIOS must
+  power on after power loss; **System > After a power cut** checks the first two. The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.
 
 ## Develop on Windows (one command)
 
