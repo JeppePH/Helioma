@@ -340,3 +340,61 @@ async fn simulator_draws_the_preview_and_hands_it_back() {
     sim::stop(&shared);
     assert!(!shared.sim_on.load(std::sync::atomic::Ordering::Relaxed));
 }
+
+#[test]
+fn day_at_a_glance_has_each_zone_through_the_day() {
+    let tz: chrono_tz::Tz = "Europe/Copenhagen".parse().unwrap();
+    let mut p = project();
+    p.zones = vec![helioma_engine::model::Zone {
+        id: "living".into(),
+        name: "Living".into(),
+        color: "#ffaa00".into(),
+    }];
+    let mut second = p.fixtures[0].clone();
+    second.id = "s2".into();
+    second.patch.output = 2;
+    p.fixtures[0].zone = Some("living".into());
+    p.fixtures.push(second);
+    let light = helioma_engine::state::LightState {
+        mode: Some("home".into()),
+        ..Default::default()
+    };
+    let req = sim::GlanceRequest {
+        date: "2026-06-21".into(),
+        ..Default::default()
+    };
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 6, 21).unwrap();
+    let g = sim::glance(&p, &light, &Signals::new(), &req, date, &tz);
+    assert_eq!(g.step_minutes, 5);
+    let names: Vec<&str> = g.rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, vec!["Living", "No zone"]);
+    let at = |row: &sim::GlanceRow, minute: usize| {
+        let i = minute / 5 * 6;
+        let hex = &row.colors[i..i + 6];
+        [0, 2, 4].map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap())
+    };
+    for row in &g.rows {
+        assert_eq!(row.colors.len(), 288 * 6);
+        // 23:30 is the night scene (dim red-orange); 12:00 the day scene (white-ish, brighter).
+        let night = at(row, 23 * 60 + 30);
+        let noon = at(row, 12 * 60);
+        assert!(night[0] > night[2] && night[0] < 60, "{night:?}");
+        assert!(noon[2] > 60 && noon[0] > 3 * night[0], "{noon:?}");
+    }
+    // The same moment through the simulator gives the same scene colour.
+    let (view, l) = sim::evaluate(
+        &p,
+        &light,
+        &Signals::new(),
+        &SimRequest::default(),
+        sim::parse_at("2026-06-21T23:30").unwrap(),
+        &tz,
+    );
+    assert_eq!(view.scene.as_deref(), Some("night"));
+    let c = p.scene("night").unwrap().scene.layers[0].generator.clone();
+    let helioma_engine::generators::Generator::Solid { color } = c else {
+        panic!()
+    };
+    let expect = helioma_engine::render::to_u8(color[0] * brightness_curve(l.brightness));
+    assert_eq!(at(&g.rows[0], 23 * 60 + 30)[0], expect);
+}

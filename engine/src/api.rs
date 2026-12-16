@@ -35,6 +35,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
             get(get_simulate).put(put_simulate).delete(delete_simulate),
         )
         .route("/api/simulate/timeline", get(simulate_timeline))
+        .route("/api/simulate/glance", post(simulate_glance))
         .route("/api/geo/search", get(geo_search))
         .route("/api/geo/here", get(geo_here))
         .route("/api/signals", get(signals))
@@ -751,6 +752,28 @@ struct TimelineQuery {
     date: Option<String>,
     /// Mode to show; default: the simulated mode, else the one the lights run.
     mode: Option<String>,
+}
+
+/// Each zone's colour through one day, for the simulator's day at a glance.
+async fn simulate_glance(State(s): S, Json(req): Json<crate::sim::GlanceRequest>) -> Response {
+    let Ok(date) = chrono::NaiveDate::parse_from_str(&req.date, "%Y-%m-%d") else {
+        return err(
+            StatusCode::BAD_REQUEST,
+            format!("'{}' is not a date", req.date),
+        );
+    };
+    let project = s.project.borrow().clone();
+    let light = s.light.borrow().clone();
+    let real = s.signals.borrow().clone();
+    let g = tokio::task::spawn_blocking(move || match crate::schedule::site_tz(&project) {
+        Some(tz) => crate::sim::glance(&project, &light, &real, &req, date, &tz),
+        None => crate::sim::glance(&project, &light, &real, &req, date, &chrono::Local),
+    })
+    .await;
+    match g {
+        Ok(g) => Json(g).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 /// Sun times and slot bands of one day, for the simulator's scrubber.

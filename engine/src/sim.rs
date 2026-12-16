@@ -290,6 +290,115 @@ pub fn timeline<Tz: TimeZone>(
     }
 }
 
+/// Steps in the day at a glance: every 5 minutes.
+pub const GLANCE_STEP_MIN: u32 = 5;
+/// Pixels sampled per zone for the day at a glance.
+const GLANCE_SAMPLES: usize = 20;
+
+/// What to draw in the day at a glance: a date, and the mode and weather of the simulation.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct GlanceRequest {
+    /// "2026-06-21"
+    pub date: String,
+    #[serde(default, with = "crate::state::double_option")]
+    pub mode: Option<Option<String>>,
+    #[serde(default)]
+    pub signals: BTreeMap<String, f64>,
+}
+
+/// One zone's colour through the day.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GlanceRow {
+    /// Zone id; None for strips in no zone.
+    pub zone: Option<String>,
+    pub name: String,
+    /// `rrggbb` per step, as the lights would show it (brightness included).
+    pub colors: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Glance {
+    pub date: String,
+    pub step_minutes: u32,
+    pub rows: Vec<GlanceRow>,
+}
+
+/// The whole day of the house in one picture: each zone's average colour every
+/// [`GLANCE_STEP_MIN`] minutes, from a few pixels per zone. Runs the same evaluation as the
+/// simulator; meant for a blocking thread, never the frame loop.
+pub fn glance<Tz: TimeZone>(
+    project: &Project,
+    light: &LightState,
+    real: &Signals,
+    req: &GlanceRequest,
+    date: NaiveDate,
+    tz: &Tz,
+) -> Glance {
+    let frame = OutputFrame::new(project);
+    // A few pixels per zone, spread over its strips; strips without a zone form one more row.
+    let mut groups: Vec<(Option<String>, String, Vec<crate::render::PixelCtx>)> = project
+        .zones
+        .iter()
+        .map(|z| (Some(z.id.clone()), z.name.clone(), Vec::new()))
+        .collect();
+    groups.push((None, "No zone".into(), Vec::new()));
+    let index_of = |zone: u32| {
+        project
+            .zones
+            .iter()
+            .position(|z| crate::render::zone_hash(&z.id) == zone)
+            .unwrap_or(project.zones.len())
+    };
+    let mut all: Vec<Vec<crate::render::PixelCtx>> = vec![Vec::new(); groups.len()];
+    for p in frame.pixel_ctxs() {
+        all[index_of(p.zone)].push(*p);
+    }
+    for (g, pixels) in groups.iter_mut().zip(all) {
+        let step = (pixels.len() / GLANCE_SAMPLES).max(1);
+        g.2 = pixels
+            .into_iter()
+            .step_by(step)
+            .take(GLANCE_SAMPLES)
+            .collect();
+    }
+    groups.retain(|g| !g.2.is_empty());
+
+    let midnight = date.and_hms_opt(0, 0, 0).unwrap_or_default();
+    let sim_req = SimRequest {
+        at: String::new(),
+        mode: req.mode.clone(),
+        signals: req.signals.clone(),
+    };
+    let mut colors: Vec<String> = vec![String::new(); groups.len()];
+    for minute in (0..1440).step_by(GLANCE_STEP_MIN as usize) {
+        let local = midnight + chrono::Duration::minutes(minute as i64);
+        let (view, sim_light) = evaluate(project, light, real, &sim_req, local, tz);
+        let scene = crate::app::shown_scene_at(&sim_light, project, &view.signals, view.unix);
+        let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
+        for (g, out) in groups.iter().zip(colors.iter_mut()) {
+            let mut sum = [0.0f32; 3];
+            for p in &g.2 {
+                let c = scene.sample(p, 0.0);
+                for k in 0..3 {
+                    sum[k] += c[k].clamp(0.0, 1.0);
+                }
+            }
+            let n = g.2.len() as f32;
+            let [r, gr, b] = sum.map(|v| crate::render::to_u8(v / n * gain));
+            out.push_str(&format!("{r:02x}{gr:02x}{b:02x}"));
+        }
+    }
+    Glance {
+        date: date.format("%Y-%m-%d").to_string(),
+        step_minutes: GLANCE_STEP_MIN,
+        rows: groups
+            .into_iter()
+            .zip(colors)
+            .map(|((zone, name, _), colors)| GlanceRow { zone, name, colors })
+            .collect(),
+    }
+}
+
 /// Evaluate the running simulation (if any) in the project's time zone.
 pub fn view_now(shared: &Shared) -> Option<(SimView, LightState)> {
     let (req, at, until) = {

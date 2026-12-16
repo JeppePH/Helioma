@@ -184,6 +184,19 @@ export interface SimBand {
   to: number;
 }
 
+export interface GlanceRow {
+  zone: string | null;
+  name: string;
+  /** "rrggbb" per step. */
+  colors: string;
+}
+
+export interface SimGlance {
+  date: string;
+  step_minutes: number;
+  rows: GlanceRow[];
+}
+
 export interface SimTimeline {
   date: string;
   mode: string | null;
