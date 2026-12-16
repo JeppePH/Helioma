@@ -4,7 +4,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { CurveEditor } from "../CurveEditor";
 import { Icon } from "../icons";
-import { defaultInRange, formatSignal, KNOWN_SIGNALS, lightsValue, fresh, mapBinding, signalGroup, signalLabel, signalUnit, startCurve, wrapOf } from "../signals";
+import { compass, defaultInRange, formatSignal, KNOWN_SIGNALS, lightsValue, fresh, mapBinding, signalGroup, signalLabel, signalUnit, startCurve, wrapOf } from "../signals";
 import type { Follow, Generator, Layer, LinkShape, SignalsView } from "../types";
 import { NumberInput } from "../ui";
 
@@ -31,6 +31,8 @@ export interface Param {
   /** Shown value = stored value × scale (opacity as %). */
   scale?: number;
   unit?: string;
+  /** A compass bearing: shown with its compass point. */
+  compass?: boolean;
 }
 
 const OPACITY: Param = { key: "opacity", label: "Opacity", min: 0, max: 1, scale: 100, unit: "%" };
@@ -61,6 +63,9 @@ export function followableParams(g: Generator): Param[] {
         { key: "lacunarity", label: "Harmonic spread", min: 1.2, max: 4, unit: "×" },
         { key: "evolve", label: "Change", min: 0, max: 3 },
         { key: "drift_speed", label: "Drift", min: 0, max: 3 },
+        g.drift_compass
+          ? { key: "drift_angle", label: "Wind from", min: 0, max: 360, unit: "°", compass: true }
+          : { key: "drift_angle", label: "Drift direction", min: 0, max: 360, unit: "°" },
         { key: "sharpness", label: "Sharpness", min: 0, max: 1, ...PCT },
         { key: "exponent", label: "Exponent", min: 0.2, max: 5 },
         { key: "stretch", label: "Stretch", min: 0.2, max: 6, unit: "×" },
@@ -105,6 +110,7 @@ export function currentValue(layer: Layer, key: string): number {
 
 /** A setting's value for people, in its own units. */
 export function formatParam(p: Param, v: number): string {
+  if (p.compass && v >= 0 && v < 360) return `${compass(v)} ${Math.round(v)}°`;
   const x = v * (p.scale ?? 1);
   const a = Math.abs(x);
   const r = a >= 100 ? Math.round(x) : a >= 10 ? +x.toFixed(1) : +x.toFixed(2);
@@ -120,6 +126,8 @@ export function newLink(signal: string, p: Param, now: number, signals: SignalsV
     const mag = 10 ** Math.floor(Math.log10(v * 2));
     in_max = Math.ceil((v * 2) / mag) * mag;
   }
+  // A direction following a direction (wind, sun): the same angle, all the way round.
+  if (p.min === 0 && p.max === 360 && wrapOf(signal) === 360) return { signal, in_min: 0, in_max: 360, out_min: 0, out_max: 360 };
   // Towards the far end of the range from where the setting is now.
   const far = p.key === "kelvin" ? (now > 4000 ? 2700 : 5000) : now - p.min > (p.max - p.min) / 2 ? p.min : p.max;
   return { signal, in_min, in_max, out_min: now, out_max: far };
@@ -462,8 +470,10 @@ export function LinkPanel<L extends Link>({
             current={link.signal}
             onClose={() => setPicking(false)}
             onPick={(n) => {
-              const { in_min, in_max } = newLink(n, param, link.out_min, signals);
-              set({ signal: n, in_min, in_max, points: undefined });
+              const nl = newLink(n, param, link.out_min, signals);
+              // A direction following a direction maps the whole circle onto itself.
+              const round = nl.in_max === 360 && nl.out_max === 360 && param.max === 360;
+              set({ signal: n, in_min: nl.in_min, in_max: nl.in_max, ...(round ? { out_min: 0, out_max: 360 } : {}), points: undefined });
               setPicking(false);
             }}
           />
@@ -563,6 +573,7 @@ interface LayerLinks {
   open: string | null;
   setOpen: (key: string | null) => void;
   setFollow: (follow: Follow[] | undefined, key?: string) => void;
+  onLinked?: (param: string, signal: string) => void;
 }
 
 const LinkCtx = createContext<LayerLinks | null>(null);
@@ -573,16 +584,25 @@ export function LayerLinksProvider({
   signals,
   names,
   onChange,
+  onLinked,
   children,
 }: {
   layer: Layer;
   signals: SignalsView | null;
   names: string[];
   onChange: (follow: Follow[] | undefined, key?: string) => void;
+  /** A setting was just linked to a signal (picked or replaced). */
+  onLinked?: (param: string, signal: string) => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState<string | null>(null);
-  return <LinkCtx.Provider value={{ layer, signals, names, open, setOpen, setFollow: onChange }}>{children}</LinkCtx.Provider>;
+  return <LinkCtx.Provider value={{ layer, signals, names, open, setOpen, setFollow: onChange, onLinked }}>{children}</LinkCtx.Provider>;
+}
+
+/** The layer's links, for controls that link settings themselves (e.g. "Blow with the real wind"). */
+export function useLayerLinks(): { follow: Follow[]; setFollow: (follow: Follow[] | undefined) => void; setOpen: (key: string | null) => void; onLinked?: (param: string, signal: string) => void } | null {
+  const ctx = useContext(LinkCtx);
+  return ctx && { follow: ctx.layer.follow ?? [], setFollow: (f) => ctx.setFollow(f), setOpen: ctx.setOpen, onLinked: ctx.onLinked };
 }
 
 /**
@@ -632,6 +652,7 @@ export function ParamRow({ label, hint, param, children }: { label: string; hint
             onClose={() => setPicking(false)}
             onPick={(n) => {
               ctx.setFollow([...list, { param: p.key, ...newLink(n, p, base, ctx.signals) }]);
+              ctx.onLinked?.(p.key, n);
               ctx.setOpen(p.key);
               setPicking(false);
             }}
@@ -646,12 +667,13 @@ export function ParamRow({ label, hint, param, children }: { label: string; hint
             names={ctx.names}
             signals={ctx.signals}
             fallback={f.enabled === false ? undefined : children}
-            onChange={(nf, key) =>
+            onChange={(nf, key) => {
               ctx.setFollow(
                 list.map((x, j) => (j === i ? nf : x)),
                 key && `lnk-${p.key}-${key}`,
-              )
-            }
+              );
+              if (nf.signal !== f.signal) ctx.onLinked?.(p.key, nf.signal);
+            }}
             onRemove={() => {
               ctx.setFollow(list.length > 1 ? list.filter((_, j) => j !== i) : undefined);
               ctx.setOpen(null);

@@ -665,8 +665,11 @@ pub async fn run_output(shared: Arc<Shared>) {
                 glide.set_links(links);
                 gliding |= glide.step(&signals_rx.borrow(), 0.0);
             }
-            let next = shown_scene(&light, &next_project, &glide.smooth);
+            let mut next = shown_scene(&light, &next_project, &glide.smooth);
+            crate::render::keep_motion(&mut next, &shown);
             if next != *shown {
+                // Patterns carry on from where they are, at their new speed and direction.
+                crate::render::carry_motion(&mut next, &shown, start.elapsed().as_secs_f32());
                 // Edits of the scene on the lights apply at once; another scene crossfades in.
                 let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
                 let prev = std::mem::replace(&mut shown, Arc::new(next));
@@ -924,6 +927,11 @@ pub fn shown_scene_at(
         .or(bound)
         .unwrap_or_else(|| base.clone());
     live_sky(&mut out, project, signals, now);
+    for l in &mut out.layers {
+        if let crate::generators::Generator::Noise(n) = &mut l.generator {
+            n.north = project.north;
+        }
+    }
     out
 }
 

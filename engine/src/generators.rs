@@ -15,6 +15,24 @@ pub struct Stop {
     pub color: Rgb,
 }
 
+/// How far a moving pattern has got: its phases at `at` (seconds since the engine started). From
+/// there it moves at the rates its settings give ([`Generator::rates`]). When a setting that sets
+/// a speed or a direction changes (a signal link, an edit), the engine starts a new Motion where
+/// the old one had got to ([`crate::render::carry_motion`]), so the pattern turns or speeds up
+/// smoothly instead of jumping. The default (zero at time zero) is plain `rate × t`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Motion {
+    pub at: f32,
+    pub base: [f32; 3],
+}
+
+impl Motion {
+    pub fn phase(&self, rates: [f32; 3], t: f32) -> [f32; 3] {
+        let dt = t - self.at;
+        std::array::from_fn(|i| self.base[i] + rates[i] * dt)
+    }
+}
+
 /// Where a pattern runs: across the room (its layer's area) or along each fixture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +88,8 @@ pub struct Gradient {
     pub space: Space,
     /// Hard edges between stops instead of blends.
     pub hard: bool,
+    #[serde(skip)]
+    pub motion: Motion,
 }
 
 impl Default for Gradient {
@@ -94,6 +114,7 @@ impl Default for Gradient {
             speed: 0.0,
             space: Space::Stage,
             hard: false,
+            motion: Motion::default(),
         }
     }
 }
@@ -126,8 +147,13 @@ pub struct Noise {
     pub lacunarity: f32,
     /// How fast the pattern changes shape.
     pub evolve: f32,
-    /// Direction the pattern drifts, degrees (0 = right, 90 = down, 270 = up).
+    /// Direction the pattern drifts, degrees. On the plan (the default): the way it moves, 0 =
+    /// right, 90 = down, 270 = up. With `drift_compass`: the compass bearing the wind comes from,
+    /// as weather reports give it (0 = from the north, 90 = from the east).
     pub drift_angle: f32,
+    /// `drift_angle` is a compass bearing (where the wind comes from), turned onto the plan with
+    /// the plan's north, so the pattern blows the same way as the wind outside.
+    pub drift_compass: bool,
     /// Drift speed in features per second.
     pub drift_speed: f32,
     /// Above 1: features stretched sideways; below 1: stretched up and down.
@@ -149,6 +175,11 @@ pub struct Noise {
     /// Another number gives another pattern.
     pub seed: u32,
     pub space: Space,
+    /// Which way north is on the plan, degrees clockwise from up (filled in from the project).
+    #[serde(skip)]
+    pub north: f32,
+    #[serde(skip)]
+    pub motion: Motion,
 }
 
 impl Default for Noise {
@@ -171,6 +202,7 @@ impl Default for Noise {
             lacunarity: 2.0,
             evolve: 0.1,
             drift_angle: 0.0,
+            drift_compass: false,
             drift_speed: 0.0,
             stretch: 1.0,
             contrast: 1.0,
@@ -181,6 +213,8 @@ impl Default for Noise {
             fade_angle: 270.0,
             seed: 0,
             space: Space::Stage,
+            north: 0.0,
+            motion: Motion::default(),
         }
     }
 }
@@ -200,6 +234,8 @@ pub struct Chase {
     pub softness: f32,
     /// Run from the last pixel to the first.
     pub reverse: bool,
+    #[serde(skip)]
+    pub motion: Motion,
 }
 
 impl Default for Chase {
@@ -212,6 +248,7 @@ impl Default for Chase {
             count: 1.0,
             softness: 1.0,
             reverse: false,
+            motion: Motion::default(),
         }
     }
 }
@@ -227,6 +264,8 @@ pub struct Sparkle {
     pub speed: f32,
     /// How long a flash lasts, as a fraction of its turn, 0.05..1.
     pub decay: f32,
+    #[serde(skip)]
+    pub motion: Motion,
 }
 
 impl Default for Sparkle {
@@ -237,6 +276,7 @@ impl Default for Sparkle {
             density: 0.08,
             speed: 1.5,
             decay: 1.0,
+            motion: Motion::default(),
         }
     }
 }
@@ -575,6 +615,28 @@ impl Generator {
         }
     }
 
+    /// How fast each phase of a moving pattern runs, per second, and where it has got to.
+    /// None for generators that don't move.
+    pub fn motion(&self) -> Option<(Motion, [f32; 3])> {
+        match self {
+            Generator::Gradient(g) => Some((g.motion, g.rates())),
+            Generator::Noise(n) => Some((n.motion, n.rates())),
+            Generator::Chase(c) => Some((c.motion, c.rates())),
+            Generator::Sparkle(s) => Some((s.motion, s.rates())),
+            _ => None,
+        }
+    }
+
+    pub fn motion_mut(&mut self) -> Option<&mut Motion> {
+        match self {
+            Generator::Gradient(g) => Some(&mut g.motion),
+            Generator::Noise(n) => Some(&mut n.motion),
+            Generator::Chase(c) => Some(&mut c.motion),
+            Generator::Sparkle(s) => Some(&mut s.motion),
+            _ => None,
+        }
+    }
+
     /// `t` is seconds since start.
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
         match self {
@@ -620,6 +682,10 @@ fn along(p: &PixelCtx, angle: f32, space: Space) -> f32 {
 }
 
 impl Gradient {
+    fn rates(&self) -> [f32; 3] {
+        [self.speed, 0.0, 0.0]
+    }
+
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
         let base = match (self.space, self.shape) {
             (Space::Strip, _) | (_, GradientShape::Linear) => along(p, self.angle, self.space),
@@ -638,7 +704,7 @@ impl Gradient {
                 }
             }
         };
-        let pos = base * self.scale + self.offset - t * self.speed;
+        let pos = base * self.scale + self.offset - self.motion.phase(self.rates(), t)[0];
         let pos = match self.repeat {
             Repeat::Clamp => pos.clamp(0.0, 1.0),
             Repeat::Repeat => pos.rem_euclid(1.0),
@@ -656,6 +722,22 @@ impl Gradient {
 }
 
 impl Noise {
+    /// The way the pattern moves on the plan, degrees (0 = right, 90 = down).
+    pub fn drift_on_plan(&self) -> f32 {
+        if self.drift_compass {
+            // Wind from bearing B blows toward B + 180; on the plan that is B + 180 + north
+            // clockwise from up, and "up" is 270 in the plan's angles.
+            (self.drift_angle + self.north + 90.0).rem_euclid(360.0)
+        } else {
+            self.drift_angle
+        }
+    }
+
+    fn rates(&self) -> [f32; 3] {
+        let (ds, dc) = self.drift_on_plan().to_radians().sin_cos();
+        [dc * self.drift_speed, ds * self.drift_speed, self.evolve]
+    }
+
     /// Noise value 0..1 at the pixel (before the palette).
     pub fn value(&self, p: &PixelCtx, t: f32) -> f32 {
         let scale = self.scale.max(0.01);
@@ -664,11 +746,11 @@ impl Noise {
             Space::Strip => (p.u * scale, 0.0),
             Space::Stage => (p.sx * scale / stretch, p.sy * scale),
         };
-        let (ds, dc) = self.drift_angle.to_radians().sin_cos();
-        x -= dc * self.drift_speed * t;
-        y -= ds * self.drift_speed * t;
+        let [px, py, pz] = self.motion.phase(self.rates(), t);
+        x -= px;
+        y -= py;
         let seed = self.seed as f32 * 17.13;
-        let z = t * self.evolve + seed;
+        let z = pz + seed;
         let octaves = self.detail.clamp(1, 8);
         let (mut sum, mut amp, mut freq, mut norm, mut norm2) = (0.0, 1.0, 1.0, 0.0, 0.0);
         for i in 0..octaves {
@@ -725,9 +807,13 @@ impl Noise {
 }
 
 impl Chase {
+    fn rates(&self) -> [f32; 3] {
+        [self.speed, 0.0, 0.0]
+    }
+
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
         let count = self.count.max(1.0);
-        let head = (t * self.speed).rem_euclid(1.0);
+        let head = self.motion.phase(self.rates(), t)[0].rem_euclid(1.0);
         let u = if self.reverse { 1.0 - p.u } else { p.u };
         let d = ((head - u) * count).rem_euclid(1.0); // distance behind the nearest head
         let w = (self.width * count).clamp(0.001, 1.0);
@@ -741,9 +827,13 @@ impl Chase {
 }
 
 impl Sparkle {
+    fn rates(&self) -> [f32; 3] {
+        [self.speed.max(0.01), 0.0, 0.0]
+    }
+
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
         let offset = hash01(p.seed, 7);
-        let clock = t * self.speed.max(0.01) + offset;
+        let clock = self.motion.phase(self.rates(), t)[0] + offset;
         let slot = clock.floor() as u32;
         if hash01(p.seed ^ slot.wrapping_mul(2_654_435_761), 3) < self.density.clamp(0.0, 1.0) {
             let k = (1.0 - clock.fract() / self.decay.clamp(0.05, 1.0)).max(0.0);
@@ -1127,6 +1217,45 @@ mod tests {
             let back: Generator = serde_json::from_str(&serde_json::to_string(x).unwrap()).unwrap();
             assert_eq!(&back, x);
         }
+    }
+
+    #[test]
+    fn compass_drift_blows_with_the_wind() {
+        let n = |from: f32, north: f32| Noise {
+            drift_angle: from,
+            drift_compass: true,
+            north,
+            ..Noise::default()
+        };
+        // Up is north: wind from the west blows to the right, from the north blows down.
+        assert!((n(270.0, 0.0).drift_on_plan() - 0.0).abs() < 1e-3);
+        assert!((n(0.0, 0.0).drift_on_plan() - 90.0).abs() < 1e-3);
+        assert!((n(180.0, 0.0).drift_on_plan() - 270.0).abs() < 1e-3);
+        // North to the right of up: east is down, so wind from the west blows down.
+        assert!((n(270.0, 90.0).drift_on_plan() - 90.0).abs() < 1e-3);
+        // Off: the angle is the way on the plan, north or not.
+        let plan = Noise {
+            drift_angle: 30.0,
+            north: 90.0,
+            ..Noise::default()
+        };
+        assert_eq!(plan.drift_on_plan(), 30.0);
+    }
+
+    #[test]
+    fn compass_drift_moves_the_pattern_that_way() {
+        // Wind from the west, north up: the pattern moves right, so what is at x now shows up
+        // further right a second later.
+        let n = Noise {
+            drift_angle: 270.0,
+            drift_compass: true,
+            drift_speed: 0.5,
+            evolve: 0.0,
+            ..Noise::default()
+        };
+        let a = n.value(&px(0.3, 0.4, 0.0), 0.0);
+        let b = n.value(&px(0.3 + 0.5 / n.scale, 0.4, 0.0), 1.0);
+        assert!((a - b).abs() < 1e-4, "{a} vs {b}");
     }
 }
 

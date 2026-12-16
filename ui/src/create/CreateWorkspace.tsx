@@ -6,7 +6,7 @@ import { areaAround, stageArea } from "../transform";
 import type { Area, Blend, Generator, Layer, LightState, Project, Scene, SignalsView } from "../types";
 import { NumberInput, Slider } from "../ui";
 import { Icon } from "../icons";
-import { signalLabel, signalNames } from "../signals";
+import { signalLabel, signalNames, windFromForPlan, wrapOf } from "../signals";
 import { LayerLinksProvider, orphanFollows, ParamRow } from "./SignalLink";
 import { GeneratorEditor, swatch } from "./GeneratorEditor";
 import { GENERATORS, labelOf, PRESETS } from "./generators";
@@ -306,6 +306,13 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                     signals={signals}
                     names={signalNames(signals, (project.sensors ?? []).map((x) => x.id))}
                     onChange={(follow, key) => update(l.id, { follow }, key ? `${key}-${l.id}` : undefined)}
+                    onLinked={(param, signal) => {
+                      // Drift following the wind (or the sun) reads it as a compass bearing.
+                      const g = l.generator;
+                      if (param === "drift_angle" && wrapOf(signal) === 360 && g.kind === "noise" && !g.drift_compass) {
+                        setGen(l.id, { ...g, drift_compass: true, drift_angle: windFromForPlan(g.drift_angle, project.north) }, `dirmode-${l.id}`);
+                      }
+                    }}
                   >
                   <div className="grid2" style={{ marginBottom: 8 }}>
                     <label>Name</label>
@@ -322,7 +329,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                   </div>
                   <AreaEditor layer={l} project={project} onChange={(a, key) => update(l.id, { area: a }, key ? `${key}-${l.id}` : undefined)} />
                   <ZoneTargets layer={l} project={project} onChange={(zones) => update(l.id, { zones: zones.length ? zones : undefined })} />
-                  <GeneratorEditor g={l.generator} onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)} />
+                  <GeneratorEditor g={l.generator} north={project.north} onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)} />
                   </LayerLinksProvider>
                   {orphanFollows(l).map((f) => (
                     <div key={f.param} className="small muted row" style={{ marginTop: 6 }}>
