@@ -253,6 +253,18 @@ pub struct Sky {
     pub night: f32,
     /// How much the clouds grey and soften the light, 0..1.
     pub cloud_effect: f32,
+    /// Difference between the sun side and the shade side, 0 (none) ..2; 1 as the sky is.
+    pub contrast: f32,
+    /// How wide the sun side reaches round the room, 0 (a narrow beam) ..1 (all round); 0.5 natural.
+    pub sun_width: f32,
+    /// Colour strength, 0 (grey) ..2; 1 as the sky is.
+    pub saturation: f32,
+    /// Extra colour at dawn and dusk, 0 (none) ..2; 1 as the sky is.
+    pub glow: f32,
+    /// Shift towards warm (+) or cool (−) light, −1..1.
+    pub warmth: f32,
+    /// Overall brightness, 0..2.
+    pub brightness: f32,
     /// Sun height in degrees (from `sun.elevation`).
     pub elevation: f32,
     /// Sun direction, degrees clockwise from north (from `sun.azimuth`).
@@ -269,6 +281,12 @@ impl Default for Sky {
             sun_side: 0.7,
             night: 0.5,
             cloud_effect: 0.7,
+            contrast: 1.0,
+            sun_width: 0.5,
+            saturation: 1.0,
+            glow: 1.0,
+            warmth: 0.0,
+            brightness: 1.0,
             // Until the engine fills them in: a fair afternoon, sun in the south.
             elevation: 30.0,
             azimuth: 180.0,
@@ -344,11 +362,15 @@ impl Sky {
         let r = (dx.hypot(dy) / 0.5 * 2.0).min(1.0);
         let bearing = dx.atan2(-dy).to_degrees() - self.north;
         let d = (bearing - self.azimuth).to_radians();
-        // 1 on the sun side, 0 opposite; near the middle of the room, in between.
-        let facing = 0.5 + (0.5 * d.cos()) * r;
+        // 1 on the sun side, 0 opposite; near the middle of the room, in between. Sun width bends
+        // the curve: narrow lights only the side right under the sun, wide reaches round.
+        let k = 2f32.powf((0.5 - self.sun_width.clamp(0.0, 1.0)) * 4.0);
+        let lobe = (0.5 + 0.5 * d.cos()).max(0.0).powf(k);
+        let facing = 0.5 + (lobe - 0.5) * r;
         let side = (self.sun_side.clamp(0.0, 1.0) * (1.0 - 0.9 * clouds)).clamp(0.0, 1.0);
-        let w = 0.5 + (facing - 0.5) * side;
-        let mut c = mix(away, toward, w);
+        // Contrast pushes the two sides further apart (or together), past the sky's own colours.
+        let w = 0.5 + (facing - 0.5) * side * self.contrast.clamp(0.0, 2.0);
+        let mut c = [0, 1, 2].map(|i| (away[i] + (toward[i] - away[i]) * w).max(0.0));
         // Clouds: greyer, and dimmer by day.
         let grey = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
         c = mix(c, [grey * 0.97, grey, grey * 1.04], 0.75 * clouds);
@@ -358,7 +380,16 @@ impl Sky {
         let night = 1.0
             + (self.night.clamp(0.0, 1.0) * 2.0 - 1.0)
                 * (1.0 - smoothstep(-10.0, -2.0, self.elevation));
-        c.map(|v| (v * dim * night).max(0.0))
+        // Colour strength, with extra at dawn and dusk (sun within a few degrees of the horizon).
+        let twilight = 1.0 - smoothstep(3.0, 10.0, (self.elevation + 1.0).abs());
+        let sat =
+            self.saturation.clamp(0.0, 2.0) * (1.0 + (self.glow.clamp(0.0, 2.0) - 1.0) * twilight);
+        let grey = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
+        c = c.map(|v| (grey + (v - grey) * sat).max(0.0));
+        let warm = self.warmth.clamp(-1.0, 1.0) * 0.25;
+        let tint = [1.0 + warm, 1.0, 1.0 - warm];
+        let gain = dim * night * self.brightness.clamp(0.0, 2.0);
+        [0, 1, 2].map(|i| (c[i] * tint[i] * gain).max(0.0))
     }
 }
 
@@ -1236,6 +1267,39 @@ mod sky_tests {
         assert!(spread(&cloudy) < spread(&clear) * 0.5);
         let c = cloudy.sample(&at(UP));
         assert!((c[2] - c[0]).abs() < 0.2, "greyish {c:?}");
+    }
+
+    #[test]
+    fn the_extra_settings_do_what_they_say() {
+        let base = sky(25.0, 180.0);
+        let with = |f: fn(&mut Sky)| {
+            let mut s = base.clone();
+            f(&mut s);
+            s
+        };
+        let spread = |s: &Sky| sum(s.sample(&at(DOWN))) - sum(s.sample(&at(UP)));
+        assert!(spread(&with(|s| s.contrast = 2.0)) > spread(&base) * 1.5);
+        assert!(spread(&with(|s| s.contrast = 0.0)).abs() < 1e-4);
+        // A narrow sun leaves the sides (90° from the sun) darker than a wide one.
+        let side = |s: &Sky| sum(s.sample(&at(LEFT)));
+        assert!(side(&with(|s| s.sun_width = 0.0)) < side(&with(|s| s.sun_width = 1.0)));
+        let grey = with(|s| s.saturation = 0.0).sample(&at(UP));
+        assert!((grey[0] - grey[2]).abs() < 1e-4 && (grey[0] - grey[1]).abs() < 1e-4);
+        let warm = with(|s| s.warmth = 1.0).sample(&at(UP));
+        let cool = with(|s| s.warmth = -1.0).sample(&at(UP));
+        assert!(warm[0] / warm[2] > cool[0] / cool[2]);
+        let b = base.sample(&at(UP));
+        let half = with(|s| s.brightness = 0.5).sample(&at(UP));
+        assert!((sum(half) - sum(b) / 2.0).abs() < 1e-4);
+        // Glow only matters near the horizon.
+        let dusk = Sky {
+            glow: 2.0,
+            ..sky(0.0, 270.0)
+        };
+        let plain = sky(0.0, 270.0);
+        let sat = |c: Rgb| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+        assert!(sat(dusk.sample(&at(LEFT))) > sat(plain.sample(&at(LEFT))));
+        assert_eq!(with(|s| s.glow = 2.0).sample(&at(UP)), b);
     }
 
     #[test]

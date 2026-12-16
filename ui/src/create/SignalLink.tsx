@@ -87,6 +87,12 @@ export function followableParams(g: Generator): Param[] {
         { key: "sun_side", label: "Sun side", min: 0, max: 1, ...PCT },
         { key: "night", label: "Night", min: 0, max: 1, ...PCT },
         { key: "cloud_effect", label: "Clouds", min: 0, max: 1, ...PCT },
+        { key: "contrast", label: "Contrast", min: 0, max: 2, ...PCT },
+        { key: "sun_width", label: "Sun width", min: 0, max: 1, ...PCT },
+        { key: "saturation", label: "Colour", min: 0, max: 2, ...PCT },
+        { key: "glow", label: "Dawn and dusk glow", min: 0, max: 2, ...PCT },
+        { key: "warmth", label: "Warmth", min: -1, max: 1, ...PCT },
+        { key: "brightness", label: "Brightness", min: 0, max: 2, ...PCT },
       ];
   }
 }
