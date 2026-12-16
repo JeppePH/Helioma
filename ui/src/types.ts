@@ -291,6 +291,18 @@ export interface SkyParams {
   night: number;
   /** How much clouds grey and soften the light, 0..1. */
   cloud_effect: number;
+  /** Difference between sun side and shade side, 0..2 (1: as the sky is). */
+  contrast: number;
+  /** How far the sun side reaches round the room, 0 (narrow) ..1 (all round); 0.5 natural. */
+  sun_width: number;
+  /** Colour strength, 0 (grey) ..2 (1: as the sky is). */
+  saturation: number;
+  /** Extra colour at dawn and dusk, 0..2 (1: as the sky is). */
+  glow: number;
+  /** Shift towards warm (+) or cool (−) light, −1..1. */
+  warmth: number;
+  /** Overall brightness, 0..2. */
+  brightness: number;
   /** Live: sun height (°), direction (° from north), cloud cover (%), north on the plan (°). */
   elevation?: number;
   azimuth?: number;

@@ -68,7 +68,17 @@ export const SPARKLE: SparkleParams = {
   decay: 1,
 };
 
-export const SKY: SkyParams = { sun_side: 0.7, night: 0.5, cloud_effect: 0.7 };
+export const SKY: SkyParams = {
+  sun_side: 0.7,
+  night: 0.5,
+  cloud_effect: 0.7,
+  contrast: 1,
+  sun_width: 0.5,
+  saturation: 1,
+  glow: 1,
+  warmth: 0,
+  brightness: 1,
+};
 
 export const GENERATORS: {
   kind: Generator["kind"];
@@ -233,7 +243,12 @@ export const PRESETS: {
   {
     group: "Sky",
     label: "Soft sky",
-    make: () => ({ kind: "sky", sun_side: 0.35, night: 0.3, cloud_effect: 0.9 }),
+    make: () => ({ kind: "sky", ...SKY, sun_side: 0.35, night: 0.3, cloud_effect: 0.9, contrast: 0.7, saturation: 0.8 }),
+  },
+  {
+    group: "Sky",
+    label: "Vivid sky",
+    make: () => ({ kind: "sky", ...SKY, contrast: 1.6, sun_width: 0.35, saturation: 1.3, glow: 1.6 }),
   },
   {
     group: "Solid",

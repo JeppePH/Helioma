@@ -37,6 +37,7 @@ export function swatch(g: Generator): string {
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+const signedPct = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`;
 const compassOf = (deg: number) => ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 const deg = (v: number) => `${Math.round(v)}°`;
 
@@ -589,6 +590,24 @@ export function GeneratorEditor({
           </Row>
           <Row param="cloud_effect" label="Clouds" hint="How much clouds grey and soften the light">
             <Slider value={g.cloud_effect} min={0} max={1} onChange={(v) => set({ cloud_effect: v }, "ce")} format={pct} />
+          </Row>
+          <Row param="contrast" label="Contrast" hint="How different the sun side and the shade side are (100%: as the sky is)">
+            <Slider value={g.contrast ?? 1} min={0} max={2} onChange={(v) => set({ contrast: v }, "ct")} format={pct} />
+          </Row>
+          <Row param="sun_width" label="Sun width" hint="How far the sun side reaches round the room: low is a narrow patch, high reaches all round">
+            <Slider value={g.sun_width ?? 0.5} min={0} max={1} onChange={(v) => set({ sun_width: v }, "sw")} format={pct} />
+          </Row>
+          <Row param="saturation" label="Colour" hint="Colour strength: 0% is grey, 100% as the sky is">
+            <Slider value={g.saturation ?? 1} min={0} max={2} onChange={(v) => set({ saturation: v }, "sat")} format={pct} />
+          </Row>
+          <Row param="glow" label="Dawn and dusk glow" hint="Extra colour while the sun is near the horizon (100%: as the sky is)">
+            <Slider value={g.glow ?? 1} min={0} max={2} onChange={(v) => set({ glow: v }, "gl")} format={pct} />
+          </Row>
+          <Row param="warmth" label="Warmth" hint="Shift the whole sky warmer (+) or cooler (−)">
+            <Slider value={g.warmth ?? 0} min={-1} max={1} onChange={(v) => set({ warmth: v }, "wm")} format={signedPct} />
+          </Row>
+          <Row param="brightness" label="Brightness" hint="Overall brightness of this layer (100%: as the sky is)">
+            <Slider value={g.brightness ?? 1} min={0} max={2} onChange={(v) => set({ brightness: v }, "br")} format={pct} />
           </Row>
         </div>
       );
