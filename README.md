@@ -30,7 +30,9 @@ installer; installs for the current user, no admin rights). After installing:
   is an option in the tray menu, off by default.
 - The **engine** is a separate background process that renders and sends Art-Net. The app starts it and checks it
   every 3 s; if it stops answering for about 9 s, or exits, it is started again. Closing the window only hides it;
-  the lights keep running. Its log is in `%APPDATA%\Helioma\logs` (tray: **Open log folder**).
+  the lights keep running. Its log is in `%APPDATA%\Helioma\logs` (tray: **Open log folder**): one file per day
+  (`engine-2026-12-16.log`), the newest 14 kept and at most 50 MB a day, so a long run can't fill the disk.
+  `engine.console.log` only holds a crash's last words.
 - Tray menu: Open Helioma, engine status (fps, pixels), Restart engine, Start at login, **Close Helioma (lights
   keep running)**, and **Stop engine and close**.
 - After a restart of the PC, start Helioma again (or tick **Start at login**). The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.

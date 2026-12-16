@@ -1,21 +1,16 @@
 use helioma_engine::{api, app, state};
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: helioma-engine [PROJECT.json] [--data-dir DIR] [--http ADDR:PORT] [--ui DIR]
+const USAGE: &str = "usage: helioma-engine [PROJECT.json] [--data-dir DIR] [--http ADDR:PORT] [--ui DIR] [--log-dir DIR]
 
   PROJECT.json   project to load; remembered for the next start
   --data-dir     where state.json and settings.json live (default: %APPDATA%\\Helioma)
   --http         address of the HTTP API (default: 0.0.0.0:8080)
-  --ui           built UI to serve on the same address (default: `ui` next to the exe, or ui/dist in a checkout)";
+  --ui           built UI to serve on the same address (default: `ui` next to the exe, or ui/dist in a checkout)
+  --log-dir      write the log to a file per day in DIR, newest 14 days kept (default: stdout)";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    use std::io::IsTerminal;
-    // No colour codes when the log goes to a file (dev.ps1, the desktop app).
-    tracing_subscriber::fmt()
-        .with_ansi(std::io::stdout().is_terminal())
-        .init();
-
     let mut project_path = None;
     let mut data_dir = state::default_data_dir();
     let mut http = "0.0.0.0:8080".to_string();
@@ -26,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
             .into_iter()
             .find(|d| d.join("index.html").is_file())
     });
+    let mut log_dir: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -38,6 +34,11 @@ async fn main() -> anyhow::Result<()> {
                     args.next().ok_or_else(|| anyhow::anyhow!(USAGE))?,
                 ))
             }
+            "--log-dir" => {
+                log_dir = Some(PathBuf::from(
+                    args.next().ok_or_else(|| anyhow::anyhow!(USAGE))?,
+                ))
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -46,7 +47,12 @@ async fn main() -> anyhow::Result<()> {
             _ => project_path = Some(PathBuf::from(a)),
         }
     }
-    tracing::info!("data folder {}", data_dir.display());
+    init_log(log_dir.as_deref());
+    tracing::info!(
+        "Helioma engine {} starting; data folder {}",
+        env!("CARGO_PKG_VERSION"),
+        data_dir.display()
+    );
 
     let shared = app::Shared::load(app::Options {
         data_dir,
@@ -83,4 +89,35 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(helioma_engine::mqtt::run_mqtt(shared.clone()));
     app::run_output(shared).await;
     Ok(())
+}
+
+/// Log to a file per day in `dir` (the desktop app), or to stdout (a terminal or `dev.cmd`).
+/// Panics are logged too, so a crash's cause is in the day file.
+fn init_log(dir: Option<&std::path::Path>) {
+    use std::io::IsTerminal;
+    let file = dir.and_then(|d| match helioma_engine::logfile::DailyLog::open(d) {
+        Ok(log) => Some(log),
+        Err(e) => {
+            eprintln!(
+                "can't write the log in {}: {e}; logging to stdout",
+                d.display()
+            );
+            None
+        }
+    });
+    match file {
+        Some(log) => tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log)
+            .init(),
+        // No colour codes when stdout goes to a file (dev.ps1).
+        None => tracing_subscriber::fmt()
+            .with_ansi(std::io::stdout().is_terminal())
+            .init(),
+    }
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("panic: {info}");
+        default_hook(info);
+    }));
 }

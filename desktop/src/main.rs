@@ -83,12 +83,15 @@ impl Engine {
             .as_ref()
             .ok_or("the engine (helioma-engine.exe) was not found next to the app")?;
         std::fs::create_dir_all(&self.log_dir).map_err(|e| e.to_string())?;
-        let log = self.log_dir.join("engine.log");
-        // Keep the previous run's log for when something went wrong.
-        let _ = std::fs::rename(&log, self.log_dir.join("engine.previous.log"));
-        let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+        // The engine writes its own log, a file per day (`engine-YYYY-MM-DD.log`, 14 days kept).
+        // Its console output only holds what comes before that starts, or a crash; keep the
+        // previous run's too, for when something went wrong.
+        let console = self.log_dir.join("engine.console.log");
+        let _ = std::fs::rename(&console, self.log_dir.join("engine.console.previous.log"));
+        let out = std::fs::File::create(&console).map_err(|e| e.to_string())?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = Command::new(exe);
+        cmd.arg("--log-dir").arg(&self.log_dir);
         if let Some(ui) = &self.ui_dir {
             cmd.arg("--ui").arg(ui);
         }
