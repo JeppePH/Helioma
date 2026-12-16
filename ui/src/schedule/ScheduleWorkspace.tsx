@@ -112,7 +112,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
               )}
               <button
                 disabled={!savedHasSel || dirty}
-                title="See this mode on the map at any time, date and weather. The lights keep real time."
+                title="Show this mode at any time, date and weather, on the map and the lights. Back to now ends it."
                 onClick={() => onSimulate(sel.id)}
               >
                 <Icon name="modes" size={13} /> Simulate a day
