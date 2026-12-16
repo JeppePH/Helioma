@@ -261,8 +261,11 @@ integration set up). Helioma announces itself with MQTT discovery and appears as
 - `select.helioma_scene` and `select.helioma_mode` ("No mode" stops the schedule)
 - `button.helioma_resume`: hand control back to the mode
 - `sensor.helioma_running`: what shows now and why, for example "Sunset (Home, until 23:00)"
-- health (diagnostic): `binary_sensor.helioma_problem` (a node offline, frame rate low, a node power limited; the
-  offline nodes as an attribute), `sensor.helioma_nodes_online`, `sensor.helioma_fps`, `sensor.helioma_current` (A)
+- health (diagnostic): `binary_sensor.helioma_problem` (a node offline, frame rate low, a node power limited, the
+  project file not loaded, the weather not fetched; the offline nodes as an attribute),
+  `sensor.helioma_problem_reason` (what is wrong in words, e.g. "Node Kitchen (192.168.1.201) offline: no answer for
+  2 min", or "OK"; ready for a notification), `sensor.helioma_nodes_online`, `sensor.helioma_fps`,
+  `sensor.helioma_current` (A)
 
 Home Assistant only sets state (decision 0002). A scene picked there pauses the mode for the hold time, like one
 picked in Helioma. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/resume`, `helioma/fade/set` (seconds),

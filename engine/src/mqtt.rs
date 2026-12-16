@@ -201,7 +201,13 @@ fn publish_ha(
     let project = shared.project.borrow().clone();
     let light = shared.light.borrow().clone();
     let sched = shared.schedule.lock().unwrap().clone();
-    let health = shared.health.lock().unwrap().as_ref().map(ha::health);
+    let inputs = shared.inputs.lock().unwrap().clone();
+    let health = shared
+        .health
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|h| ha::health(h, &inputs));
     let msgs = ha::discovery(&project)
         .into_iter()
         .chain(ha::state(&light, &project, &sched))
