@@ -1,6 +1,6 @@
 [package]
 name = "helioma-engine"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Helioma headless engine: renders layers, samples per pixel, sends Art-Net/sACN"
 
