@@ -39,7 +39,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/state", get(get_state).put(put_state))
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
-        .route("/api/system/startup", get(startup))
+        .route("/api/system/startup", get(startup).put(put_startup))
         .route("/api/system/update", get(update_status))
         .route("/api/system/update/check", post(update_check))
         .route("/api/system/update/install", post(update_install))
@@ -159,6 +159,23 @@ async fn startup() -> Response {
     let mut v = serde_json::to_value(s).unwrap_or_default();
     v["ready"] = ready.into();
     Json(v).into_response()
+}
+
+#[derive(Deserialize)]
+struct StartupBody {
+    start_at_login: bool,
+}
+
+/// Switch start at login (the same entry as the tray's Start at login).
+async fn put_startup(Json(b): Json<StartupBody>) -> Response {
+    let r =
+        tokio::task::spawn_blocking(move || crate::startup::set_start_at_login(b.start_at_login))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+    match r {
+        Ok(()) => startup().await,
+        Err(e) => err(StatusCode::CONFLICT, e),
+    }
 }
 
 async fn update_status(State(s): S) -> Response {

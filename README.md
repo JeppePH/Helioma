@@ -27,7 +27,7 @@ builds `desktop\target\release\bundle\nsis\Helioma_<version>_x64-setup.exe` (eng
 installer; installs for the current user, no admin rights). After installing:
 
 - Start **Helioma** from the Start menu. It keeps running as an icon in the tray next to the clock. **Start at login**
-  is an option in the tray menu, off by default.
+  is an option in the tray menu and under **System > Start with Windows**, off by default.
 - The **engine** is a separate background process that renders and sends Art-Net. The app starts it and checks it
   every 3 s; if it stops answering for about 9 s, or exits, it is started again. Closing the window only hides it;
   the lights keep running. Its log is in `%APPDATA%\Helioma\logs` (tray: **Open log folder**): one file per day

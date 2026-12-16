@@ -109,7 +109,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
       <div className="workspace">
         <div className="center page">
           <div className="page-inner">
-            <StartupSection />
+            <StartupSection onError={onError} />
             <UpdatesSection onError={onError} />
             <ManualChangesSection project={project} setProject={setProject} />
             <OutputSection project={project} setProject={setProject} health={health} />
@@ -403,15 +403,29 @@ function RemoteSection({ onError }: { onError: (e: string | null) => void }) {
 
 /** Will the lights come back after a power cut or a Windows Update restart? Helioma is an app, so
  * Windows must sign in by itself and Helioma must start at login. */
-function StartupSection() {
+function StartupSection({ onError }: { onError: (e: string | null) => void }) {
   const st = usePoll<Startup>("/api/system/startup", 15000);
   const s = st.data;
   if (!s || !s.checked) return null;
+  const setLogin = (on: boolean) =>
+    void api
+      .put<Startup>("/api/system/startup", { start_at_login: on })
+      .then((r) => {
+        st.setData(r);
+        onError(null);
+      })
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
   const otherUser =
     s.auto_logon && s.auto_logon_user && s.this_user && bare(s.auto_logon_user).toLowerCase() !== bare(s.this_user).toLowerCase();
   return (
     <section>
-      <h3>After a power cut</h3>
+      <h3>Start with Windows</h3>
+      <label className="switch" title={s.can_set ? undefined : "Only for Helioma installed with the setup .exe"}>
+        <input type="checkbox" checked={s.start_at_login === true} disabled={!s.can_set} onChange={(e) => setLogin(e.target.checked)} />
+        Start Helioma when Windows starts (in the tray, when this user signs in)
+      </label>
+      {!s.can_set && <div className="small muted">This copy runs from source (dev.cmd); install Helioma to use this.</div>}
+      <h4 style={{ margin: "14px 0 6px" }}>After a power cut</h4>
       <div className="small muted" style={{ marginBottom: 8 }}>
         {s.ready
           ? "The lights come back by themselves after a power cut or a Windows Update restart."
@@ -446,7 +460,7 @@ function StartupSection() {
         <span>
           {s.start_at_login
             ? "Helioma starts at login, in the tray."
-            : "Helioma does not start at login. Right-click the Helioma icon in the tray and tick Start at login (and check it isn't switched off in Task Manager › Startup apps)."}
+            : "Helioma does not start at login: switch on Start Helioma when Windows starts, above."}
         </span>
       </div>
     </section>
