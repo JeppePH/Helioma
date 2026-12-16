@@ -72,6 +72,19 @@ with `dev.cmd`. A Helioma started from this folder by `dev.cmd` is stopped first
 Local edits are never overwritten: with uncommitted changes it stops and says so.
 Options: `-Installer` (also build a new setup .exe), `-Branch <name>`, `-NoBuild` (only pull).
 
+## Soak test
+
+```
+.\soak.cmd                  # 72 hours; --hours 24 or --minutes 15 for shorter runs
+```
+
+builds the engine in release mode and runs it against five fake LightNodes on 127.0.0.2 to 127.0.0.6 with 40 strips
+and 7,000 pixels, like the first install, switching scenes every 10 minutes. It takes a sample every minute and
+writes `soak-results\<date-time>\report.md` (pass or fail per check: no crashes or restarts, frame rate, late
+frames, send errors, packets at the nodes, memory trend, render time; CPU for information) and `samples.csv` every
+10 minutes, so a run stopped early still has a report. It uses port 18090 and its own data folder, so it can run
+next to Helioma, but the two share the CPU; for clean numbers close Helioma first or run it on another PC.
+
 ## Run it by hand
 
 Needs Rust (https://rustup.rs) and Node.js 20+.

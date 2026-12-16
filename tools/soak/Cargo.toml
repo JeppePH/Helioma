@@ -1,0 +1,12 @@
+[package]
+name = "helioma-soak"
+version = "0.1.0"
+edition = "2021"
+description = "Long run of the Helioma engine against fake LightNodes, with a report on memory, CPU, frame timing and packets"
+
+[dependencies]
+helioma-engine = { path = "../../engine" }
+helioma-fake-node = { path = "../fake-node" }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }

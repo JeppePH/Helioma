@@ -1,5 +1,5 @@
 [workspace]
-members = ["artnet", "engine", "tools/fake-node"]
+members = ["artnet", "engine", "tools/fake-node", "tools/soak"]
 # The desktop app is its own workspace (Tauri needs WebView libraries the engine does not).
 exclude = ["desktop"]
 resolver = "2"
