@@ -56,6 +56,13 @@ pub struct Project {
     /// settings, `GET/PUT /api/floorplan`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floorplan: Option<Floorplan>,
+    /// Which way north is on the plan: degrees clockwise from "up". 0: up is north.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub north: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 /// Placement of the floor plan picture, in centimetres on the stage.
@@ -323,6 +330,7 @@ impl Project {
             bindings: vec![],
             power: Power::default(),
             floorplan: None,
+            north: 0.0,
         }
     }
 }

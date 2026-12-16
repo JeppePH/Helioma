@@ -309,7 +309,7 @@ fixtures**. LEDs outside a layer's box don't see that layer. Effects that run al
 noise set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max) and an
-opacity. There are six basic generators, each with many settings; **+ Layer** offers each with ready presets.
+opacity. There are seven generators, each with many settings; **+ Layer** offers each with ready presets.
 
 - **Solid** colour, and **White** by colour temperature (Kelvin).
 - **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
@@ -320,6 +320,11 @@ opacity. There are six basic generators, each with many settings; **+ Layer** of
   towards one side. Fire, aurora, water, lava and candle flicker are noise presets.
 - **Chase**: colour, background, speed, width, count, softness, direction.
 - **Sparkle**: colour, background, density, speed, decay.
+- **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
+  the side of the house facing the sun is brighter and warmer, and clouds grey and soften it. Settings: sun side,
+  night brightness, cloud effect. It needs the location (Inputs) for the sun, weather for the clouds, and
+  **north on the plan** (Mapping › Floor plan: drag the dial so N points north). Signal `sun.azimuth` gives the
+  sun's direction (degrees from north). The look **Living sky** is a scene with just this layer.
 
 Projects saved with the old generators (rainbow, clouds, fire, breathe) still load, converted to the new ones.
 

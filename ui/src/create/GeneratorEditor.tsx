@@ -31,10 +31,13 @@ export function swatch(g: Generator): string {
       return stopsCss(g.stops, g.hard, rgbCss);
     case "noise":
       return stopsCss(g.palette, false, rgbCss);
+    case "sky":
+      return "linear-gradient(90deg, #ffcf8a, #8fb6ff)";
   }
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+const compassOf = (deg: number) => ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 const deg = (v: number) => `${Math.round(v)}°`;
 
 /** A setting: label and control. With `param` (the generator field) it gets a signal button. */
@@ -569,6 +572,24 @@ export function GeneratorEditor({
               />
             </Row>
           </Group>
+        </div>
+      );
+    case "sky":
+      return (
+        <div className="grid2">
+          <div className="small muted" style={{ gridColumn: "1 / -1" }}>
+            Follows the real sun and clouds{g.elevation !== undefined ? ` (now: sun ${Math.round(g.elevation)}° high, ${compassOf(g.azimuth ?? 180)}, clouds ${Math.round(g.clouds ?? 0)}%)` : ""}.
+            Set north on the floor plan (Mapping › Floor plan) so the sun side is right. Use Simulate a day to see it at any hour.
+          </div>
+          <Row param="sun_side" label="Sun side" hint="How much brighter and warmer the side facing the sun is">
+            <Slider value={g.sun_side} min={0} max={1} onChange={(v) => set({ sun_side: v }, "ss")} format={pct} />
+          </Row>
+          <Row param="night" label="Night" hint="How bright the night sky stays (50%: moonlit blue)">
+            <Slider value={g.night} min={0} max={1} onChange={(v) => set({ night: v }, "n")} format={pct} />
+          </Row>
+          <Row param="cloud_effect" label="Clouds" hint="How much clouds grey and soften the light">
+            <Slider value={g.cloud_effect} min={0} max={1} onChange={(v) => set({ cloud_effect: v }, "ce")} format={pct} />
+          </Row>
         </div>
       );
     case "sparkle":

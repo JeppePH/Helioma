@@ -71,6 +71,8 @@ export interface Project {
   timezone?: string;
   power?: Power;
   floorplan?: Floorplan;
+  /** Which way north is on the plan: degrees clockwise from up. Absent: up is north. */
+  north?: number;
 }
 
 export interface Power {
@@ -278,7 +280,23 @@ export type Generator =
   | ({ kind: "gradient" } & GradientParams)
   | ({ kind: "noise" } & NoiseParams)
   | ({ kind: "chase" } & ChaseParams)
-  | ({ kind: "sparkle" } & SparkleParams);
+  | ({ kind: "sparkle" } & SparkleParams)
+  | ({ kind: "sky" } & SkyParams);
+
+/** The sky outside. The engine fills in the sun, clouds and north; see Sky in engine/src/generators.rs. */
+export interface SkyParams {
+  /** How much brighter and warmer the side facing the sun is, 0..1. */
+  sun_side: number;
+  /** Night sky brightness, 0..1 (0.5: moonlit blue). */
+  night: number;
+  /** How much clouds grey and soften the light, 0..1. */
+  cloud_effect: number;
+  /** Live: sun height (°), direction (° from north), cloud cover (%), north on the plan (°). */
+  elevation?: number;
+  azimuth?: number;
+  clouds?: number;
+  north?: number;
+}
 
 export interface Layer {
   id: string;

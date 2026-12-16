@@ -81,6 +81,13 @@ export function followableParams(g: Generator): Param[] {
         { key: "speed", label: "Rate", min: 0.05, max: 8, unit: "/s" },
         { key: "decay", label: "Length", min: 0.05, max: 1, ...PCT },
       ];
+    case "sky":
+      return [
+        OPACITY,
+        { key: "sun_side", label: "Sun side", min: 0, max: 1, ...PCT },
+        { key: "night", label: "Night", min: 0, max: 1, ...PCT },
+        { key: "cloud_effect", label: "Clouds", min: 0, max: 1, ...PCT },
+      ];
   }
 }
 

@@ -67,5 +67,10 @@ describe("day simulator helpers", () => {
     const lines = whyLinks(project, scene, view);
     expect(lines[0]).toEqual({ label: "Warm white: kelvin", detail: "3,600 ← Time of day 09:00" });
     expect(lines[1].detail).toBe("×0.75 ← lux 50");
+    const sky = { layers: [{ id: "s", name: "Sky", enabled: true, generator: { kind: "sky", sun_side: 0.7, night: 0.5, cloud_effect: 0.7 }, blend: "normal", opacity: 1 }] } as unknown as Scene;
+    const skyView = {
+      signals: { "sun.elevation": { value: -3.2, updated: 0, source: "sun" }, "sun.azimuth": { value: 310, updated: 0, source: "sun" } },
+    } as unknown as SimView;
+    expect(whyLinks({ north: 20 } as Project, sky, skyView)[0]).toEqual({ label: "Sky: sky", detail: "sun -3° below the horizon, NW, clouds unknown, north 20°" });
   });
 });

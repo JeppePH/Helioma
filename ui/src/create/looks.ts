@@ -17,6 +17,11 @@ function layer(name: string, generator: Generator): Layer {
 
 export const LOOKS: { name: string; scene: Scene }[] = [
   {
+    // The real sky through the day: needs a location (Inputs) and north on the floor plan.
+    name: "Living sky",
+    scene: { layers: [layer("Sky", gen("Real sky"))] },
+  },
+  {
     name: "Warm white",
     scene: { layers: [layer("Warm white", { kind: "kelvin", kelvin: 2700 })] },
   },

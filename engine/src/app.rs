@@ -920,9 +920,34 @@ pub fn shown_scene_at(
         now,
     );
     let scene = bound.as_ref().unwrap_or(base);
-    crate::signals::followed_scene(scene, signals, now)
+    let mut out = crate::signals::followed_scene(scene, signals, now)
         .or(bound)
-        .unwrap_or_else(|| base.clone())
+        .unwrap_or_else(|| base.clone());
+    live_sky(&mut out, project, signals, now);
+    out
+}
+
+/// Sky layers follow the real sun, clouds and the plan's north.
+pub fn live_sky(scene: &mut Scene, project: &Project, signals: &crate::signals::Signals, now: i64) {
+    use crate::generators::Generator;
+    if !scene
+        .layers
+        .iter()
+        .any(|l| matches!(l.generator, Generator::Sky(_)))
+    {
+        return;
+    }
+    let get = |name| crate::signals::fresh(signals, name, now);
+    let (e, a, c) = (
+        get("sun.elevation"),
+        get("sun.azimuth"),
+        get("weather.cloud_cover"),
+    );
+    for l in &mut scene.layers {
+        if let Generator::Sky(s) = &mut l.generator {
+            s.live(e, a, c, project.north);
+        }
+    }
 }
 
 /// Scheduler: once a second (and whenever the state or project changes), end an expired manual

@@ -38,7 +38,7 @@ pub fn fresh(signals: &Signals, name: &str, now: i64) -> Option<f64> {
 pub fn wrap_of(signal: &str) -> Option<f64> {
     match signal {
         "time.hour" => Some(24.0),
-        "weather.wind_direction" => Some(360.0),
+        "weather.wind_direction" | "sun.azimuth" => Some(360.0),
         _ => None,
     }
 }
