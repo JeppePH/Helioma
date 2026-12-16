@@ -18,10 +18,12 @@ interface Props {
   onLight: (patch: Partial<LightState> & { resume?: boolean }) => void;
   dirty: boolean;
   signals: SignalsView | null;
+  /** Open the day simulator on this mode (in Live, where the map is). */
+  onSimulate: (mode: string) => void;
 }
 
 /** Modes: which scene shows when, through the day. */
-export function ScheduleWorkspace({ project, setProject, savedProject, light, schedule, onLight, dirty, signals }: Props) {
+export function ScheduleWorkspace({ project, setProject, savedProject, light, schedule, onLight, dirty, signals, onSimulate }: Props) {
   const names = signalNames(
     signals,
     (project.sensors ?? []).map((s) => s.id),
@@ -108,6 +110,13 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
                   <Icon name="play" size={13} /> Run this mode
                 </button>
               )}
+              <button
+                disabled={!savedHasSel || dirty}
+                title="See this mode on the map at any time, date and weather. The lights keep real time."
+                onClick={() => onSimulate(sel.id)}
+              >
+                <Icon name="modes" size={13} /> Simulate a day
+              </button>
               <button
                 className="ghost danger"
                 disabled={light.mode === sel.id}

@@ -26,6 +26,7 @@ export const api = {
   put: <T,>(path: string, body: unknown) => request<T>("PUT", path, body),
   post: <T,>(path: string, body: unknown) => request<T>("POST", path, body),
   patch: <T,>(path: string, body: unknown) => request<T>("PATCH", path, body),
+  del: <T,>(path: string) => request<T>("DELETE", path),
 };
 
 /** Fetch `path` now and every `ms` milliseconds. `reload` fetches at once. */

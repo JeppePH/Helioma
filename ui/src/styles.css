@@ -489,3 +489,31 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .value-editable:hover { background: rgba(255, 255, 255, 0.06); }
 input.value-edit { min-height: 0; padding: 1px 4px; font-size: 12px; text-align: right; box-sizing: border-box; }
 input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
+
+/* Day simulator */
+.sim-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sim-canvas { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; border: 2px solid transparent; }
+.sim-stage.on .sim-canvas { border-color: var(--accent); box-shadow: inset 0 0 0 1px rgba(245, 176, 65, 0.35); }
+.sim-label { position: absolute; top: var(--s3); left: 50%; transform: translateX(-50%); z-index: 3; background: var(--accent); color: #1c1204; font-weight: 600; font-size: 12px; padding: 4px 12px; border-radius: 999px; box-shadow: var(--shadow); white-space: nowrap; }
+.sim-open { position: absolute; top: var(--s3); left: var(--s3); z-index: 2; background: rgba(17, 19, 22, 0.86); }
+.sim-bar { display: flex; gap: var(--s3); padding: var(--s2) var(--s3) var(--s3); border-top: 1px solid var(--line); background: var(--panel); }
+.sim-main { flex: 1; min-width: 0; display: grid; gap: var(--s2); }
+.sim-controls { gap: 6px; flex-wrap: wrap; }
+.sim-title { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); margin-right: 4px; }
+.sim-weather { gap: 8px; flex-wrap: wrap; }
+.sim-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 14px; }
+.sim-why { width: 300px; flex: none; border-left: 1px solid var(--line); padding-left: var(--s3); display: grid; gap: 4px; align-content: start; max-height: 220px; overflow: auto; }
+.sim-links { margin: 2px 0; padding-left: 16px; display: grid; gap: 2px; }
+.sim-scrub { position: relative; padding-top: 16px; padding-bottom: 14px; cursor: pointer; user-select: none; touch-action: none; }
+.sim-scrub .sky { position: relative; height: 22px; border-radius: 7px 7px 0 0; border: 1px solid var(--line); }
+.sim-scrub .sun-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 214, 120, 0.7); }
+.sim-scrub .sun-mark span { position: absolute; bottom: 100%; left: 0; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; padding-bottom: 2px; }
+.sim-scrub .sun-mark.dawn span, .sim-scrub .sun-mark.dusk span { display: none; }
+.sim-scrub .bands { position: relative; height: 16px; border: 1px solid var(--line); border-top: none; border-radius: 0 0 7px 7px; overflow: hidden; background: #15171b; }
+.sim-scrub .band { position: absolute; top: 0; bottom: 0; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000; padding: 0 4px; overflow: hidden; white-space: nowrap; border-right: 1px solid rgba(0, 0, 0, 0.45); line-height: 16px; }
+.sim-scrub .ticks { position: absolute; left: 0; right: 0; bottom: 0; height: 12px; }
+.sim-scrub .ticks span { position: absolute; font-size: 10px; color: var(--muted); transform: translateX(-50%); }
+.sim-scrub .ticks span:first-child { transform: none; }
+.sim-scrub .thumb { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--accent); box-shadow: 0 0 6px rgba(245, 176, 65, 0.8); pointer-events: none; }
+.sim-scrub .thumb span { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #1c1204; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px; }
+.toolbar ~ .sim-stage .sim-label { top: 56px; }
