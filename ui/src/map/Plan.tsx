@@ -1,6 +1,6 @@
 // Room-first mapping: a floor plan picture under the map, a measuring tool to set its scale,
 // and "walk the strips": each strip lights on the real LEDs in turn and you draw where it is.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { Fixture, Floorplan, Project } from "../types";
 import { NumberInput, Slider } from "../ui";
@@ -167,6 +167,7 @@ export function FloorplanPanel({
         accept="image/png,image/jpeg,image/svg+xml,image/webp"
         onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])}
       />
+      <NorthSetting draft={draft} setDraft={setDraft} />
       {fp && (
         <>
           <div className="grid2" style={{ marginTop: 8 }}>
@@ -258,6 +259,58 @@ export function FloorplanPanel({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** Which way north is on the plan, for the Sky layer's sun side. Drag the dial or type degrees. */
+function NorthSetting({ draft, setDraft }: { draft: Project; setDraft: SetDraft }) {
+  const north = draft.north ?? 0;
+  const setNorth = (v: number) => {
+    const n = Math.round((((v % 360) + 360) % 360) * 10) / 10;
+    setDraft((p) => {
+      const { north: _old, ...rest } = p;
+      return n === 0 ? rest : { ...rest, north: n };
+    }, "north");
+  };
+  const dial = useRef<SVGSVGElement>(null);
+  const fromPointer = (e: { clientX: number; clientY: number; shiftKey: boolean }) => {
+    const r = dial.current?.getBoundingClientRect();
+    if (!r) return;
+    const a = (Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2))) * 180) / Math.PI;
+    setNorth(e.shiftKey ? Math.round(a) : Math.round(a / 5) * 5);
+  };
+  return (
+    <div className="north-setting">
+      <svg
+        ref={dial}
+        viewBox="-30 -30 60 60"
+        width={60}
+        height={60}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          fromPointer(e);
+        }}
+        onPointerMove={(e) => e.buttons === 1 && fromPointer(e)}
+        aria-label="North on the plan"
+      >
+        <circle r={27} className="dial" />
+        <g transform={`rotate(${north})`}>
+          <path d="M0 -14 L5 5 L0 1 L-5 5 Z" className="needle" />
+          <text y={-17} textAnchor="middle" className="n">
+            N
+          </text>
+        </g>
+      </svg>
+      <div className="grow">
+        <b className="small">North on the plan</b>
+        <div className="row small" style={{ gap: 6, marginTop: 4 }}>
+          <NumberInput value={north} min={0} max={359} step={5} width={64} onChange={setNorth} />° clockwise from up
+        </div>
+        <div className="small muted" style={{ marginTop: 4 }}>
+          Drag the dial so N points to real north. The Sky layer uses it to light the side of the house facing the sun.
+        </div>
+      </div>
     </div>
   );
 }

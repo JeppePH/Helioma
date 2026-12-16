@@ -6,6 +6,7 @@ import type {
   GradientParams,
   NoiseParams,
   Rgb,
+  SkyParams,
   SparkleParams,
   Stop,
 } from "../types";
@@ -67,6 +68,8 @@ export const SPARKLE: SparkleParams = {
   decay: 1,
 };
 
+export const SKY: SkyParams = { sun_side: 0.7, night: 0.5, cloud_effect: 0.7 };
+
 export const GENERATORS: {
   kind: Generator["kind"];
   label: string;
@@ -108,6 +111,12 @@ export const GENERATORS: {
     label: "Sparkle",
     help: "Random pixels flash and fade",
     make: () => ({ kind: "sparkle", ...SPARKLE }),
+  },
+  {
+    kind: "sky",
+    label: "Sky",
+    help: "The real sky: follows the sun and the clouds, brighter on the side facing the sun",
+    make: () => ({ kind: "sky", ...SKY }),
   },
 ];
 
@@ -215,6 +224,16 @@ export const PRESETS: {
     group: "White",
     label: "Candle light",
     make: () => ({ kind: "kelvin", kelvin: 1900 }),
+  },
+  {
+    group: "Sky",
+    label: "Real sky",
+    make: () => ({ kind: "sky", ...SKY }),
+  },
+  {
+    group: "Sky",
+    label: "Soft sky",
+    make: () => ({ kind: "sky", sun_side: 0.35, night: 0.3, cloud_effect: 0.9 }),
   },
   {
     group: "Solid",

@@ -241,6 +241,127 @@ impl Default for Sparkle {
     }
 }
 
+/// The sky outside, for rooms that follow the real day. The engine fills in where the sun is, the
+/// clouds and which way north is (see [`Sky::live`]); the settings say how strongly the sun side
+/// stands out and how bright the night stays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sky {
+    /// How much brighter and warmer the side facing the sun is, 0 (even) ..1.
+    pub sun_side: f32,
+    /// Night sky brightness, 0 (dark) ..1; 0.5 is a moonlit blue.
+    pub night: f32,
+    /// How much the clouds grey and soften the light, 0..1.
+    pub cloud_effect: f32,
+    /// Sun height in degrees (from `sun.elevation`).
+    pub elevation: f32,
+    /// Sun direction, degrees clockwise from north (from `sun.azimuth`).
+    pub azimuth: f32,
+    /// Cloud cover 0..100 % (from `weather.cloud_cover`).
+    pub clouds: f32,
+    /// Which way north is on the plan, degrees clockwise from up (from the project).
+    pub north: f32,
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            sun_side: 0.7,
+            night: 0.5,
+            cloud_effect: 0.7,
+            // Until the engine fills them in: a fair afternoon, sun in the south.
+            elevation: 30.0,
+            azimuth: 180.0,
+            clouds: 0.0,
+            north: 0.0,
+        }
+    }
+}
+
+/// Sky colours by sun height: (degrees, colour facing the sun, colour facing away).
+const SKY_KEYS: [(f32, Rgb, Rgb); 7] = [
+    (-18.0, [0.02, 0.03, 0.09], [0.02, 0.03, 0.09]),
+    (-8.0, [0.10, 0.08, 0.22], [0.04, 0.06, 0.16]),
+    (-3.0, [0.75, 0.30, 0.35], [0.15, 0.15, 0.40]),
+    (2.0, [1.00, 0.50, 0.18], [0.35, 0.40, 0.75]),
+    (10.0, [1.00, 0.78, 0.50], [0.50, 0.65, 1.00]),
+    (35.0, [1.00, 0.95, 0.88], [0.55, 0.72, 1.00]),
+    (90.0, [1.00, 0.95, 0.88], [0.55, 0.72, 1.00]),
+];
+
+fn mix(a: Rgb, b: Rgb, k: f32) -> Rgb {
+    [
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k,
+    ]
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+
+impl Sky {
+    /// Fill in the sun, clouds and north from live values (signals and the project).
+    pub fn live(
+        &mut self,
+        elevation: Option<f64>,
+        azimuth: Option<f64>,
+        clouds: Option<f64>,
+        north: f32,
+    ) {
+        if let Some(e) = elevation {
+            self.elevation = e as f32;
+        }
+        if let Some(a) = azimuth {
+            self.azimuth = a as f32;
+        }
+        if let Some(c) = clouds {
+            self.clouds = c as f32;
+        }
+        self.north = north;
+    }
+
+    /// The two sky colours at the current sun height: facing the sun, facing away.
+    fn colours(&self) -> (Rgb, Rgb) {
+        let e = self.elevation.clamp(-18.0, 90.0);
+        let i = SKY_KEYS
+            .windows(2)
+            .position(|w| e <= w[1].0)
+            .unwrap_or(SKY_KEYS.len() - 2);
+        let (a, b) = (SKY_KEYS[i], SKY_KEYS[i + 1]);
+        let k = ((e - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+        (mix(a.1, b.1, k), mix(a.2, b.2, k))
+    }
+
+    pub fn sample(&self, p: &PixelCtx) -> Rgb {
+        let (toward, away) = self.colours();
+        let clouds = (self.clouds / 100.0).clamp(0.0, 1.0) * self.cloud_effect.clamp(0.0, 1.0);
+        // Which way the pixel lies from the middle of the room, as a compass bearing.
+        let dx = (p.x - 0.5) * p.aspect.max(0.01);
+        let dy = p.y - 0.5;
+        let r = (dx.hypot(dy) / 0.5 * 2.0).min(1.0);
+        let bearing = dx.atan2(-dy).to_degrees() - self.north;
+        let d = (bearing - self.azimuth).to_radians();
+        // 1 on the sun side, 0 opposite; near the middle of the room, in between.
+        let facing = 0.5 + (0.5 * d.cos()) * r;
+        let side = (self.sun_side.clamp(0.0, 1.0) * (1.0 - 0.9 * clouds)).clamp(0.0, 1.0);
+        let w = 0.5 + (facing - 0.5) * side;
+        let mut c = mix(away, toward, w);
+        // Clouds: greyer, and dimmer by day.
+        let grey = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
+        c = mix(c, [grey * 0.97, grey, grey * 1.04], 0.75 * clouds);
+        let day = smoothstep(-2.0, 10.0, self.elevation);
+        let dim = 1.0 - 0.35 * clouds * day;
+        // Night brightness: 0.5 keeps the colours above, 0 is dark, 1 twice as bright.
+        let night = 1.0
+            + (self.night.clamp(0.0, 1.0) * 2.0 - 1.0)
+                * (1.0 - smoothstep(-10.0, -2.0, self.elevation));
+        c.map(|v| (v * dim * night).max(0.0))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", from = "Legacy")]
 pub enum Generator {
@@ -258,6 +379,9 @@ pub enum Generator {
     Chase(Chase),
     /// Random pixels flash and fade.
     Sparkle(Sparkle),
+    /// The sky outside: its colour follows the sun's height, the side of the house facing the
+    /// sun is lit warmer and brighter, and clouds soften it all.
+    Sky(Sky),
 }
 
 impl Default for Generator {
@@ -280,6 +404,7 @@ enum Legacy {
     Noise(NoiseLegacy),
     Chase(Chase),
     Sparkle(Sparkle),
+    Sky(Sky),
     Rainbow {
         #[serde(default)]
         speed: f32,
@@ -338,6 +463,7 @@ impl From<Legacy> for Generator {
             }
             Legacy::Chase(c) => Generator::Chase(c),
             Legacy::Sparkle(s) => Generator::Sparkle(s),
+            Legacy::Sky(s) => Generator::Sky(s),
             Legacy::Rainbow {
                 speed,
                 scale,
@@ -427,6 +553,7 @@ impl Generator {
             Generator::Noise(n) => n.sample(p, t),
             Generator::Chase(c) => c.sample(p, t),
             Generator::Sparkle(s) => s.sample(p, t),
+            Generator::Sky(s) => s.sample(p),
         }
     }
 }
@@ -1031,5 +1158,101 @@ mod stats {
             let sd = (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt();
             println!("{style:?} mean {m:.3} sd {sd:.3}");
         }
+    }
+}
+
+#[cfg(test)]
+mod sky_tests {
+    use super::*;
+
+    /// A pixel at the edge of a square room: up, down, right or left on the plan.
+    fn at((x, y): (f32, f32)) -> PixelCtx {
+        PixelCtx {
+            x,
+            y,
+            aspect: 1.0,
+            ..Default::default()
+        }
+    }
+    const UP: (f32, f32) = (0.5, 0.0);
+    const DOWN: (f32, f32) = (0.5, 1.0);
+    const RIGHT: (f32, f32) = (1.0, 0.5);
+    const LEFT: (f32, f32) = (0.0, 0.5);
+    fn sum(c: Rgb) -> f32 {
+        c[0] + c[1] + c[2]
+    }
+    fn sky(elevation: f32, azimuth: f32) -> Sky {
+        Sky {
+            elevation,
+            azimuth,
+            ..Sky::default()
+        }
+    }
+
+    #[test]
+    fn the_sun_side_is_brighter_and_warmer() {
+        // Afternoon sun in the south-west; up is north, so the bottom-left of the plan faces it.
+        let s = sky(25.0, 225.0);
+        let sun = s.sample(&at(DOWN));
+        let shade = s.sample(&at(UP));
+        assert!(sum(sun) > sum(shade), "{sun:?} {shade:?}");
+        assert!(sun[0] / sun[2] > shade[0] / shade[2], "{sun:?} {shade:?}");
+        // West (left) is nearer the sun than east (right).
+        assert!(sum(s.sample(&at(LEFT))) > sum(s.sample(&at(RIGHT))));
+    }
+
+    #[test]
+    fn north_turns_the_plan() {
+        // Sun due east. With up = north, the right side faces it; with north to the right of up
+        // (90°), east is down on the plan.
+        let mut s = sky(20.0, 90.0);
+        assert!(sum(s.sample(&at(RIGHT))) > sum(s.sample(&at(DOWN))));
+        s.north = 90.0;
+        assert!(sum(s.sample(&at(DOWN))) > sum(s.sample(&at(RIGHT))));
+    }
+
+    #[test]
+    fn dusk_glows_and_night_is_dark_blue() {
+        let dusk = sky(0.0, 300.0);
+        let glow = dusk.sample(&at(LEFT));
+        assert!(glow[0] > glow[2], "orange toward the setting sun {glow:?}");
+        let night = sky(-20.0, 0.0).sample(&at(UP));
+        assert!(night[2] > night[0] && sum(night) < 0.2, "{night:?}");
+        let darker = Sky {
+            night: 0.0,
+            ..sky(-20.0, 0.0)
+        };
+        assert!(sum(darker.sample(&at(UP))) < 1e-6);
+    }
+
+    #[test]
+    fn clouds_soften_and_grey_the_light() {
+        let clear = sky(25.0, 180.0);
+        let cloudy = Sky {
+            clouds: 100.0,
+            ..clear.clone()
+        };
+        let spread = |s: &Sky| sum(s.sample(&at(DOWN))) - sum(s.sample(&at(UP)));
+        assert!(spread(&cloudy) < spread(&clear) * 0.5);
+        let c = cloudy.sample(&at(UP));
+        assert!((c[2] - c[0]).abs() < 0.2, "greyish {c:?}");
+    }
+
+    #[test]
+    fn live_values_fill_in() {
+        let mut s = Sky::default();
+        s.live(Some(-4.0), Some(270.0), None, 45.0);
+        assert_eq!(
+            (s.elevation, s.azimuth, s.clouds, s.north),
+            (-4.0, 270.0, 0.0, 45.0)
+        );
+        let g: Generator = serde_json::from_str(r#"{"kind":"sky","sun_side":0.3}"#).unwrap();
+        assert_eq!(
+            g,
+            Generator::Sky(Sky {
+                sun_side: 0.3,
+                ..Sky::default()
+            })
+        );
     }
 }

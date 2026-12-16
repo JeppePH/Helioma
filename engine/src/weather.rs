@@ -333,8 +333,9 @@ pub fn clock_signals(
     let hours = crate::schedule::local_hours(project, utc);
     let mut out = vec![("time.hour", (hours * 1000.0).round() / 1000.0, "clock", "h")];
     if let Some(s) = project.site {
-        let e = crate::sun::elevation(utc, s.latitude, s.longitude);
+        let (e, a) = crate::sun::position(utc, s.latitude, s.longitude);
         out.push(("sun.elevation", (e * 100.0).round() / 100.0, "sun", "°"));
+        out.push(("sun.azimuth", (a * 100.0).round() / 100.0, "sun", "°"));
     }
     out
 }

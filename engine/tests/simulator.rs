@@ -408,3 +408,55 @@ fn day_at_a_glance_has_each_zone_through_the_day() {
     let expect = helioma_engine::render::to_u8(color[0] * brightness_curve(l.brightness));
     assert_eq!(at(&g.rows[0], 23 * 60 + 30)[0], expect);
 }
+
+#[test]
+fn sky_layers_follow_the_simulated_sun_and_north() {
+    use helioma_engine::generators::{Generator, Sky};
+    let tz: chrono_tz::Tz = "Europe/Copenhagen".parse().unwrap();
+    let mut p = project();
+    p.north = 30.0;
+    p.modes[0].slots[0].instead = None;
+    p.scenes[0].scene.layers = vec![Layer {
+        generator: Generator::Sky(Sky::default()),
+        ..Layer::default()
+    }];
+    let light = helioma_engine::state::LightState {
+        mode: Some("home".into()),
+        ..Default::default()
+    };
+    let sky_at = |at: &str, clouds: f64| {
+        let req = SimRequest {
+            signals: BTreeMap::from([("weather.cloud_cover".into(), clouds)]),
+            ..Default::default()
+        };
+        let (v, l) = sim::evaluate(
+            &p,
+            &light,
+            &Signals::new(),
+            &req,
+            sim::parse_at(at).unwrap(),
+            &tz,
+        );
+        assert_eq!(v.scene.as_deref(), Some("day"));
+        let scene = app::shown_scene_at(&l, &p, &v.signals, v.unix);
+        match &scene.layers[0].generator {
+            Generator::Sky(s) => s.clone(),
+            g => panic!("{g:?}"),
+        }
+    };
+    let morning = sky_at("2026-06-21T07:00", 10.0);
+    let evening = sky_at("2026-06-21T20:00", 90.0);
+    assert!(
+        (60.0..120.0).contains(&morning.azimuth),
+        "{}",
+        morning.azimuth
+    );
+    assert!(
+        (260.0..320.0).contains(&evening.azimuth),
+        "{}",
+        evening.azimuth
+    );
+    assert!(morning.elevation > 10.0 && evening.elevation < morning.elevation + 20.0);
+    assert_eq!((morning.clouds, evening.clouds), (10.0, 90.0));
+    assert_eq!(morning.north, 30.0);
+}

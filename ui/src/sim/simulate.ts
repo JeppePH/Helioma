@@ -1,5 +1,5 @@
 // Day simulator: pure helpers for the Simulate bar (presets, times, the Why panel).
-import { formatSignal, mapBinding, signalLabel } from "../signals";
+import { compass, formatSignal, mapBinding, signalLabel } from "../signals";
 import type { Project, Scene, SimRequest, SimView, SunEvent } from "../types";
 
 /** What the bar holds. Lives in the UI only; the engine keeps its own copy for 10 minutes. */
@@ -218,6 +218,13 @@ export function whyLinks(project: Project, scene: Scene | null, view: SimView): 
   const out: WhyLine[] = [];
   for (const l of scene?.layers ?? []) {
     if (!l.enabled) continue;
+    if (l.generator.kind === "sky") {
+      const e = value("sun.elevation");
+      const a = value("sun.azimuth");
+      const c = value("weather.cloud_cover");
+      const sun = e === undefined ? "no location set" : `sun ${Math.round(e)}° ${e < 0 ? "below the horizon" : "high"}${a === undefined ? "" : `, ${compass(a)}`}`;
+      out.push({ label: `${l.name}: sky`, detail: `${sun}, clouds ${c === undefined ? "unknown" : `${Math.round(c)}%`}, north ${project.north ?? 0}°` });
+    }
     for (const f of l.follow ?? []) {
       if (f.enabled === false) continue;
       const v = value(f.signal);

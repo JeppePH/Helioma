@@ -1028,6 +1028,15 @@ export function MapCanvas({
           {hint}
         </div>
       )}
+      {project.north !== undefined && project.north !== 0 && (
+        <div className="map-compass" title={`North is ${project.north}° clockwise from up (set in Mapping › Floor plan)`}>
+          <svg viewBox="-12 -12 24 24" width={24} height={24}>
+            <g transform={`rotate(${project.north})`}>
+              <path d="M0 -10 L4 3 L0 1 L-4 3 Z" fill="#f5b041" />
+            </g>
+          </svg>
+        </div>
+      )}
       <div className="zoom">
         {contentScene !== undefined && (
           <button

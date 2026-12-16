@@ -69,6 +69,12 @@ fn decl_eq_time(t: f64) -> (f64, f64) {
 
 /// Height of the sun above the horizon in degrees at `utc` (negative below it).
 pub fn elevation(utc: chrono::DateTime<chrono::Utc>, lat: f64, lon: f64) -> f64 {
+    position(utc, lat, lon).0
+}
+
+/// Where the sun is at `utc`: (height above the horizon, direction in degrees clockwise from
+/// north: 90 east, 180 south, 270 west).
+pub fn position(utc: chrono::DateTime<chrono::Utc>, lat: f64, lon: f64) -> (f64, f64) {
     let jd = utc.timestamp() as f64 / 86_400.0 + 2_440_587.5;
     let (decl, eq_time) = decl_eq_time((jd - 2_451_545.0) / 36_525.0);
     let minutes = (utc.timestamp().rem_euclid(86_400)) as f64 / 60.0;
@@ -76,7 +82,14 @@ pub fn elevation(utc: chrono::DateTime<chrono::Utc>, lat: f64, lon: f64) -> f64 
     let ha = (true_solar / 4.0 - 180.0).to_radians();
     let latr = lat.to_radians();
     let cos_zenith = latr.sin() * decl.sin() + latr.cos() * decl.cos() * ha.cos();
-    90.0 - cos_zenith.clamp(-1.0, 1.0).acos().to_degrees()
+    let elevation = 90.0 - cos_zenith.clamp(-1.0, 1.0).acos().to_degrees();
+    let azimuth = (ha
+        .sin()
+        .atan2(ha.cos() * latr.sin() - decl.tan() * latr.cos())
+        .to_degrees()
+        + 180.0)
+        .rem_euclid(360.0);
+    (elevation, azimuth)
 }
 
 #[cfg(test)]
@@ -119,6 +132,19 @@ mod tests {
             .with_ymd_and_hms(2026, 6, 21, 23, 10, 0)
             .unwrap();
         assert!(elevation(night, 55.676, 12.568) < 0.0);
+    }
+
+    #[test]
+    fn azimuth_east_south_west() {
+        use chrono::TimeZone;
+        let at = |h, m| chrono::Utc.with_ymd_and_hms(2026, 6, 21, h, m, 0).unwrap();
+        // Copenhagen midsummer: solar noon due south; morning to the east, evening to the west.
+        let (_, noon) = position(at(11, 10), 55.676, 12.568);
+        assert!((noon - 180.0).abs() < 2.0, "{noon}");
+        let (_, morning) = position(at(4, 0), 55.676, 12.568);
+        assert!((50.0..110.0).contains(&morning), "{morning}");
+        let (_, evening) = position(at(18, 0), 55.676, 12.568);
+        assert!((250.0..310.0).contains(&evening), "{evening}");
     }
 
     #[test]
