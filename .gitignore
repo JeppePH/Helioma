@@ -5,3 +5,4 @@ ui/dist/
 .env
 *.tsbuildinfo
 logs/
+soak-results/

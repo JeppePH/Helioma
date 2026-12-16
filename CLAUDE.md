@@ -50,5 +50,6 @@ cd ui && npm run build                                 # type-check + build
 - Pure logic (model, colour, sampling, Art-Net packets) gets unit tests.
 - GitHub Actions (`.github/workflows/checks.yml`) runs fmt, clippy, engine tests, UI tests and build, and desktop
   clippy on Windows for every push to main and every PR. Keep it green; check it before telling Jay to update.
-- Output is tested against a fake node that receives Art-Net on 127.0.0.1 (planned: `tools/fake-node`).
-- Before a release: 72-hour soak run with memory, CPU and frame-time checks.
+- Output is tested against a fake node that receives Art-Net on 127.0.0.1 (`tools/fake-node`).
+- Before a release: 72-hour soak run with memory, CPU and frame-time checks: `soak.cmd` (tools/soak), report in
+  `soak-results/<date-time>/report.md`.
