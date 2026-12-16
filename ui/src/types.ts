@@ -365,6 +365,8 @@ export interface Startup {
   auto_logon_user: string | null;
   this_user: string | null;
   start_at_login: boolean | null;
+  /** Start at login can be switched from here (an installed Helioma). */
+  can_set: boolean;
   ready: boolean;
 }
 

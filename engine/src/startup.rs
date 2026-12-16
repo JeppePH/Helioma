@@ -16,6 +16,8 @@ pub struct Startup {
     /// The Helioma desktop app is set to start at login (tray: Start at login) and not switched
     /// off in Task Manager > Startup apps.
     pub start_at_login: Option<bool>,
+    /// Start at login can be switched here (an installed Helioma on Windows).
+    pub can_set: bool,
 }
 
 impl Startup {
@@ -51,7 +53,9 @@ pub fn approved(value: Option<&[u8]>) -> bool {
 pub fn check() -> Startup {
     #[cfg(windows)]
     {
-        win::check()
+        let mut s = win::check();
+        s.can_set = crate::update::install_dir().is_some();
+        s
     }
     #[cfg(not(windows))]
     {
@@ -59,14 +63,81 @@ pub fn check() -> Startup {
     }
 }
 
+/// The command Windows runs at login: the desktop app, started in the tray. The same as the
+/// tray's Start at login writes (tauri-plugin-autostart), so the two stay in step.
+pub fn login_command(app: &std::path::Path) -> String {
+    format!("\"{}\" --hidden", app.display())
+}
+
+/// Switch start at login on or off for this Windows user. Only for an installed Helioma.
+pub fn set_start_at_login(on: bool) -> Result<(), String> {
+    let dir = crate::update::install_dir()
+        .ok_or("this Helioma runs from source (dev.cmd); install it to start it at login")?;
+    let app = crate::update::desktop_exe(&dir).ok_or("the Helioma app was not found")?;
+    #[cfg(windows)]
+    {
+        win::set(on, &login_command(&dir.join(app)))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (on, app);
+        Err("start at login is only for Windows".into())
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::{approved, Startup, APP_NAME};
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
-        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY,
-        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER,
+        HKEY_LOCAL_MACHINE, REG_BINARY, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_EXPAND_SZ,
+        RRF_RT_REG_SZ,
     };
+
+    /// What Task Manager writes for an enabled startup entry.
+    const ENABLED: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    pub fn set(on: bool, command: &str) -> Result<(), String> {
+        let (run, approved, name) = (wide(RUN), wide(APPROVED), wide(APP_NAME));
+        if on {
+            let cmd = wide(command);
+            // SAFETY: NUL-terminated strings; the data length is the string's in bytes.
+            let r = unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    run.as_ptr(),
+                    name.as_ptr(),
+                    REG_SZ,
+                    cmd.as_ptr().cast(),
+                    (cmd.len() * 2) as u32,
+                )
+            };
+            if r != ERROR_SUCCESS {
+                return Err(format!("could not write the startup entry (error {r})"));
+            }
+            // Also undo "Disabled" in Task Manager > Startup apps, as the tray does.
+            // SAFETY: as above, with a 12-byte buffer.
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    approved.as_ptr(),
+                    name.as_ptr(),
+                    REG_BINARY,
+                    ENABLED.as_ptr().cast(),
+                    ENABLED.len() as u32,
+                )
+            };
+        } else {
+            // SAFETY: NUL-terminated strings.
+            let r = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, run.as_ptr(), name.as_ptr()) };
+            if r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND {
+                return Err(format!("could not remove the startup entry (error {r})"));
+            }
+        }
+        Ok(())
+    }
 
     const WINLOGON: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
     const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
@@ -152,6 +223,7 @@ mod win {
             auto_logon_user,
             this_user: std::env::var("USERNAME").ok(),
             start_at_login: Some(registered && enabled),
+            can_set: false,
         }
     }
 }
@@ -159,6 +231,15 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_command_starts_in_the_tray() {
+        let p = std::path::Path::new(r"C:\Users\Lights\AppData\Local\Helioma\helioma-desktop.exe");
+        assert_eq!(
+            login_command(p),
+            r#""C:\Users\Lights\AppData\Local\Helioma\helioma-desktop.exe" --hidden"#
+        );
+    }
 
     #[test]
     fn task_manager_switch() {
@@ -177,6 +258,7 @@ mod tests {
             auto_logon_user: Some("SERVER\\Lights".into()),
             this_user: Some("lights".into()),
             start_at_login: Some(true),
+            can_set: true,
         };
         assert!(s.ready());
         s.auto_logon_user = Some("someone@example.com".into());

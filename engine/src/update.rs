@@ -263,7 +263,7 @@ async fn download(release: &Release, to: &Path) -> Result<(), String> {
 }
 
 /// The desktop app in the install folder: the .exe that is neither the engine nor the uninstaller.
-fn desktop_exe(dir: &Path) -> Option<String> {
+pub(crate) fn desktop_exe(dir: &Path) -> Option<String> {
     std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok())
