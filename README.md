@@ -213,6 +213,8 @@ mode's slots under it), Play at 1, 2 or 5 minutes per day, weather presets (clea
 sliders for the weather and each sensor, and a mode picker. **Why?** explains the moment: mode, slot and scene, a
 weather or sensor scene that took over, brightness, and every linked setting with its signal value. In Scenes it
 plays the open scene through the day (no mode), so day curves can be checked at 06:30 or in January.
+Under the scrubber, **the day at a glance** shows each zone's light every 5 minutes for that date, mode and weather;
+click it to jump there.
 The engine keeps a simulation in memory only and drops it 10 minutes after the window last asked for it.
 
 ### Settings: weather, sensors, Home Assistant, power, access, backups
@@ -339,6 +341,7 @@ On/off, brightness, what runs now and why (with Resume), the mode, the saved sce
 | `PUT /api/signals/{name}` | `{"value": 12, "unit": "lx"}`: push a sensor value |
 | `GET /api/schedule` | The running mode, its current and next slot, a manual hold, today's sun times |
 | `GET/PUT/DELETE /api/simulate` | Day simulator: `{"at": "2026-06-21T18:30", "mode": "home", "signals": {"weather.cloud_cover": 90}}` shows on the map what the lights would do then; the real lights keep real time. Memory only; ends 10 min after the last PUT. GET returns the slot, scene, signals and brightness behind it |
+| `POST /api/simulate/glance` | `{"date": "2026-06-21", "mode": "home", "signals": {…}}`: each zone's colour every 5 minutes (`rrggbb` per step) |
 | `GET /api/simulate/timeline` | `?date=2026-06-21&mode=home`: sun times and which slot runs when (minutes after midnight) |
 | `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |
 | `POST /api/content` | `{"scene": …, "cols": 200}`: binary image of the stage content (the scene on the lights when `scene` is left out; the simulated scene while simulating) |

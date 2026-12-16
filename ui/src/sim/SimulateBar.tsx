@@ -1,8 +1,9 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api } from "../api";
 import { swatch } from "../create/GeneratorEditor";
 import { Icon } from "../icons";
 import { formatSignal, signalLabel } from "../signals";
-import type { LightState, Project, SignalsView, SunEvent } from "../types";
+import type { LightState, Project, SignalsView, SimGlance, SunEvent } from "../types";
 import { Slider } from "../ui";
 import { frameLabel, hm, minuteOf, skyGradient, SPEEDS, WEATHER_PRESETS, WEATHER_SLIDERS, whyLinks } from "./simulate";
 import type { Simulation } from "./useSimulation";
@@ -113,6 +114,7 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
         </div>
 
         <Scrubber sim={sim} project={project} showBands={!noMode} />
+        <DayAtAGlance sim={sim} noMode={!!noMode} />
 
         <div className="row sim-weather">
           <span className="small muted">Weather</span>
@@ -283,6 +285,73 @@ function Scrubber({ sim, project, showBands }: { sim: Simulation; project: Proje
       <div className="thumb" style={{ left: pct(s.minute) }}>
         <span>{hm(Math.floor(s.minute))}</span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The whole day of the house in one picture: one row per zone, its colour every 5 minutes, as
+ * the engine works it out for this date, mode and weather. Click a moment to go there.
+ */
+function DayAtAGlance({ sim, noMode }: { sim: Simulation; noMode: boolean }) {
+  const s = sim.settings!;
+  const [glance, setGlance] = useState<SimGlance | null>(null);
+  const [busy, setBusy] = useState(false);
+  const key = JSON.stringify({ date: s.date, mode: noMode ? null : s.mode, signals: s.signals });
+  useEffect(() => {
+    let stop = false;
+    const t = window.setTimeout(() => {
+      setBusy(true);
+      const body: { date: string; mode?: string | null; signals: Record<string, number> } = { date: s.date, signals: s.signals };
+      if (noMode) body.mode = null;
+      else if (s.mode !== undefined) body.mode = s.mode;
+      api
+        .post<SimGlance>("/api/simulate/glance", body)
+        .then((g) => !stop && setGlance(g))
+        .catch(() => !stop && setGlance(null))
+        .finally(() => !stop && setBusy(false));
+    }, 300);
+    return () => {
+      stop = true;
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  if (!glance || glance.rows.length === 0) return busy ? <div className="small muted">Working out the day…</div> : null;
+  const jump = (e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const m = Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * 1439);
+    sim.play(null);
+    sim.change((x) => ({ ...x, minute: m }));
+  };
+  return (
+    <div className="glance" onClick={jump} title="The day at a glance: each zone's light every 5 minutes. Click to go there.">
+      {glance.rows.map((row) => (
+        <GlanceRowCanvas key={row.zone ?? "-"} name={row.name} colors={row.colors} />
+      ))}
+      <div className="glance-thumb" style={{ left: `${(s.minute / 1440) * 100}%` }} />
+    </div>
+  );
+}
+
+function GlanceRowCanvas({ name, colors }: { name: string; colors: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const steps = colors.length / 6;
+  useEffect(() => {
+    const c = ref.current?.getContext("2d");
+    if (!c) return;
+    const img = c.createImageData(steps, 1);
+    for (let i = 0; i < steps; i++) {
+      // Light levels are linear; lift them for the screen so a dim night looks dim, not black.
+      for (let k = 0; k < 3; k++) img.data[i * 4 + k] = 255 * Math.pow(parseInt(colors.slice(i * 6 + k * 2, i * 6 + k * 2 + 2), 16) / 255, 1 / 2.2);
+      img.data[i * 4 + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+  }, [colors, steps]);
+  return (
+    <div className="glance-row">
+      <canvas ref={ref} width={steps} height={1} />
+      <span>{name}</span>
     </div>
   );
 }

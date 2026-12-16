@@ -278,6 +278,11 @@ impl OutputFrame {
     /// Fill every universe from `scene` at time `t`, scaled by `gain` (0..1).
     /// With `identify` (one flag per fixture, in project order), only the flagged fixtures light,
     /// in white, and the rest is dark.
+    /// Where every mapped pixel is (wiring order), e.g. to sample a scene without sending it.
+    pub fn pixel_ctxs(&self) -> impl Iterator<Item = &crate::render::PixelCtx> + '_ {
+        self.pixels.iter().map(|p| &p.ctx)
+    }
+
     pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
         self.render_with(|p, t| scene.sample(p, t), t, gain, identify)
     }
