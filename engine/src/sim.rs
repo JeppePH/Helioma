@@ -1,5 +1,5 @@
-//! Day simulator: shows on the map what the lights would do at another time of day, on another
-//! date or in other weather, while the real lights keep real time. It uses the same functions as
+//! Day simulator: the lights (and so the map) show what they would do at another time of day, on
+//! another date or in other weather. What you see is what the lights send, also while simulating. It uses the same functions as
 //! the live engine (the scheduler's `active_slot`, the slot's `scene_now`, `shown_scene_at`), so
 //! a simulated moment shows exactly what the lights will show then.
 //!
@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 /// A simulation ends this long after its last change (the UI sends a heartbeat while open).
 pub const EXPIRES_AFTER: Duration = Duration::from_secs(600);
-/// How often the simulated frame is drawn for the map (the live preview runs at 10 fps too).
+/// How often the simulated scene is worked out again (signals and slots change slowly; scrubbing
+/// and Play also refresh it at once).
 const DRAW_EVERY: Duration = Duration::from_millis(100);
 
 /// What to simulate, as the UI sends it.
@@ -45,8 +46,9 @@ pub struct Sim {
     pub request: SimRequest,
     pub at: NaiveDateTime,
     pub until: Instant,
-    /// The scene the simulated frame shows (for the map's content image).
+    /// The simulated scene and its output gain; the frame loop sends this while it is set.
     pub scene: Option<Arc<Scene>>,
+    pub gain: f32,
 }
 
 /// The simulated moment, and why it looks the way it does.
@@ -430,9 +432,39 @@ pub fn set(shared: &Shared, request: SimRequest) -> Result<SimView, String> {
         at,
         until: Instant::now() + EXPIRES_AFTER,
         scene: None,
+        gain: 0.0,
     });
+    let view = refresh(shared);
     shared.sim_on.store(true, Ordering::Relaxed);
-    Ok(view_now(shared).map(|v| v.0).unwrap_or_default())
+    Ok(view.unwrap_or_default())
+}
+
+/// Work out the simulated scene and gain for the frame loop. Returns the explanation.
+fn refresh(shared: &Shared) -> Option<SimView> {
+    let (view, sim_light) = view_now(shared)?;
+    let project = shared.project.borrow().clone();
+    let scene = Arc::new(crate::app::shown_scene_at(
+        &sim_light,
+        &project,
+        &view.signals,
+        view.unix,
+    ));
+    let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
+    if let Some(s) = shared.sim.lock().unwrap().as_mut() {
+        s.scene = Some(scene);
+        s.gain = gain;
+    }
+    Some(view)
+}
+
+/// The simulated scene and gain while a simulation runs (read by the frame loop each frame).
+pub fn on_lights(shared: &Shared) -> Option<(Arc<Scene>, f32)> {
+    if !shared.sim_on.load(Ordering::Relaxed) {
+        return None;
+    }
+    let g = shared.sim.lock().unwrap();
+    let s = g.as_ref()?;
+    Some((s.scene.clone()?, s.gain))
 }
 
 pub fn stop(shared: &Shared) {
@@ -454,12 +486,12 @@ pub fn content_scene(shared: &Shared) -> Arc<Scene> {
     shared.shown.lock().unwrap().clone()
 }
 
-/// Draws the simulated frame for the map at 10 fps while a simulation runs. Off the send path:
-/// the real lights never see it.
+/// Keeps the simulated scene up to date (project, light or signal changes) and ends a
+/// simulation nobody has asked for in [`EXPIRES_AFTER`], so the house never stays in a simulated
+/// time.
 pub async fn run_simulation(shared: Arc<Shared>) {
     let mut ticker = tokio::time::interval(DRAW_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut frame: Option<(Arc<Project>, OutputFrame)> = None;
     loop {
         ticker.tick().await;
         let expired = shared
@@ -469,42 +501,14 @@ pub async fn run_simulation(shared: Arc<Shared>) {
             .as_ref()
             .map(|s| Instant::now() >= s.until);
         match expired {
-            None => {
-                frame = None;
-                continue;
-            }
+            None => continue,
             Some(true) => {
                 tracing::info!("day simulator ended (no change for 10 minutes)");
                 stop(&shared);
-                continue;
             }
-            Some(false) => {}
-        }
-        let Some((view, sim_light)) = view_now(&shared) else {
-            continue;
-        };
-        let project = shared.project.borrow().clone();
-        let scene = Arc::new(crate::app::shown_scene_at(
-            &sim_light,
-            &project,
-            &view.signals,
-            view.unix,
-        ));
-        let out = match &mut frame {
-            Some((p, f)) if Arc::ptr_eq(p, &project) => f,
-            _ => {
-                &mut frame
-                    .insert((project.clone(), OutputFrame::new(&project)))
-                    .1
+            Some(false) => {
+                refresh(&shared);
             }
-        };
-        let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
-        out.render(&scene, shared.started.elapsed().as_secs_f32(), gain, None);
-        if let Some(s) = shared.sim.lock().unwrap().as_mut() {
-            s.scene = Some(scene);
-        } else {
-            continue; // stopped meanwhile: leave the preview to the frame loop
         }
-        shared.preview.lock().unwrap().update(out);
     }
 }

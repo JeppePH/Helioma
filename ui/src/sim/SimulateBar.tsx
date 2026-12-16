@@ -28,17 +28,17 @@ const SUN_MARKS: [SunEvent, string][] = [
 
 /**
  * The canvas with the day simulator: a "Simulate a day" button on the map, and when open an amber
- * frame round the map and the Simulate bar under it. Only the map shows the simulation; the
- * lights keep real time.
+ * frame round the map and the Simulate bar under it. The lights show the simulation too (what you
+ * see is what they send); closing the bar, or 10 minutes without the window asking, goes back to now.
  */
 export function SimStage({ sim, project, light, signals, noMode, children }: Props) {
   return (
     <div className={`sim-stage ${sim.running ? "on" : ""}`}>
       <div className="sim-canvas">
         {children}
-        {sim.running && sim.settings && <div className="sim-label">Simulated: {frameLabel(sim.settings)} · the lights keep real time</div>}
+        {sim.running && sim.settings && <div className="sim-label">Simulated: {frameLabel(sim.settings)} · on the lights too</div>}
         {!sim.open && (
-          <button className="sim-open" onClick={() => sim.start(undefined)} title="See what the lights do at another time of day, on another date or in other weather">
+          <button className="sim-open" onClick={() => sim.start(undefined)} title="Show on the map and the lights what they do at another time of day, on another date or in other weather">
             <Icon name="modes" size={14} /> Simulate a day
           </button>
         )}
@@ -108,7 +108,7 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
           <button className={`small ${why ? "on" : "ghost"}`} onClick={() => setWhy(!why)}>
             Why?
           </button>
-          <button className="small" onClick={sim.stop} title="End the simulation; the map shows the lights again">
+          <button className="small" onClick={sim.stop} title="End the simulation; the lights go back to real time">
             <Icon name="close" size={12} /> Back to now
           </button>
         </div>
@@ -200,7 +200,7 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
               )}
               {v.problem && <div className="bad">{v.problem}</div>}
               {v.held_now && <div className="muted">The real lights are paused by hand right now; this shows what the mode does.</div>}
-              {v.off_now && <div className="muted">The real lights are off; this shows them on.</div>}
+              {v.off_now && <div className="muted">The lights were off; the simulation lights them until Back to now.</div>}
               <div className="muted">
                 Sun {formatSignal("sun.elevation", v.signals["sun.elevation"]?.value ?? 0, "°")}
                 {v.pretended.length > 0 && ` · set here: ${setHere(v.pretended)}`}

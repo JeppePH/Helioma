@@ -207,7 +207,8 @@ pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). P
 ### Day simulator
 
 **Simulate a day** (on the map in Live and Scenes, and next to a mode in Modes) shows what the lights would do at any
-date, time and weather, while the real lights keep real time. An amber frame marks the map while it simulates.
+date, time and weather, on the map and on the lights alike (what you see is what the lights send). An amber frame
+marks the map while it simulates; **Back to now** returns the lights to real time with a short blend.
 The bar under the map has a date, a 24-hour scrubber (night, twilight and day from the site's sun times, with the
 mode's slots under it), Play at 1, 2 or 5 minutes per day, weather presets (clear, cloudy, rain, storm, snow, windy),
 sliders for the weather and each sensor, and a mode picker. **Why?** explains the moment: mode, slot and scene, a
@@ -215,7 +216,9 @@ weather or sensor scene that took over, brightness, and every linked setting wit
 plays the open scene through the day (no mode), so day curves can be checked at 06:30 or in January.
 Under the scrubber, **the day at a glance** shows each zone's light every 5 minutes for that date, mode and weather;
 click it to jump there.
-The engine keeps a simulation in memory only and drops it 10 minutes after the window last asked for it.
+The engine keeps a simulation in memory only and never changes the real state (mode, scene, brightness). It ends by
+itself 10 minutes after the window last asked for it (window closed, PC asleep), so the house never stays in a
+simulated time. Leaving Live or Scenes also ends it.
 
 ### Settings: weather, sensors, Home Assistant, power, access, backups
 
@@ -340,7 +343,7 @@ On/off, brightness, what runs now and why (with Resume), the mode, the saved sce
 | `GET /api/signals` | All signals with value, unit, source and time, plus weather and MQTT status |
 | `PUT /api/signals/{name}` | `{"value": 12, "unit": "lx"}`: push a sensor value |
 | `GET /api/schedule` | The running mode, its current and next slot, a manual hold, today's sun times |
-| `GET/PUT/DELETE /api/simulate` | Day simulator: `{"at": "2026-06-21T18:30", "mode": "home", "signals": {"weather.cloud_cover": 90}}` shows on the map what the lights would do then; the real lights keep real time. Memory only; ends 10 min after the last PUT. GET returns the slot, scene, signals and brightness behind it |
+| `GET/PUT/DELETE /api/simulate` | Day simulator: `{"at": "2026-06-21T18:30", "mode": "home", "signals": {"weather.cloud_cover": 90}}` puts what the lights would do then on the lights (and the map); the real state is not changed. Memory only; ends 10 min after the last PUT. GET returns the slot, scene, signals and brightness behind it |
 | `POST /api/simulate/glance` | `{"date": "2026-06-21", "mode": "home", "signals": {…}}`: each zone's colour every 5 minutes (`rrggbb` per step) |
 | `GET /api/simulate/timeline` | `?date=2026-06-21&mode=home`: sun times and which slot runs when (minutes after midnight) |
 | `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |

@@ -317,28 +317,38 @@ fn timeline_has_sun_times_and_slot_bands() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn simulator_draws_the_preview_and_hands_it_back() {
+async fn simulation_drives_the_lights_and_hands_them_back() {
     let dir = tempfile::tempdir().unwrap();
     let shared = load(dir.path());
+    tokio::spawn(app::run_output(shared.clone()));
     tokio::spawn(sim::run_simulation(shared.clone()));
+    let wait = || tokio::time::sleep(std::time::Duration::from_millis(1500));
+    // What the frame loop sends (the preview is a copy of the sent frame).
+    let sent = || shared.preview.lock().unwrap().rgb[..3].to_vec();
+    wait().await;
+    // Real time: the free warm-white look (some blue in it).
+    assert!(sent()[2] > 0, "{:?}", sent());
+    let light = shared.light.borrow().clone();
+
     sim::set(
         &shared,
         SimRequest {
-            at: "2026-12-21T23:00".into(),
+            at: "2026-12-21T23:30".into(),
             ..Default::default()
         },
     )
     .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    assert!(shared.sim_on.load(std::sync::atomic::Ordering::Relaxed));
+    wait().await;
     let night = project().scene("night").unwrap().scene.clone();
     assert_eq!(*sim::content_scene(&shared), night);
-    // The preview shows the night colour (red-orange), not the live scene.
-    let rgb = shared.preview.lock().unwrap().rgb.clone();
-    assert!(!rgb.is_empty());
-    assert!(rgb[0] > rgb[2], "{:?}", &rgb[..3]);
+    // The night scene (red-orange, no blue) is on the lights; the real state is untouched.
+    let rgb = sent();
+    assert!(rgb[0] > 0 && rgb[2] == 0, "{rgb:?}");
+    assert_eq!(*shared.light.borrow(), light);
+
     sim::stop(&shared);
-    assert!(!shared.sim_on.load(std::sync::atomic::Ordering::Relaxed));
+    wait().await;
+    assert!(sent()[2] > 0, "{:?}", sent());
 }
 
 #[test]

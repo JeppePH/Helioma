@@ -22,6 +22,8 @@ use tokio::time::MissedTickBehavior;
 const PREVIEW_EVERY: u32 = 4;
 /// How often eased signals are stepped and the shown scene rebuilt while they move.
 const GLIDE_STEP: Duration = Duration::from_millis(100);
+/// How long the lights take to go into and out of the day simulator.
+const SIM_BLEND: Duration = Duration::from_millis(800);
 
 /// What the lights show, per fixture, for the UI's map.
 #[derive(Default)]
@@ -105,7 +107,7 @@ pub struct Shared {
     pub update_now: tokio::sync::Notify,
     /// The day simulator, when someone is using it (memory only, never saved).
     pub sim: Mutex<Option<crate::sim::Sim>>,
-    /// True while the simulator draws the map's preview instead of the frame loop.
+    /// True while the day simulator drives the lights (see `sim::on_lights`).
     pub sim_on: std::sync::atomic::AtomicBool,
     pub started: Instant,
     /// Art-Net port used for binding and polling; 6454 except in tests.
@@ -627,6 +629,9 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut late_total = 0u64;
     let mut errors_total = 0u64;
     let start = Instant::now();
+    // 0: real time on the lights, 1: the day simulator; in between while blending.
+    let mut sim_mix = 0.0f32;
+    let mut sim_last: Option<(Arc<Scene>, f32)> = None;
 
     loop {
         ticker.tick().await;
@@ -714,20 +719,54 @@ pub async fn run_output(shared: Arc<Shared>) {
         bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);
         let gain = state::brightness_curve(level.at(now)) * fade * bound_gain;
         let t = start.elapsed().as_secs_f32();
-        match &fading {
-            Some(f) if !f.done(now) => {
+        // The day simulator drives the lights while it runs (the map always shows what is sent);
+        // going in and out of it blends over SIM_BLEND.
+        let sim = crate::sim::on_lights(&shared);
+        let target_mix = if sim.is_some() { 1.0 } else { 0.0 };
+        let step = period.as_secs_f32() / SIM_BLEND.as_secs_f32();
+        sim_mix = if sim_mix < target_mix {
+            (sim_mix + step).min(1.0)
+        } else {
+            (sim_mix - step).max(0.0)
+        };
+        if let Some((scene, g)) = &sim {
+            sim_last = Some((scene.clone(), *g));
+        } else if sim_mix == 0.0 {
+            sim_last = None;
+        }
+        match (&sim_last, &fading) {
+            (Some((sim_scene, sim_gain)), _) if sim_mix >= 1.0 => {
+                fading = None;
+                frame.render(sim_scene, t, *sim_gain, identify_now);
+            }
+            (Some((sim_scene, sim_gain)), f) => {
+                let k = crate::fade::ease(sim_mix);
+                let real = f.as_ref().filter(|f| !f.done(now));
+                let (shown_ref, sg) = (&shown, *sim_gain);
+                frame.render_with(
+                    |p, t| {
+                        let a = match real {
+                            Some(f) => f.sampler(shown_ref, now)(p, t),
+                            None => shown_ref.sample(p, t),
+                        };
+                        let b = sim_scene.sample(p, t);
+                        std::array::from_fn(|i| a[i] * gain * (1.0 - k) + b[i] * sg * k)
+                    },
+                    t,
+                    1.0,
+                    identify_now,
+                );
+            }
+            (None, Some(f)) if !f.done(now) => {
                 frame.render_with(f.sampler(&shown, now), t, gain, identify_now);
             }
-            _ => {
+            (None, _) => {
                 fading = None;
                 frame.render(&shown, t, gain, identify_now);
             }
         }
         frame_no = frame_no.wrapping_add(1);
-        // While the day simulator runs, the map shows its frame instead (see `sim`).
-        if frame_no.is_multiple_of(PREVIEW_EVERY)
-            && !shared.sim_on.load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if frame_no.is_multiple_of(PREVIEW_EVERY) {
             shared.preview.lock().unwrap().update(&frame);
         }
         let report = frame.send(&socket);
