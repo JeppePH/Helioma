@@ -355,8 +355,10 @@ fn day_at_a_glance_has_each_zone_through_the_day() {
     second.patch.output = 2;
     p.fixtures[0].zone = Some("living".into());
     p.fixtures.push(second);
-    let mut light = helioma_engine::state::LightState::default();
-    light.mode = Some("home".into());
+    let light = helioma_engine::state::LightState {
+        mode: Some("home".into()),
+        ..Default::default()
+    };
     let req = sim::GlanceRequest {
         date: "2026-06-21".into(),
         ..Default::default()
