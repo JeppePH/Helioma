@@ -265,6 +265,7 @@ async fn pretended_weather_and_another_time_leave_the_lights_alone() {
     );
     assert_eq!(v.scene.as_deref(), Some("night"));
     assert!(v.signals["sun.elevation"].value < 0.0);
+    assert_eq!(v.signals["weather.is_day"].value, 0.0);
     // No mode: the scene on the lights.
     let (v, _) = sim::evaluate(
         &project,

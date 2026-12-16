@@ -131,6 +131,19 @@ pub fn signals_at(
             },
         );
     }
+    // Today's "is it day" reading would be wrong at another hour: follow the simulated sun.
+    if let Some(e) = out.get("sun.elevation").map(|s| s.value) {
+        let unit = out.get("weather.is_day").and_then(|s| s.unit.clone());
+        out.insert(
+            "weather.is_day".into(),
+            Signal {
+                value: if e > -0.833 { 1.0 } else { 0.0 },
+                updated: unix,
+                source: "sun".into(),
+                unit,
+            },
+        );
+    }
     for (name, &value) in pretend.iter().filter(|(_, v)| v.is_finite()) {
         let unit = out.get(name).and_then(|s| s.unit.clone());
         out.insert(
