@@ -23,7 +23,7 @@ Design proposal: https://claude.ai/artifact/W8rzaB5x4EDNybbBffnnLy
 .\build-installer.cmd
 ```
 
-builds `desktop\target\release\bundle\nsis\Helioma_0.1.0_x64-setup.exe` (engine, UI and desktop app in one
+builds `desktop\target\release\bundle\nsis\Helioma_<version>_x64-setup.exe` (engine, UI and desktop app in one
 installer; installs for the current user, no admin rights). After installing:
 
 - Start **Helioma** from the Start menu. It keeps running as an icon in the tray next to the clock. **Start at login**
@@ -38,6 +38,18 @@ installer; installs for the current user, no admin rights). After installing:
 - After a restart of the PC, start Helioma again (or tick **Start at login**). For lights that come back by
   themselves after a power cut, Windows must also sign in by itself (Sysinternals **Autologon**) and the PC's BIOS must
   power on after power loss; **System > After a power cut** checks the first two. The engine also serves the UI on http://<pc>:8080, so a browser on the network can open it too.
+
+## Updates and releases
+
+**System > Updates** looks at the GitHub releases every 6 hours (or **Check now**) and shows a newer version with
+its notes. **Install** downloads the setup .exe to `%APPDATA%\Helioma\updates`, closes Helioma, installs it
+silently and starts it again (about a minute; the nodes hold their last picture, and the light state comes back).
+**Go back to an earlier version** installs an older release the same way. Nothing is installed without a click. A
+copy run from source (`dev.cmd`) updates with `update.cmd` instead. The repository must be public for this.
+
+To make a release: set the same version in `engine/Cargo.toml`, `desktop/Cargo.toml`,
+`desktop/tauri.conf.json` and `ui/package.json`, merge, then push a tag `v<version>` (or run the **Release**
+workflow on GitHub with that tag). The workflow tests, builds the installer and publishes it as a release.
 
 ## Develop on Windows (one command)
 
