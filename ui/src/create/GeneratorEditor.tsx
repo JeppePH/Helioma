@@ -1,5 +1,6 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type {
+  Follow,
   Generator,
   GradientShape,
   NoiseStyle,
@@ -10,7 +11,8 @@ import type {
 } from "../types";
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
 import { colorAt, PALETTES, stopsCss } from "./generators";
-import { ParamRow } from "./SignalLink";
+import { compass, driftOnPlan, windFromForPlan } from "../signals";
+import { newLink, ParamRow, useLayerLinks } from "./SignalLink";
 
 type OnChange = (g: Generator, key: string) => void;
 
@@ -97,10 +99,15 @@ function Choice<T extends string>({
 export function GeneratorEditor({
   g,
   onChange,
+  north,
 }: {
   g: Generator;
   onChange: OnChange;
+  /** Which way north is on the plan (degrees clockwise from up), for compass directions. */
+  north?: number;
 }) {
+  const links = useLayerLinks();
+  const followed = (param: string) => !!links?.follow.some((f) => f.param === param);
   const [more, setMore] = useState(false);
   const set = (c: Partial<Generator>, key: string) =>
     onChange({ ...g, ...c } as Generator, key);
@@ -384,13 +391,55 @@ export function GeneratorEditor({
                 format={(v) => (v === 0 ? "none" : v.toFixed(2))}
               />
             </Row>
-            {g.drift_speed > 0 && g.space === "stage" && (
-              <Row label="Drift direction">
-                <DirectionInput
-                  value={g.drift_angle}
-                  onChange={(v) => set({ drift_angle: v }, "dir")}
-                />
-              </Row>
+            {(g.drift_speed > 0 || followed("drift_speed") || g.drift_compass) && g.space === "stage" && (
+              <>
+                <Row label="Direction is" hint="On the plan: up, down, left or right on the floor plan. Compass: where the wind comes from, turned with north on the floor plan so the lights blow the same way as outside.">
+                  <Choice<"plan" | "compass">
+                    value={g.drift_compass ? "compass" : "plan"}
+                    options={[
+                      ["plan", "on the plan"],
+                      ["compass", "compass"],
+                    ]}
+                    onChange={(v) => {
+                      // Keep the way it moves on the plan when switching.
+                      const plan = driftOnPlan(g.drift_angle, g.drift_compass, north);
+                      set({ drift_compass: v === "compass", drift_angle: v === "compass" ? windFromForPlan(plan, north) : Math.round(plan) }, "dirmode");
+                    }}
+                  />
+                </Row>
+                <Row
+                  param="drift_angle"
+                  label={g.drift_compass ? "Wind from" : "Drift direction"}
+                  hint={g.drift_compass ? "The compass direction the wind comes from, as a weather report gives it" : "The way the pattern moves on the plan"}
+                >
+                  {g.drift_compass ? (
+                    <CompassInput value={g.drift_angle} north={north ?? 0} onChange={(v) => set({ drift_angle: v }, "dir")} />
+                  ) : (
+                    <DirectionInput value={g.drift_angle} onChange={(v) => set({ drift_angle: v }, "dir")} />
+                  )}
+                </Row>
+                {links && !(followed("drift_angle") && followed("drift_speed")) && (
+                  <div style={{ gridColumn: "1 / -1" }}>
+                    <button
+                      className="small"
+                      title="Link the direction to the wind direction outside and the drift to the wind speed (change the mappings with the blue signal buttons)"
+                      onClick={() => {
+                        const add: Follow[] = [];
+                        const dir = { key: "drift_angle", label: "Wind from", min: 0, max: 360, unit: "°" };
+                        if (!followed("drift_angle")) add.push({ param: "drift_angle", ...newLink("weather.wind_direction", dir, g.drift_angle) });
+                        if (!followed("drift_speed"))
+                          add.push({ param: "drift_speed", signal: "weather.wind_speed", in_min: 0, in_max: 50, out_min: Math.min(g.drift_speed, 0.05), out_max: Math.max(g.drift_speed * 2, 0.8) });
+                        links.setFollow([...links.follow, ...add]);
+                        if (!g.drift_compass) {
+                          set({ drift_compass: true, drift_angle: windFromForPlan(g.drift_angle, north) }, "dirmode");
+                        }
+                      }}
+                    >
+                      ≋ Blow with the real wind
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </Group>
           <div style={{ gridColumn: "1 / -1" }}>
@@ -697,6 +746,53 @@ function DirectionInput({
         onChange={onChange}
       />
       °
+    </div>
+  );
+}
+
+/** A compass bearing (where the wind comes from): compass points, degrees, and a small dial with the way it blows on the plan. */
+function CompassInput({ value, north, onChange }: { value: number; north: number; onChange: (v: number) => void }) {
+  const points = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  const v = ((Math.round(value) % 360) + 360) % 360;
+  // The way it blows, clockwise from up on the plan.
+  const toward = (v + 180 + north) % 360;
+  // Drag the dial: point the arrow the way the wind should blow on the plan.
+  const fromPointer = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const a = (Math.atan2(e.clientX - r.left - r.width / 2, -(e.clientY - r.top - r.height / 2)) * 180) / Math.PI;
+    const from = (((a - north + 180) % 360) + 360) % 360;
+    onChange(e.shiftKey ? Math.round(from) % 360 : (Math.round(from / 5) * 5) % 360);
+  };
+  return (
+    <div className="row" style={{ gap: 4, alignItems: "center" }}>
+      <svg
+        viewBox="-14 -14 28 28"
+        width={30}
+        height={30}
+        aria-label={`Blows toward ${compass(v + 180)}`}
+        style={{ flex: "none", cursor: "pointer", touchAction: "none" }}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          fromPointer(e);
+        }}
+        onPointerMove={(e) => e.buttons === 1 && fromPointer(e)}
+      >
+        <title>{`Wind from ${compass(v)}, blowing toward ${compass(v + 180)}. The arrow is the way it blows on the floor plan (drag to turn it); the dot is north.`}</title>
+        <circle r={12.5} fill="none" stroke="currentColor" opacity={0.3} />
+        <circle r={2} cx={12.5 * Math.sin((north * Math.PI) / 180)} cy={-12.5 * Math.cos((north * Math.PI) / 180)} fill="#f5b041" />
+        <g transform={`rotate(${toward})`}>
+          <path d="M0 -10 L4 -3 L1 -3 L1 9 L-1 9 L-1 -3 L-4 -3 Z" fill="currentColor" />
+        </g>
+      </svg>
+      <select value={v % 45 === 0 ? String(v) : ""} onChange={(e) => e.target.value !== "" && onChange(Number(e.target.value))} title="Compass point the wind comes from">
+        {v % 45 !== 0 && <option value="">{compass(v)}</option>}
+        {points.map((p, i) => (
+          <option key={p} value={String(i * 45)}>
+            {p}
+          </option>
+        ))}
+      </select>
+      <NumberInput value={v} min={0} max={359} step={5} width={60} onChange={(x) => onChange(((Math.round(x) % 360) + 360) % 360)} />
     </div>
   );
 }

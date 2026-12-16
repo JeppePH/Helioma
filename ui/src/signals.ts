@@ -67,8 +67,23 @@ export function lightsValue(view: SignalsView | null, signal: string, glide?: nu
 /** Signals that go round in a circle, with their period (same as wrap_of in the engine). */
 export function wrapOf(signal: string): number | null {
   if (signal === "time.hour") return 24;
-  if (signal === "weather.wind_direction") return 360;
+  if (signal === "weather.wind_direction" || signal === "sun.azimuth") return 360;
   return null;
+}
+
+/**
+ * Where a noise layer drifts on the plan, degrees (0 = right, 90 = down): its drift direction,
+ * or with compass on, the way a wind from that bearing blows given the plan's north. Same as
+ * Noise::drift_on_plan in the engine.
+ */
+export function driftOnPlan(angle: number, compassOn: boolean | undefined, north: number | undefined): number {
+  const a = compassOn ? angle + (north ?? 0) + 90 : angle;
+  return ((a % 360) + 360) % 360;
+}
+
+/** The compass bearing a wind comes from to blow `plan` degrees on the plan (the reverse of driftOnPlan). */
+export function windFromForPlan(plan: number, north: number | undefined): number {
+  return Math.round((((plan - (north ?? 0) - 90) % 360) + 360) % 360);
 }
 
 /** Compass point for a direction in degrees (0 = N, 90 = E). */

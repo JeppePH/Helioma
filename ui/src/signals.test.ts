@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { compass, curve, fresh, mapBinding, signalNames, startCurve } from "./signals";
+import { compass, curve, driftOnPlan, fresh, mapBinding, signalNames, startCurve, windFromForPlan } from "./signals";
+import { newLink } from "./create/SignalLink";
 import type { Binding, SignalsView } from "./types";
 
 const b: Binding = { id: "b", enabled: true, signal: "sensor.lux", target: { kind: "brightness" }, in_min: 0, in_max: 500, out_min: 1, out_max: 0.2 };
@@ -48,5 +49,20 @@ describe("link shapes", () => {
     expect(mapBinding({ ...b, shape: "steps", steps: 3 }, 50)).toBe(0.5);
     expect(mapBinding({ ...b, shape: "steps", steps: 3 }, 100)).toBe(1);
     expect(mapBinding({ ...b, out_min: 1, out_max: 0 }, 25)).toBe(0.75);
+  });
+
+  it("turns a wind bearing onto the plan like the engine", () => {
+    // Up is north: from the west blows right (0), from the north blows down (90).
+    expect(driftOnPlan(270, true, 0)).toBe(0);
+    expect(driftOnPlan(0, true, 0)).toBe(90);
+    // North to the right of up: from the west blows down.
+    expect(driftOnPlan(270, true, 90)).toBe(90);
+    expect(driftOnPlan(30, false, 90)).toBe(30);
+    for (const north of [0, 35, 90, 270]) for (const plan of [0, 45, 90, 200]) expect(driftOnPlan(windFromForPlan(plan, north), true, north)).toBe(plan);
+  });
+
+  it("links a direction to the wind all the way round", () => {
+    const dir = { key: "drift_angle", label: "Wind from", min: 0, max: 360, unit: "°" };
+    expect(newLink("weather.wind_direction", dir, 90)).toEqual({ signal: "weather.wind_direction", in_min: 0, in_max: 360, out_min: 0, out_max: 360 });
   });
 });

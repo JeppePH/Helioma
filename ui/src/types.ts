@@ -240,7 +240,10 @@ export interface NoiseParams {
   roughness: number;
   lacunarity: number;
   evolve: number;
+  /** Plan: the way it moves (0 = right, 90 = down). Compass: the bearing the wind comes from (0 = N, 90 = E). */
   drift_angle: number;
+  /** drift_angle is a compass bearing, turned onto the plan with its north. Absent: on the plan. */
+  drift_compass?: boolean;
   drift_speed: number;
   stretch: number;
   /** Amplitude. */
