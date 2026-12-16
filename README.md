@@ -204,6 +204,17 @@ time. The day bar shows the whole day with a marker for now. Set the location (l
 **Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or Home Assistant)
 pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). Priority: off > manual > mode.
 
+### Day simulator
+
+**Simulate a day** (on the map in Live and Scenes, and next to a mode in Modes) shows what the lights would do at any
+date, time and weather, while the real lights keep real time. An amber frame marks the map while it simulates.
+The bar under the map has a date, a 24-hour scrubber (night, twilight and day from the site's sun times, with the
+mode's slots under it), Play at 1, 2 or 5 minutes per day, weather presets (clear, cloudy, rain, storm, snow, windy),
+sliders for the weather and each sensor, and a mode picker. **Why?** explains the moment: mode, slot and scene, a
+weather or sensor scene that took over, brightness, and every linked setting with its signal value. In Scenes it
+plays the open scene through the day (no mode), so day curves can be checked at 06:30 or in January.
+The engine keeps a simulation in memory only and drops it 10 minutes after the window last asked for it.
+
 ### Settings: weather, sensors, Home Assistant, power, access, backups
 
 Signals are live numbers the light can follow:
