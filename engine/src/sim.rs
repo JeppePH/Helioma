@@ -1,0 +1,388 @@
+//! Day simulator: shows on the map what the lights would do at another time of day, on another
+//! date or in other weather, while the real lights keep real time. It uses the same functions as
+//! the live engine (the scheduler's `active_slot`, the slot's `scene_now`, `shown_scene_at`), so
+//! a simulated moment shows exactly what the lights will show then.
+//!
+//! The simulation lives in memory only and is never saved. It ends by itself
+//! [`EXPIRES_AFTER`] after the last change, so a closed window cannot leave the map simulating.
+
+use crate::app::Shared;
+use crate::model::Project;
+use crate::output::OutputFrame;
+use crate::render::Scene;
+use crate::schedule::{active_slot, sun_today, SunToday};
+use crate::signals::{Signal, Signals};
+use crate::state::LightState;
+use chrono::{NaiveDate, NaiveDateTime, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// A simulation ends this long after its last change (the UI sends a heartbeat while open).
+pub const EXPIRES_AFTER: Duration = Duration::from_secs(600);
+/// How often the simulated frame is drawn for the map (the live preview runs at 10 fps too).
+const DRAW_EVERY: Duration = Duration::from_millis(100);
+
+/// What to simulate, as the UI sends it.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct SimRequest {
+    /// Local date and time at the site: "2026-06-21T18:30" (seconds optional).
+    pub at: String,
+    /// Mode to simulate. Absent: the mode the lights run now. Null: no mode (the scene on the
+    /// lights, with its signal links).
+    #[serde(default, with = "crate::state::double_option")]
+    pub mode: Option<Option<String>>,
+    /// Signal values to pretend, e.g. `weather.cloud_cover: 90` or `sensor.living_lux: 5`.
+    #[serde(default)]
+    pub signals: BTreeMap<String, f64>,
+}
+
+/// A running simulation.
+#[derive(Debug, Clone)]
+pub struct Sim {
+    pub request: SimRequest,
+    pub at: NaiveDateTime,
+    pub until: Instant,
+    /// The scene the simulated frame shows (for the map's content image).
+    pub scene: Option<Arc<Scene>>,
+}
+
+/// The simulated moment, and why it looks the way it does.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SimView {
+    /// "2026-06-21 18:30", local time at the site.
+    pub at: String,
+    pub unix: i64,
+    pub mode: Option<String>,
+    pub slot: Option<usize>,
+    pub since: Option<String>,
+    pub next_slot: Option<usize>,
+    pub next_at: Option<String>,
+    /// The saved scene shown (None: the free look on the lights).
+    pub scene: Option<String>,
+    /// The slot shows its other scene because of a signal.
+    pub instead: bool,
+    /// Master brightness, 0..1, before signal links.
+    pub brightness: f32,
+    /// Factor from signal links on master brightness.
+    pub bound_brightness: f32,
+    /// Every signal as the simulated moment sees it.
+    pub signals: Signals,
+    /// Names of the signals set by hand in the simulation.
+    pub pretended: Vec<String>,
+    pub sun: Option<SunToday>,
+    /// Why the mode cannot run.
+    pub problem: Option<String>,
+    /// The real lights are held by a manual change; the simulation shows what the mode does.
+    pub held_now: bool,
+    /// The real lights are off; the simulation shows them on.
+    pub off_now: bool,
+    /// Seconds until the simulation ends by itself.
+    pub expires_in: u64,
+}
+
+/// Parse "2026-06-21T18:30", "2026-06-21T18:30:15" or the same with a space.
+pub fn parse_at(s: &str) -> Option<NaiveDateTime> {
+    let s = s.trim().replace(' ', "T");
+    ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"]
+        .iter()
+        .find_map(|f| NaiveDateTime::parse_from_str(&s, f).ok())
+}
+
+/// The UTC time of a local time; a time that a clock change skips counts as an hour later.
+fn to_utc<Tz: TimeZone>(local: NaiveDateTime, tz: &Tz) -> chrono::DateTime<Utc> {
+    tz.from_local_datetime(&local)
+        .earliest()
+        .or_else(|| {
+            tz.from_local_datetime(&(local + chrono::Duration::hours(1)))
+                .earliest()
+        })
+        .map(|t| t.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc.from_utc_datetime(&local))
+}
+
+/// Signals at a simulated moment: today's readings taken as current, the clock and the sun at
+/// `utc`, then the values pretended in the request.
+pub fn signals_at(
+    project: &Project,
+    real: &Signals,
+    utc: chrono::DateTime<Utc>,
+    pretend: &BTreeMap<String, f64>,
+) -> Signals {
+    let unix = utc.timestamp();
+    let mut out: Signals = real
+        .iter()
+        .map(|(k, s)| {
+            let mut s = s.clone();
+            s.updated = unix;
+            (k.clone(), s)
+        })
+        .collect();
+    for (name, value, source, unit) in crate::weather::clock_signals(project, utc) {
+        out.insert(
+            name.into(),
+            Signal {
+                value,
+                updated: unix,
+                source: source.into(),
+                unit: Some(unit.into()),
+            },
+        );
+    }
+    for (name, &value) in pretend.iter().filter(|(_, v)| v.is_finite()) {
+        let unit = out.get(name).and_then(|s| s.unit.clone());
+        out.insert(
+            name.clone(),
+            Signal {
+                value,
+                updated: unix,
+                source: "simulated".into(),
+                unit,
+            },
+        );
+    }
+    out
+}
+
+/// What the lights would show at local time `local`: the explanation, and the light state the
+/// simulated frame is drawn from.
+pub fn evaluate<Tz: TimeZone>(
+    project: &Project,
+    light: &LightState,
+    real: &Signals,
+    req: &SimRequest,
+    local: NaiveDateTime,
+    tz: &Tz,
+) -> (SimView, LightState) {
+    let utc = to_utc(local, tz);
+    let unix = utc.timestamp();
+    let signals = signals_at(project, real, utc, &req.signals);
+    let mode_id = match &req.mode {
+        Some(m) => m.clone(),
+        None => light.mode.clone(),
+    };
+    let mut view = SimView {
+        at: local.format("%Y-%m-%d %H:%M").to_string(),
+        unix,
+        mode: mode_id.clone(),
+        brightness: light.brightness,
+        pretended: req.signals.keys().cloned().collect(),
+        sun: project.site.map(|s| sun_today(s, local.date(), tz)),
+        held_now: light.override_until.is_some() && light.mode.is_some(),
+        off_now: !light.on,
+        scene: light.scene_id.clone(),
+        ..Default::default()
+    };
+    let mut sim_light = light.clone();
+    sim_light.on = true;
+    let mode = mode_id
+        .as_deref()
+        .and_then(|id| project.modes.iter().find(|m| m.id == id));
+    match (mode_id.as_deref(), mode) {
+        (None, _) => {}
+        (Some(id), None) => view.problem = Some(format!("mode '{id}' is not in the project")),
+        (Some(_), Some(mode)) => {
+            let needs_site = mode
+                .slots
+                .iter()
+                .any(|s| matches!(s.start, crate::schedule::Start::Sun { .. }));
+            if needs_site && project.site.is_none() {
+                view.problem = Some("set the location to use sun times".into());
+            }
+            match active_slot(mode, project.site, local, tz) {
+                None => {
+                    view.problem
+                        .get_or_insert_with(|| format!("mode {} has no slots", mode.name));
+                }
+                Some(a) => {
+                    let slot = &mode.slots[a.slot];
+                    let (scene_now, instead) = slot.scene_now(&signals, unix);
+                    let scene_now = if project.scene(scene_now).is_some() {
+                        scene_now
+                    } else {
+                        slot.scene.as_str()
+                    };
+                    view.slot = Some(a.slot);
+                    view.instead = instead;
+                    view.since = Some(a.since.format("%Y-%m-%d %H:%M").to_string());
+                    view.next_slot = a.next.map(|(i, _)| i);
+                    view.next_at = a.next.map(|(_, t)| t.format("%Y-%m-%d %H:%M").to_string());
+                    if project.scene(scene_now).is_some() {
+                        sim_light.scene_id = Some(scene_now.to_string());
+                        view.scene = sim_light.scene_id.clone();
+                    }
+                    if let Some(b) = slot.brightness {
+                        sim_light.brightness = b.clamp(0.0, 1.0);
+                    }
+                }
+            }
+        }
+    }
+    view.brightness = sim_light.brightness;
+    view.bound_brightness = crate::signals::brightness_factor(&project.bindings, &signals, unix);
+    view.signals = signals;
+    (view, sim_light)
+}
+
+/// One coloured band on the day scrubber: a slot from `from` to `to` (minutes after midnight).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Band {
+    pub slot: usize,
+    pub scene: String,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// The day at a glance for the scrubber: sun times and which slot runs when.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Timeline {
+    pub date: String,
+    pub mode: Option<String>,
+    pub sun: Option<SunToday>,
+    pub bands: Vec<Band>,
+}
+
+pub fn timeline<Tz: TimeZone>(
+    project: &Project,
+    mode_id: Option<&str>,
+    date: NaiveDate,
+    tz: &Tz,
+) -> Timeline {
+    let mut bands: Vec<Band> = Vec::new();
+    if let Some(mode) = mode_id.and_then(|id| project.modes.iter().find(|m| m.id == id)) {
+        let midnight = date.and_hms_opt(0, 0, 0).unwrap_or_default();
+        for minute in 0..1440u32 {
+            let t = midnight + chrono::Duration::minutes(minute as i64);
+            let Some(a) = active_slot(mode, project.site, t, tz) else {
+                continue;
+            };
+            match bands.last_mut() {
+                Some(b) if b.slot == a.slot && b.to == minute => b.to = minute + 1,
+                _ => bands.push(Band {
+                    slot: a.slot,
+                    scene: mode.slots[a.slot].scene.clone(),
+                    from: minute,
+                    to: minute + 1,
+                }),
+            }
+        }
+    }
+    Timeline {
+        date: date.format("%Y-%m-%d").to_string(),
+        mode: mode_id.map(str::to_string),
+        sun: project.site.map(|s| sun_today(s, date, tz)),
+        bands,
+    }
+}
+
+/// Evaluate the running simulation (if any) in the project's time zone.
+pub fn view_now(shared: &Shared) -> Option<(SimView, LightState)> {
+    let (req, at, until) = {
+        let g = shared.sim.lock().unwrap();
+        let s = g.as_ref()?;
+        (s.request.clone(), s.at, s.until)
+    };
+    let project = shared.project.borrow().clone();
+    let light = shared.light.borrow().clone();
+    let real = shared.signals.borrow().clone();
+    let (mut view, sim_light) = match crate::schedule::site_tz(&project) {
+        Some(tz) => evaluate(&project, &light, &real, &req, at, &tz),
+        None => evaluate(&project, &light, &real, &req, at, &chrono::Local),
+    };
+    view.expires_in = until.saturating_duration_since(Instant::now()).as_secs();
+    Some((view, sim_light))
+}
+
+/// Start or change the simulation. Every call also restarts the expiry clock.
+pub fn set(shared: &Shared, request: SimRequest) -> Result<SimView, String> {
+    let at = parse_at(&request.at).ok_or_else(|| {
+        format!(
+            "'{}' is not a date and time like 2026-06-21T18:30",
+            request.at
+        )
+    })?;
+    *shared.sim.lock().unwrap() = Some(Sim {
+        request,
+        at,
+        until: Instant::now() + EXPIRES_AFTER,
+        scene: None,
+    });
+    shared.sim_on.store(true, Ordering::Relaxed);
+    Ok(view_now(shared).map(|v| v.0).unwrap_or_default())
+}
+
+pub fn stop(shared: &Shared) {
+    *shared.sim.lock().unwrap() = None;
+    shared.sim_on.store(false, Ordering::Relaxed);
+}
+
+/// The scene the map should draw under the LEDs: the simulated one while simulating.
+pub fn content_scene(shared: &Shared) -> Arc<Scene> {
+    if let Some(scene) = shared
+        .sim
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|s| s.scene.clone())
+    {
+        return scene;
+    }
+    shared.shown.lock().unwrap().clone()
+}
+
+/// Draws the simulated frame for the map at 10 fps while a simulation runs. Off the send path:
+/// the real lights never see it.
+pub async fn run_simulation(shared: Arc<Shared>) {
+    let mut ticker = tokio::time::interval(DRAW_EVERY);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut frame: Option<(Arc<Project>, OutputFrame)> = None;
+    loop {
+        ticker.tick().await;
+        let expired = shared
+            .sim
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| Instant::now() >= s.until);
+        match expired {
+            None => {
+                frame = None;
+                continue;
+            }
+            Some(true) => {
+                tracing::info!("day simulator ended (no change for 10 minutes)");
+                stop(&shared);
+                continue;
+            }
+            Some(false) => {}
+        }
+        let Some((view, sim_light)) = view_now(&shared) else {
+            continue;
+        };
+        let project = shared.project.borrow().clone();
+        let scene = Arc::new(crate::app::shown_scene_at(
+            &sim_light,
+            &project,
+            &view.signals,
+            view.unix,
+        ));
+        let out = match &mut frame {
+            Some((p, f)) if Arc::ptr_eq(p, &project) => f,
+            _ => {
+                &mut frame
+                    .insert((project.clone(), OutputFrame::new(&project)))
+                    .1
+            }
+        };
+        let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
+        out.render(&scene, shared.started.elapsed().as_secs_f32(), gain, None);
+        if let Some(s) = shared.sim.lock().unwrap().as_mut() {
+            s.scene = Some(scene);
+        } else {
+            continue; // stopped meanwhile: leave the preview to the frame loop
+        }
+        shared.preview.lock().unwrap().update(out);
+    }
+}

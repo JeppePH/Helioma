@@ -1,0 +1,341 @@
+//! The day simulator shows exactly what the live engine does at the same moment, and never
+//! touches the real lights.
+
+use chrono::TimeZone;
+use helioma_engine::app::{self, Options, Shared};
+use helioma_engine::model::{Fixture, Node, Patch, Project, Stage};
+use helioma_engine::output::OutputFrame;
+use helioma_engine::render::{Layer, Scene};
+use helioma_engine::schedule::{Mode, SavedScene, Site, Slot, Start};
+use helioma_engine::signals::{Follow, Instead, Signal, Signals};
+use helioma_engine::sim::{self, SimRequest};
+use helioma_engine::state::{brightness_curve, save_json};
+use helioma_engine::sun::SunEvent;
+use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+
+fn project() -> Project {
+    let solid = |id: &str, c: [f32; 3]| SavedScene {
+        id: id.into(),
+        name: id.into(),
+        scene: Scene {
+            layers: vec![Layer {
+                generator: helioma_engine::generators::Generator::Solid { color: c },
+                ..Layer::default()
+            }],
+        },
+    };
+    // The day scene's colour temperature follows the clock.
+    let day = SavedScene {
+        id: "day".into(),
+        name: "Day".into(),
+        scene: Scene {
+            layers: vec![Layer {
+                follow: vec![Follow {
+                    param: "kelvin".into(),
+                    signal: "time.hour".into(),
+                    points: vec![[6.0, 2200.0], [12.0, 5000.0], [20.0, 2200.0]],
+                    ..Follow::default()
+                }],
+                ..Layer::default()
+            }],
+        },
+    };
+    let slot = |start, scene: &str, brightness, instead| Slot {
+        start,
+        scene: scene.into(),
+        brightness: Some(brightness),
+        fade: 30.0,
+        instead,
+        days: vec![],
+    };
+    Project {
+        stage: Stage {
+            width: 200.0,
+            height: 20.0,
+        },
+        site: Some(Site {
+            latitude: 55.68,
+            longitude: 12.57,
+        }),
+        timezone: Some("Europe/Copenhagen".into()),
+        nodes: vec![Node {
+            id: "n".into(),
+            name: "n".into(),
+            ip: Ipv4Addr::LOCALHOST.into(),
+            universes_per_output: 2,
+            first_universe: 0,
+            sync: false,
+            port: 9,
+            max_amps: None,
+        }],
+        fixtures: vec![Fixture {
+            id: "s1".into(),
+            name: "s1".into(),
+            points: vec![[0.0, 10.0], [200.0, 10.0]],
+            pixel_count: 60,
+            patch: Patch {
+                node: "n".into(),
+                output: 1,
+                start_pixel: 0,
+            },
+            ..Default::default()
+        }],
+        scenes: vec![
+            day,
+            solid("cloudy", [0.2, 0.2, 0.3]),
+            solid("night", [0.5, 0.1, 0.0]),
+        ],
+        modes: vec![Mode {
+            id: "home".into(),
+            name: "Home".into(),
+            slots: vec![
+                slot(
+                    Start::Sun {
+                        event: SunEvent::Sunrise,
+                        offset: 0,
+                    },
+                    "day",
+                    0.8,
+                    Some(Instead {
+                        signal: "weather.cloud_cover".into(),
+                        above: true,
+                        value: 80.0,
+                        scene: "cloudy".into(),
+                    }),
+                ),
+                slot(Start::Clock { minute: 22 * 60 }, "night", 0.1, None),
+            ],
+        }],
+        ..Project::empty()
+    }
+}
+
+fn load(dir: &std::path::Path) -> Arc<Shared> {
+    let path = dir.join("project.json");
+    save_json(&path, &project()).unwrap();
+    let shared = Shared::load(Options {
+        data_dir: dir.to_path_buf(),
+        project_path: Some(path),
+        artnet_port: 0,
+    })
+    .unwrap();
+    shared.light.send_modify(|l| {
+        l.mode = Some("home".into());
+        l.on = true;
+    });
+    shared
+}
+
+/// Signals as the live engine has them at `utc`: clock and sun, and a cloud reading.
+fn live_signals(project: &Project, utc: chrono::DateTime<chrono::Utc>, clouds: f64) -> Signals {
+    let unix = utc.timestamp();
+    let mut s: Signals = helioma_engine::weather::clock_signals(project, utc)
+        .into_iter()
+        .map(|(n, v, src, unit)| {
+            (
+                n.to_string(),
+                Signal {
+                    value: v,
+                    updated: unix,
+                    source: src.into(),
+                    unit: Some(unit.into()),
+                },
+            )
+        })
+        .collect();
+    s.insert(
+        "weather.cloud_cover".into(),
+        Signal {
+            value: clouds,
+            updated: unix,
+            source: "weather".into(),
+            unit: Some("%".into()),
+        },
+    );
+    s
+}
+
+fn pixels(project: &Project, scene: &Scene, brightness: f32) -> Vec<u8> {
+    let mut f = OutputFrame::new(project);
+    f.render(scene, 1.0, brightness_curve(brightness), None);
+    f.preview.clone()
+}
+
+#[tokio::test]
+async fn simulated_moment_matches_live_at_that_moment() {
+    let tz: chrono_tz::Tz = "Europe/Copenhagen".parse().unwrap();
+    for (h, m, clouds) in [(9, 30, 20.0), (14, 15, 95.0), (23, 5, 50.0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = load(dir.path());
+        let project = shared.project.borrow().clone();
+        let local = tz.with_ymd_and_hms(2026, 6, 21, h, m, 0).unwrap();
+        let utc = local.with_timezone(&chrono::Utc);
+        let signals = live_signals(&project, utc, clouds);
+        let before = shared.light.borrow().clone();
+
+        // Simulate first, from the state before the scheduler ran.
+        let req = SimRequest {
+            at: local.naive_local().format("%Y-%m-%dT%H:%M").to_string(),
+            ..Default::default()
+        };
+        let (view, sim_light) =
+            sim::evaluate(&project, &before, &signals, &req, local.naive_local(), &tz);
+
+        // Live: the scheduler at that moment, then the frame loop's scene.
+        shared.signals.send_replace(signals.clone());
+        let mut applied = None;
+        app::schedule_tick(&shared, local, &mut applied);
+        let live = shared.light.borrow().clone();
+        let st = shared.schedule.lock().unwrap().clone();
+
+        assert_eq!(view.slot, st.slot, "{h}:{m}");
+        assert_eq!(view.scene, live.scene_id, "{h}:{m}");
+        assert_eq!(view.scene, st.scene, "{h}:{m}");
+        assert_eq!(view.instead, st.instead, "{h}:{m}");
+        assert_eq!(view.next_at, st.next_at, "{h}:{m}");
+        assert_eq!(sim_light.brightness, live.brightness, "{h}:{m}");
+        for name in ["time.hour", "sun.elevation", "weather.cloud_cover"] {
+            assert_eq!(view.signals[name].value, signals[name].value, "{name}");
+        }
+        let live_scene = app::shown_scene_at(&live, &project, &signals, utc.timestamp());
+        let sim_scene = app::shown_scene_at(&sim_light, &project, &view.signals, view.unix);
+        assert_eq!(sim_scene, live_scene, "{h}:{m}");
+        assert_eq!(
+            pixels(&project, &sim_scene, sim_light.brightness),
+            pixels(&project, &live_scene, live.brightness),
+            "{h}:{m}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn pretended_weather_and_another_time_leave_the_lights_alone() {
+    let tz: chrono_tz::Tz = "Europe/Copenhagen".parse().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let shared = load(dir.path());
+    let project = shared.project.borrow().clone();
+    let light = shared.light.borrow().clone();
+    let at = |s: &str| sim::parse_at(s).unwrap();
+
+    // Midday in June, clear: the day scene, warm-to-cool following the clock.
+    let req = |clouds: f64| SimRequest {
+        at: "2026-06-21T12:00".into(),
+        mode: None,
+        signals: BTreeMap::from([("weather.cloud_cover".into(), clouds)]),
+    };
+    let (v, l) = sim::evaluate(
+        &project,
+        &light,
+        &Signals::new(),
+        &req(10.0),
+        at("2026-06-21T12:00"),
+        &tz,
+    );
+    assert_eq!(
+        (v.slot, v.scene.as_deref(), v.instead),
+        (Some(0), Some("day"), false)
+    );
+    assert_eq!(l.brightness, 0.8);
+    assert!(v.signals["sun.elevation"].value > 50.0);
+    assert_eq!(v.signals["weather.cloud_cover"].source, "simulated");
+    assert_eq!(v.pretended, vec!["weather.cloud_cover".to_string()]);
+    // A storm: the slot's other scene.
+    let (v, _) = sim::evaluate(
+        &project,
+        &light,
+        &Signals::new(),
+        &req(95.0),
+        at("2026-06-21T12:00"),
+        &tz,
+    );
+    assert_eq!((v.scene.as_deref(), v.instead), (Some("cloudy"), true));
+    // A winter morning before sunrise: still last night's slot.
+    let (v, _) = sim::evaluate(
+        &project,
+        &light,
+        &Signals::new(),
+        &SimRequest {
+            at: String::new(),
+            ..Default::default()
+        },
+        at("2026-12-21T07:30"),
+        &tz,
+    );
+    assert_eq!(v.scene.as_deref(), Some("night"));
+    assert!(v.signals["sun.elevation"].value < 0.0);
+    // No mode: the scene on the lights.
+    let (v, _) = sim::evaluate(
+        &project,
+        &light,
+        &Signals::new(),
+        &SimRequest {
+            at: String::new(),
+            mode: Some(None),
+            signals: BTreeMap::new(),
+        },
+        at("2026-12-21T07:30"),
+        &tz,
+    );
+    assert_eq!((v.mode, v.slot), (None, None));
+
+    // Through the shared state: the real lights don't change.
+    let view = sim::set(&shared, req(95.0)).unwrap();
+    assert_eq!(view.scene.as_deref(), Some("cloudy"));
+    assert!(view.expires_in > 590);
+    assert_eq!(*shared.light.borrow(), light);
+    assert!(sim::set(
+        &shared,
+        SimRequest {
+            at: "tomorrow".into(),
+            ..Default::default()
+        }
+    )
+    .is_err());
+    sim::stop(&shared);
+    assert!(sim::view_now(&shared).is_none());
+}
+
+#[test]
+fn timeline_has_sun_times_and_slot_bands() {
+    let tz: chrono_tz::Tz = "Europe/Copenhagen".parse().unwrap();
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 6, 21).unwrap();
+    let t = sim::timeline(&project(), Some("home"), date, &tz);
+    let sun = t.sun.unwrap();
+    assert!(sun.sunrise.unwrap().starts_with("04:"));
+    // Night until sunrise, day until 22:00, night again.
+    let slots: Vec<usize> = t.bands.iter().map(|b| b.slot).collect();
+    assert_eq!(slots, vec![1, 0, 1]);
+    assert_eq!(
+        (t.bands[0].from, t.bands[2].from, t.bands[2].to),
+        (0, 22 * 60, 1440)
+    );
+    assert_eq!(t.bands[0].to, t.bands[1].from);
+    assert!(sim::timeline(&project(), None, date, &tz).bands.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn simulator_draws_the_preview_and_hands_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = load(dir.path());
+    tokio::spawn(sim::run_simulation(shared.clone()));
+    sim::set(
+        &shared,
+        SimRequest {
+            at: "2026-12-21T23:00".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(shared.sim_on.load(std::sync::atomic::Ordering::Relaxed));
+    let night = project().scene("night").unwrap().scene.clone();
+    assert_eq!(*sim::content_scene(&shared), night);
+    // The preview shows the night colour (red-orange), not the live scene.
+    let rgb = shared.preview.lock().unwrap().rgb.clone();
+    assert!(!rgb.is_empty());
+    assert!(rgb[0] > rgb[2], "{:?}", &rgb[..3]);
+    sim::stop(&shared);
+    assert!(!shared.sim_on.load(std::sync::atomic::Ordering::Relaxed));
+}

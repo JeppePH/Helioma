@@ -146,6 +146,51 @@ export interface ScheduleStatus {
   problem: string | null;
 }
 
+/** Day simulator request: a local time at the site, and signal values to pretend. */
+export interface SimRequest {
+  at: string;
+  /** Absent: the mode the lights run. null: no mode. */
+  mode?: string | null;
+  signals?: Record<string, number>;
+}
+
+/** What the lights would show at the simulated moment, and why. */
+export interface SimView {
+  at: string;
+  unix: number;
+  mode: string | null;
+  slot: number | null;
+  since: string | null;
+  next_slot: number | null;
+  next_at: string | null;
+  scene: string | null;
+  instead: boolean;
+  brightness: number;
+  bound_brightness: number;
+  signals: Record<string, Signal>;
+  pretended: string[];
+  sun: Record<SunEvent, string | null> | null;
+  problem: string | null;
+  held_now: boolean;
+  off_now: boolean;
+  expires_in: number;
+}
+
+export interface SimBand {
+  slot: number;
+  scene: string;
+  /** Minutes after local midnight. */
+  from: number;
+  to: number;
+}
+
+export interface SimTimeline {
+  date: string;
+  mode: string | null;
+  sun: Record<SunEvent, string | null> | null;
+  bands: SimBand[];
+}
+
 export type Rgb = [number, number, number];
 export type Space = "stage" | "strip";
 export type Blend = "normal" | "add" | "multiply" | "screen" | "max";

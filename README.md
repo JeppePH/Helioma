@@ -327,8 +327,10 @@ On/off, brightness, what runs now and why (with Resume), the mode, the saved sce
 | `GET /api/signals` | All signals with value, unit, source and time, plus weather and MQTT status |
 | `PUT /api/signals/{name}` | `{"value": 12, "unit": "lx"}`: push a sensor value |
 | `GET /api/schedule` | The running mode, its current and next slot, a manual hold, today's sun times |
+| `GET/PUT/DELETE /api/simulate` | Day simulator: `{"at": "2026-06-21T18:30", "mode": "home", "signals": {"weather.cloud_cover": 90}}` shows on the map what the lights would do then; the real lights keep real time. Memory only; ends 10 min after the last PUT. GET returns the slot, scene, signals and brightness behind it |
+| `GET /api/simulate/timeline` | `?date=2026-06-21&mode=home`: sun times and which slot runs when (minutes after midnight) |
 | `GET /api/preview` | Binary: the colour of every mapped pixel, per fixture, for the live map |
-| `POST /api/content` | `{"scene": …, "cols": 200}`: binary image of the stage content (the scene on the lights when `scene` is left out) |
+| `POST /api/content` | `{"scene": …, "cols": 200}`: binary image of the stage content (the scene on the lights when `scene` is left out; the simulated scene while simulating) |
 | `GET /api/interfaces` | IPv4 network cards |
 | `GET/PUT /api/settings` | `{"interface": "2.0.0.1"}` or `null` for all cards; `{"mqtt": {"host", "port", "username", "password"}}` or `null` (password masked in GET) |
 | `GET /api/discovery` | Nodes that answered ArtPoll, with universes and online state |
