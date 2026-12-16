@@ -19,6 +19,7 @@ pub mod schedule;
 pub mod secret;
 pub mod session;
 pub mod signals;
+pub mod sim;
 pub mod startup;
 pub mod state;
 pub mod sun;

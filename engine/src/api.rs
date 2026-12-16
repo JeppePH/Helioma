@@ -30,6 +30,11 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/preview", get(preview))
         .route("/api/content", post(content))
         .route("/api/schedule", get(schedule))
+        .route(
+            "/api/simulate",
+            get(get_simulate).put(put_simulate).delete(delete_simulate),
+        )
+        .route("/api/simulate/timeline", get(simulate_timeline))
         .route("/api/geo/search", get(geo_search))
         .route("/api/geo/here", get(geo_here))
         .route("/api/signals", get(signals))
@@ -654,7 +659,7 @@ fn default_cols() -> u32 {
 /// An image of the stage content, drawn under the LEDs on the map: the very scene the frame loop
 /// renders (signal links applied), so the canvas never differs from the strips.
 async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
-    let scene = s.shown.lock().unwrap().clone();
+    let scene = crate::sim::content_scene(&s);
     let stage = {
         let p = s.project.borrow();
         (p.stage.width, p.stage.height)
@@ -719,6 +724,69 @@ async fn put_signal(State(s): S, Path(name): Path<String>, Json(p): Json<SignalP
 
 async fn schedule(State(s): S) -> Response {
     Json(s.schedule.lock().unwrap().clone()).into_response()
+}
+
+/// The day simulator: what the lights would do at another time (null when not simulating).
+async fn get_simulate(State(s): S) -> Response {
+    Json(crate::sim::view_now(&s).map(|v| v.0)).into_response()
+}
+
+/// Start or change a simulation; sending it again keeps it alive (it ends 10 minutes after the
+/// last call). The real lights are not touched.
+async fn put_simulate(State(s): S, Json(req): Json<crate::sim::SimRequest>) -> Response {
+    match crate::sim::set(&s, req) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn delete_simulate(State(s): S) -> Response {
+    crate::sim::stop(&s);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct TimelineQuery {
+    /// "2026-06-21"; default: today at the site.
+    date: Option<String>,
+    /// Mode to show; default: the simulated mode, else the one the lights run.
+    mode: Option<String>,
+}
+
+/// Sun times and slot bands of one day, for the simulator's scrubber.
+async fn simulate_timeline(
+    State(s): S,
+    axum::extract::Query(q): axum::extract::Query<TimelineQuery>,
+) -> Response {
+    let project = s.project.borrow().clone();
+    let tz = crate::schedule::site_tz(&project);
+    let date = match q.date.as_deref() {
+        Some(d) => match chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+            Ok(d) => d,
+            Err(_) => return err(StatusCode::BAD_REQUEST, format!("'{d}' is not a date")),
+        },
+        None => match tz {
+            Some(tz) => chrono::Utc::now().with_timezone(&tz).date_naive(),
+            None => chrono::Local::now().date_naive(),
+        },
+    };
+    let mode = q.mode.or_else(|| {
+        let sim_mode = s
+            .sim
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|x| x.request.mode.clone());
+        match sim_mode {
+            Some(Some(m)) => m,
+            _ => s.light.borrow().mode.clone(),
+        }
+    });
+    let t = match tz {
+        Some(tz) => crate::sim::timeline(&project, mode.as_deref(), date, &tz),
+        None => crate::sim::timeline(&project, mode.as_deref(), date, &chrono::Local),
+    };
+    Json(t).into_response()
 }
 
 async fn project_status(State(s): S) -> Response {

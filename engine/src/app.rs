@@ -32,7 +32,7 @@ pub struct Preview {
 }
 
 impl Preview {
-    fn update(&mut self, frame: &OutputFrame) {
+    pub(crate) fn update(&mut self, frame: &OutputFrame) {
         if self.ids != frame.fixture_ids || self.counts != frame.preview_counts {
             self.ids.clone_from(&frame.fixture_ids);
             self.counts.clone_from(&frame.preview_counts);
@@ -103,6 +103,10 @@ pub struct Shared {
     pub update: Mutex<crate::update::Status>,
     /// Wakes the update task to check GitHub at once.
     pub update_now: tokio::sync::Notify,
+    /// The day simulator, when someone is using it (memory only, never saved).
+    pub sim: Mutex<Option<crate::sim::Sim>>,
+    /// True while the simulator draws the map's preview instead of the frame loop.
+    pub sim_on: std::sync::atomic::AtomicBool,
     pub started: Instant,
     /// Art-Net port used for binding and polling; 6454 except in tests.
     pub artnet_port: u16,
@@ -185,6 +189,8 @@ impl Shared {
             inputs: Mutex::new(Default::default()),
             update: Mutex::new(Default::default()),
             update_now: tokio::sync::Notify::new(),
+            sim: Mutex::new(None),
+            sim_on: std::sync::atomic::AtomicBool::new(false),
             started: Instant::now(),
             artnet_port: opts.artnet_port,
         }))
@@ -718,7 +724,10 @@ pub async fn run_output(shared: Arc<Shared>) {
             }
         }
         frame_no = frame_no.wrapping_add(1);
-        if frame_no.is_multiple_of(PREVIEW_EVERY) {
+        // While the day simulator runs, the map shows its frame instead (see `sim`).
+        if frame_no.is_multiple_of(PREVIEW_EVERY)
+            && !shared.sim_on.load(std::sync::atomic::Ordering::Relaxed)
+        {
             shared.preview.lock().unwrap().update(&frame);
         }
         let report = frame.send(&socket);
@@ -853,8 +862,17 @@ pub fn shown_scene(
     project: &Project,
     signals: &crate::signals::Signals,
 ) -> Scene {
+    shown_scene_at(light, project, signals, chrono::Utc::now().timestamp())
+}
+
+/// [`shown_scene`] at Unix time `now` (the day simulator passes its own time).
+pub fn shown_scene_at(
+    light: &LightState,
+    project: &Project,
+    signals: &crate::signals::Signals,
+    now: i64,
+) -> Scene {
     let base = light.resolve(project);
-    let now = chrono::Utc::now().timestamp();
     let bound = crate::signals::bound_scene(
         base,
         light.scene_id.as_deref(),

@@ -323,27 +323,28 @@ pub fn wmo_from_symbol(symbol: &str) -> Option<f64> {
 
 /// The time of day (`time.hour`) and the sun's height above the horizon (`sun.elevation`, degrees)
 /// every few seconds, so layers that follow them change smoothly.
+/// The clock and sun signals at `utc`: (name, value, source, unit). The live task and the day
+/// simulator both use this, so a simulated time sees exactly what the lights would see then.
+pub fn clock_signals(
+    project: &crate::model::Project,
+    utc: chrono::DateTime<chrono::Utc>,
+) -> Vec<(&'static str, f64, &'static str, &'static str)> {
+    // Time of day as hours (7.5 = 07:30) in the site's time zone, for layers that follow it.
+    let hours = crate::schedule::local_hours(project, utc);
+    let mut out = vec![("time.hour", (hours * 1000.0).round() / 1000.0, "clock", "h")];
+    if let Some(s) = project.site {
+        let e = crate::sun::elevation(utc, s.latitude, s.longitude);
+        out.push(("sun.elevation", (e * 100.0).round() / 100.0, "sun", "°"));
+    }
+    out
+}
+
 pub async fn run_sun(shared: Arc<Shared>) {
     loop {
-        // Time of day as hours (7.5 = 07:30) in the site's time zone, for layers that follow it.
-        let hours = crate::schedule::local_hours(&shared.project.borrow(), chrono::Utc::now());
-        set_signal(
-            &shared,
-            "time.hour",
-            (hours * 1000.0).round() / 1000.0,
-            "clock",
-            Some("h"),
-        );
-        let site = shared.project.borrow().site;
-        if let Some(s) = site {
-            let e = crate::sun::elevation(chrono::Utc::now(), s.latitude, s.longitude);
-            set_signal(
-                &shared,
-                "sun.elevation",
-                (e * 100.0).round() / 100.0,
-                "sun",
-                Some("°"),
-            );
+        let now = chrono::Utc::now();
+        let values = clock_signals(&shared.project.borrow(), now);
+        for (name, value, source, unit) in values {
+            set_signal(&shared, name, value, source, Some(unit));
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
