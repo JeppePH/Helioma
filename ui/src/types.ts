@@ -335,6 +335,28 @@ export interface NetInterface {
 
 export type RemoteAccess = "open" | "password" | "off";
 
+/** A release on GitHub with an installer. Mirrors engine `update::Release`. */
+export interface Release {
+  version: string;
+  name: string;
+  notes: string;
+  published: string | null;
+  url: string;
+  installer: string;
+  size: number;
+}
+
+/** GET /api/system/update. Mirrors engine `update::Status`. */
+export interface UpdateStatus {
+  current: string;
+  installed: boolean;
+  newer: Release | null;
+  earlier: Release[];
+  checked: number | null;
+  error: string | null;
+  busy: string | null;
+}
+
 /** GET /api/system/startup: will the lights come back after a power cut. Mirrors engine `startup::Startup`. */
 export interface Startup {
   /** False when the engine isn't on Windows: nothing could be checked. */

@@ -99,6 +99,10 @@ pub struct Shared {
     /// Live numbers from weather, the sun and sensors.
     pub signals: watch::Sender<crate::signals::Signals>,
     pub inputs: Mutex<crate::weather::InputsStatus>,
+    /// Newer and earlier releases on GitHub, and what an install is doing.
+    pub update: Mutex<crate::update::Status>,
+    /// Wakes the update task to check GitHub at once.
+    pub update_now: tokio::sync::Notify,
     pub started: Instant,
     /// Art-Net port used for binding and polling; 6454 except in tests.
     pub artnet_port: u16,
@@ -179,6 +183,8 @@ impl Shared {
             schedule: Mutex::new(Default::default()),
             signals: watch::Sender::new(Default::default()),
             inputs: Mutex::new(Default::default()),
+            update: Mutex::new(Default::default()),
+            update_now: tokio::sync::Notify::new(),
             started: Instant::now(),
             artnet_port: opts.artnet_port,
         }))

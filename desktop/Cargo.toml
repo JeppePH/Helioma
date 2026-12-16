@@ -1,6 +1,6 @@
 [package]
 name = "helioma-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Helioma desktop app: the UI window, a tray icon and a watchdog that keeps the engine running"
 

@@ -40,6 +40,9 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/system/startup", get(startup))
+        .route("/api/system/update", get(update_status))
+        .route("/api/system/update/check", post(update_check))
+        .route("/api/system/update/install", post(update_install))
         .route("/api/discovery", get(discovery))
         .route("/api/discovery/scan", post(discovery_scan))
         .route("/api/floorplan", get(get_floorplan).put(put_floorplan))
@@ -156,6 +159,33 @@ async fn startup() -> Response {
     let mut v = serde_json::to_value(s).unwrap_or_default();
     v["ready"] = ready.into();
     Json(v).into_response()
+}
+
+async fn update_status(State(s): S) -> Response {
+    let mut st = s.update.lock().unwrap().clone();
+    st.current = crate::update::current_version().into();
+    st.installed = crate::update::install_dir().is_some();
+    Json(st).into_response()
+}
+
+/// Look on GitHub now and answer with what was found.
+async fn update_check(State(s): S) -> Response {
+    crate::update::check(&s).await;
+    update_status(State(s)).await
+}
+
+#[derive(Deserialize)]
+struct InstallBody {
+    version: String,
+}
+
+/// Download and install a release (newer, or earlier to go back). Helioma closes and starts
+/// again a few seconds after this answers.
+async fn update_install(State(s): S, Json(b): Json<InstallBody>) -> Response {
+    match crate::update::install(s.clone(), &b.version).await {
+        Ok(()) => update_status(State(s)).await,
+        Err(e) => err(StatusCode::CONFLICT, e),
+    }
 }
 
 async fn get_settings(State(s): S) -> Response {

@@ -22,4 +22,5 @@ pub mod signals;
 pub mod startup;
 pub mod state;
 pub mod sun;
+pub mod update;
 pub mod weather;

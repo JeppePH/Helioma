@@ -14,6 +14,7 @@ import type {
   SensorInput,
   Settings,
   Startup,
+  UpdateStatus,
   SignalsView,
   SourceStatus,
 } from "../types";
@@ -109,6 +110,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
         <div className="center page">
           <div className="page-inner">
             <StartupSection />
+            <UpdatesSection onError={onError} />
             <ManualChangesSection project={project} setProject={setProject} />
             <OutputSection project={project} setProject={setProject} health={health} />
             <RemoteSection onError={onError} />
@@ -446,6 +448,100 @@ function StartupSection() {
             ? "Helioma starts at login, in the tray."
             : "Helioma does not start at login. Right-click the Helioma icon in the tray and tick Start at login (and check it isn't switched off in Task Manager › Startup apps)."}
         </span>
+      </div>
+    </section>
+  );
+}
+
+/** Updates from GitHub releases: install a newer version, or go back to an earlier one. */
+function UpdatesSection({ onError }: { onError: (e: string | null) => void }) {
+  const st = usePoll<UpdateStatus>("/api/system/update", 5000);
+  const [checking, setChecking] = useState(false);
+  const [earlier, setEarlier] = useState(false);
+  const s = st.data;
+  if (!s) return null;
+  const check = () => {
+    setChecking(true);
+    void api
+      .post<UpdateStatus>("/api/system/update/check", {})
+      .then((r) => {
+        st.setData(r);
+        onError(null);
+      })
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setChecking(false));
+  };
+  const install = (version: string) =>
+    void api
+      .post<UpdateStatus>("/api/system/update/install", { version })
+      .then((r) => {
+        st.setData(r);
+        onError(null);
+      })
+      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "");
+  return (
+    <section>
+      <div className="row">
+        <h3 className="grow" style={{ margin: 0 }}>
+          Updates
+        </h3>
+        <button className="ghost small" disabled={checking || !!s.busy} onClick={check}>
+          {checking ? "Checking…" : "Check now"}
+        </button>
+      </div>
+      <div className="small" style={{ marginTop: 8 }}>
+        This is Helioma {s.current}.{" "}
+        {s.error ? (
+          <span className="warn">Can't check for updates: {s.error}</span>
+        ) : s.newer ? (
+          <b>Helioma {s.newer.version} is out{s.newer.published ? ` (${when(s.newer.published)})` : ""}.</b>
+        ) : s.checked ? (
+          "It is the newest version."
+        ) : (
+          "Not checked yet."
+        )}
+      </div>
+      {s.busy && (
+        <div className="small" style={{ marginTop: 6 }}>
+          {s.busy}… Helioma closes and starts again by itself in about a minute; the lights hold their last picture meanwhile.
+        </div>
+      )}
+      {s.newer && !s.busy && (
+        <div style={{ marginTop: 8 }}>
+          {s.newer.notes && (
+            <pre className="small muted" style={{ whiteSpace: "pre-wrap", maxHeight: 160, overflow: "auto", margin: "0 0 8px" }}>
+              {s.newer.notes}
+            </pre>
+          )}
+          {s.installed ? (
+            <button onClick={() => install(s.newer!.version)}>Install {s.newer.version}</button>
+          ) : (
+            <div className="small muted">This copy runs from source (dev.cmd); update it with update.cmd.</div>
+          )}
+        </div>
+      )}
+      {s.installed && s.earlier.length > 0 && !s.busy && (
+        <div className="small" style={{ marginTop: 8 }}>
+          <button className="ghost small" onClick={() => setEarlier((v) => !v)}>
+            {earlier ? "Hide earlier versions" : "Go back to an earlier version…"}
+          </button>
+          {earlier &&
+            s.earlier.map((r) => (
+              <div key={r.version} className="row" style={{ gap: 8, marginTop: 4 }}>
+                <span className="grow">
+                  {r.version}
+                  {r.published ? `, ${when(r.published)}` : ""}
+                </span>
+                <button className="ghost small" onClick={() => install(r.version)}>
+                  Go back to {r.version}
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
+      <div className="small muted" style={{ marginTop: 6 }}>
+        Helioma looks for a new version every 6 hours and never installs one by itself. Your project, scenes and settings stay as they are.
       </div>
     </section>
   );

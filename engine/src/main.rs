@@ -87,6 +87,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(helioma_engine::weather::run_weather(shared.clone()));
     tokio::spawn(helioma_engine::weather::run_sun(shared.clone()));
     tokio::spawn(helioma_engine::mqtt::run_mqtt(shared.clone()));
+    tokio::spawn(helioma_engine::update::run_update_checks(shared.clone()));
     app::run_output(shared).await;
     Ok(())
 }
