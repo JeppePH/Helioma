@@ -38,7 +38,7 @@ pub const COMMANDS: [&str; 6] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, FADE_SE
 /// Largest fade time offered in Home Assistant, in seconds.
 const FADE_MAX_HA: f32 = 300.0;
 
-const ENTITIES: [(&str, &str); 10] = [
+const ENTITIES: [(&str, &str); 11] = [
     ("light", "light"),
     ("select", "scene"),
     ("select", "mode"),
@@ -49,6 +49,7 @@ const ENTITIES: [(&str, &str); 10] = [
     ("sensor", "fps"),
     ("sensor", "current"),
     ("number", "fade"),
+    ("sensor", "problem_reason"),
 ];
 
 pub const HEALTH_STATE: &str = "helioma/health/state";
@@ -200,6 +201,14 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "state_class": "measurement",
         }),
     );
+    let reason = health(
+        "problem_reason",
+        json!({
+            "name": "Problem reason",
+            "value_template": "{{ value_json.reason }}",
+            "icon": "mdi:alert-circle-outline",
+        }),
+    );
     let fade = merge(
         common("fade"),
         json!({
@@ -227,6 +236,7 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
         fps,
         current,
         fade,
+        reason,
     ]
     .into_iter()
     .zip(ENTITIES)
@@ -306,9 +316,12 @@ fn running_text(
     s.chars().take(250).collect()
 }
 
-/// Retained health message: problem ON/OFF, nodes online, frame rate, current and which nodes
-/// are offline. Rounded so it changes only when something real changes.
-pub fn health(h: &crate::health::Health) -> (String, String) {
+/// Retained health message: problem ON/OFF and why, nodes online, frame rate, current and which
+/// nodes are offline. Rounded so it changes only when something real changes.
+pub fn health(
+    h: &crate::health::Health,
+    inputs: &crate::weather::InputsStatus,
+) -> (String, String) {
     let offline: Vec<&str> = h
         .nodes
         .iter()
@@ -317,11 +330,11 @@ pub fn health(h: &crate::health::Health) -> (String, String) {
         .collect();
     let limited = h.nodes.iter().any(|n| n.power_limited);
     let fps = h.window.fps.round();
-    let low = fps < h.fps_target as f64 * 0.9;
     let amps: f32 = h.nodes.iter().map(|n| n.amps).sum();
-    let problem = !offline.is_empty() || low || limited || h.project_error.is_some();
+    let problems = problems(h, inputs);
     let v = json!({
-        "problem": if problem { "ON" } else { "OFF" },
+        "problem": if problems.is_empty() { "OFF" } else { "ON" },
+        "reason": reason_text(&problems),
         "nodes_online": h.nodes.len() - offline.len(),
         "nodes": h.nodes.len(),
         "offline": offline.join(", "),
@@ -330,6 +343,63 @@ pub fn health(h: &crate::health::Health) -> (String, String) {
         "power_limited": limited,
     });
     (HEALTH_STATE.into(), v.to_string())
+}
+
+/// What is wrong, most serious first, in words for a Home Assistant notification.
+pub fn problems(h: &crate::health::Health, inputs: &crate::weather::InputsStatus) -> Vec<String> {
+    let mut out = vec![];
+    if let Some(e) = &h.project_error {
+        out.push(format!("Project file not loaded: {e}"));
+    }
+    for n in &h.nodes {
+        if n.online != Some(true) {
+            let why = match n.seconds_since_reply {
+                // Rounded to 10 s so the message doesn't change every few seconds.
+                Some(s) => format!("no answer for {}", age((s / 10.0).round() as u64 * 10)),
+                None => "never answered".into(),
+            };
+            out.push(format!("Node {} ({}) offline: {why}", n.name, n.ip));
+        }
+    }
+    let fps = h.window.fps.round();
+    if fps < h.fps_target as f64 * 0.9 {
+        out.push(format!(
+            "Frame rate {fps} of {} fps (PC too busy)",
+            h.fps_target
+        ));
+    }
+    for n in h.nodes.iter().filter(|n| n.power_limited) {
+        out.push(format!("Node {} dimmed to its power limit", n.name));
+    }
+    let w = &inputs.weather;
+    if w.enabled && !w.ok {
+        if let Some(e) = &w.error {
+            out.push(format!("Weather: {e}"));
+        }
+    }
+    out
+}
+
+fn age(s: u64) -> String {
+    match s {
+        0..=89 => format!("{s} s"),
+        90..=5399 => format!("{} min", (s + 30) / 60),
+        _ => format!("{} h", (s + 1800) / 3600),
+    }
+}
+
+/// "OK", or the problems joined, within Home Assistant's 255 characters for a state.
+fn reason_text(problems: &[String]) -> String {
+    if problems.is_empty() {
+        return "OK".into();
+    }
+    let all = problems.join("; ");
+    if all.chars().count() <= 250 {
+        return all;
+    }
+    let mut s: String = all.chars().take(249).collect();
+    s.push('…');
+    s
 }
 
 /// What a command message asks for. Unknown names give an error to log.
@@ -425,8 +495,12 @@ mod tests {
     #[test]
     fn discovery_lists_scenes_and_modes() {
         let d = discovery(&project());
-        assert_eq!(d.len(), 10);
+        assert_eq!(d.len(), 11);
         assert_eq!(d[9].0, "homeassistant/number/helioma/fade/config");
+        assert_eq!(
+            d[10].0,
+            "homeassistant/sensor/helioma/problem_reason/config"
+        );
         let fade: Value = serde_json::from_str(&d[9].1).unwrap();
         assert_eq!(fade["command_topic"], FADE_SET);
         assert_eq!(fade["origin"]["name"], "Helioma");
@@ -502,5 +576,87 @@ mod tests {
         assert_eq!(st[4], ("helioma/fade/state".into(), "1".into()));
         l.on = false;
         assert_eq!(state(&l, &p, &ScheduleStatus::default())[3].1, "Off");
+    }
+
+    fn node(name: &str, online: Option<bool>, since: Option<f32>) -> crate::health::NodeHealth {
+        crate::health::NodeHealth {
+            id: name.to_lowercase(),
+            name: name.into(),
+            ip: "192.168.1.201".parse().unwrap(),
+            sync: false,
+            universes: 4,
+            packets: 0,
+            errors: 0,
+            last_error: None,
+            online,
+            seconds_since_reply: since,
+            amps: 1.0,
+            power_limited: false,
+        }
+    }
+
+    fn health_with(nodes: Vec<crate::health::NodeHealth>, fps: f64) -> crate::health::Health {
+        crate::health::Health {
+            version: "test",
+            uptime_s: 100,
+            fps_target: 40,
+            window: crate::health::WindowSummary {
+                fps,
+                ..Default::default()
+            },
+            late_frames_total: 0,
+            send_errors_total: 0,
+            memory_mb: None,
+            pixels: 0,
+            universes: 0,
+            nodes,
+            project_error: None,
+            project_path: String::new(),
+            network: crate::health::NetworkHealth {
+                interface: None,
+                local: String::new(),
+                poll_broadcast: std::net::Ipv4Addr::BROADCAST,
+                warning: None,
+            },
+            warnings: vec![],
+        }
+    }
+
+    #[test]
+    fn health_says_why_there_is_a_problem() {
+        let mut inputs = crate::weather::InputsStatus::default();
+        let ok = health_with(vec![node("Kitchen", Some(true), Some(1.0))], 40.0);
+        let (_, v) = health(&ok, &inputs);
+        let v: Value = serde_json::from_str(&v).unwrap();
+        assert_eq!(v["problem"], "OFF");
+        assert_eq!(v["reason"], "OK");
+
+        let mut bad = health_with(
+            vec![
+                node("Kitchen", Some(false), Some(124.0)),
+                node("Hall", None, None),
+            ],
+            30.0,
+        );
+        bad.nodes[0].power_limited = true;
+        inputs.weather.enabled = true;
+        inputs.weather.error = Some("no source reachable".into());
+        let (_, v) = health(&bad, &inputs);
+        let v: Value = serde_json::from_str(&v).unwrap();
+        assert_eq!(v["problem"], "ON");
+        assert_eq!(
+            v["reason"],
+            "Node Kitchen (192.168.1.201) offline: no answer for 2 min; \
+             Node Hall (192.168.1.201) offline: never answered; \
+             Frame rate 30 of 40 fps (PC too busy); \
+             Node Kitchen dimmed to its power limit; \
+             Weather: no source reachable"
+        );
+    }
+
+    #[test]
+    fn reason_fits_in_a_home_assistant_state() {
+        let long = vec!["x".repeat(300)];
+        assert_eq!(reason_text(&long).chars().count(), 250);
     }
 }
