@@ -24,7 +24,7 @@ pub fn unprotect(stored: &str) -> Option<String> {
     #[cfg(windows)]
     {
         let bytes = unhex(h)?;
-        return dpapi::unprotect(&bytes).and_then(|b| String::from_utf8(b).ok());
+        dpapi::unprotect(&bytes).and_then(|b| String::from_utf8(b).ok())
     }
     #[cfg(not(windows))]
     {
