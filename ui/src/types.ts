@@ -335,6 +335,17 @@ export interface NetInterface {
 
 export type RemoteAccess = "open" | "password" | "off";
 
+/** GET /api/system/startup: will the lights come back after a power cut. Mirrors engine `startup::Startup`. */
+export interface Startup {
+  /** False when the engine isn't on Windows: nothing could be checked. */
+  checked: boolean;
+  auto_logon: boolean | null;
+  auto_logon_user: string | null;
+  this_user: string | null;
+  start_at_login: boolean | null;
+  ready: boolean;
+}
+
 export interface Settings {
   interface: string | null;
   project_path: string | null;

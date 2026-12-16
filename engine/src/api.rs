@@ -39,6 +39,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/state", get(get_state).put(put_state))
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/system/startup", get(startup))
         .route("/api/discovery", get(discovery))
         .route("/api/discovery/scan", post(discovery_scan))
         .route("/api/floorplan", get(get_floorplan).put(put_floorplan))
@@ -144,6 +145,17 @@ fn settings_view(s: &Shared) -> serde_json::Value {
         v["mqtt"]["password"] = MASK.into();
     }
     v
+}
+
+/// Whether the lights come back by themselves after a power cut (auto-logon, start at login).
+async fn startup() -> Response {
+    let s = tokio::task::spawn_blocking(crate::startup::check)
+        .await
+        .unwrap_or_default();
+    let ready = s.ready();
+    let mut v = serde_json::to_value(s).unwrap_or_default();
+    v["ready"] = ready.into();
+    Json(v).into_response()
 }
 
 async fn get_settings(State(s): S) -> Response {

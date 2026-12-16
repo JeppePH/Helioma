@@ -13,6 +13,7 @@ import type {
   ScheduleStatus,
   SensorInput,
   Settings,
+  Startup,
   SignalsView,
   SourceStatus,
 } from "../types";
@@ -107,6 +108,7 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
       <div className="workspace">
         <div className="center page">
           <div className="page-inner">
+            <StartupSection />
             <ManualChangesSection project={project} setProject={setProject} />
             <OutputSection project={project} setProject={setProject} health={health} />
             <RemoteSection onError={onError} />
@@ -395,6 +397,62 @@ function RemoteSection({ onError }: { onError: (e: string | null) => void }) {
       </div>
     </section>
   );
+}
+
+/** Will the lights come back after a power cut or a Windows Update restart? Helioma is an app, so
+ * Windows must sign in by itself and Helioma must start at login. */
+function StartupSection() {
+  const st = usePoll<Startup>("/api/system/startup", 15000);
+  const s = st.data;
+  if (!s || !s.checked) return null;
+  const otherUser =
+    s.auto_logon && s.auto_logon_user && s.this_user && bare(s.auto_logon_user).toLowerCase() !== bare(s.this_user).toLowerCase();
+  return (
+    <section>
+      <h3>After a power cut</h3>
+      <div className="small muted" style={{ marginBottom: 8 }}>
+        {s.ready
+          ? "The lights come back by themselves after a power cut or a Windows Update restart."
+          : "The lights stay off after a power cut or a Windows Update restart until someone signs in and starts Helioma. Fix the red lines below."}
+      </div>
+      <div className="row small" style={{ marginBottom: 4 }}>
+        <Dot ok={null} />
+        <span>
+          The PC turns itself on when power returns: set <b>Restore on AC power loss</b> (or <b>AC back</b>) to <b>Power on</b> in the PC's
+          BIOS. Helioma can't check this.
+        </span>
+      </div>
+      <div className="row small" style={{ marginBottom: 4 }}>
+        <Dot ok={s.auto_logon === true && !otherUser} />
+        <span>
+          {s.auto_logon
+            ? otherUser
+              ? `Windows signs in by itself, but as ${s.auto_logon_user}, not ${s.this_user} who runs Helioma.`
+              : `Windows signs in by itself${s.auto_logon_user ? ` as ${s.auto_logon_user}` : ""}.`
+            : "Windows does not sign in by itself."}
+          {(!s.auto_logon || otherUser) && (
+            <>
+              {" "}
+              Set it up with Microsoft's free <b>Autologon</b> tool (Sysinternals): run it, type this user's password, click Enable. If Windows
+              asks for Windows Hello, first switch off <i>Settings › Accounts › Sign-in options › Only allow Windows Hello sign-in</i>.
+            </>
+          )}
+        </span>
+      </div>
+      <div className="row small">
+        <Dot ok={s.start_at_login === true} />
+        <span>
+          {s.start_at_login
+            ? "Helioma starts at login, in the tray."
+            : "Helioma does not start at login. Right-click the Helioma icon in the tray and tick Start at login (and check it isn't switched off in Task Manager › Startup apps)."}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function bare(user: string): string {
+  return user.split("\\").pop()!.split("@")[0];
 }
 
 /** A copy of the project is kept before every map Save (the last 20). */
