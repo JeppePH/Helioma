@@ -23,5 +23,6 @@ pub mod sim;
 pub mod startup;
 pub mod state;
 pub mod sun;
+pub mod ui;
 pub mod update;
 pub mod weather;

@@ -66,11 +66,7 @@ async fn main() -> anyhow::Result<()> {
     // The desktop app's window (and any browser on the network) loads the UI from here.
     if let Some(dir) = ui_dir.filter(|d| d.join("index.html").is_file()) {
         tracing::info!("serving the UI from {}", dir.display());
-        let index = dir.join("index.html");
-        router = router.fallback_service(
-            tower_http::services::ServeDir::new(&dir)
-                .fallback(tower_http::services::ServeFile::new(index)),
-        );
+        router = router.fallback_service(helioma_engine::ui::router(&dir));
     }
     let router = router.layer(axum::middleware::from_fn_with_state(
         shared.clone(),
