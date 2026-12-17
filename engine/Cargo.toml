@@ -1,6 +1,6 @@
 [package]
 name = "helioma-engine"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 description = "Helioma headless engine: renders layers, samples per pixel, sends Art-Net/sACN"
 
@@ -29,3 +29,4 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 [dev-dependencies]
 helioma-fake-node = { path = "../tools/fake-node" }
 tempfile = "3.27.0"
+tower = { version = "0.5", features = ["util"] }
