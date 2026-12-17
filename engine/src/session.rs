@@ -122,7 +122,7 @@ pub fn parse(text: &str) -> Result<Loaded, String> {
             crate::model::PROJECT_VERSION
         ));
     }
-    crate::signals::migrate_layer_bindings(&mut loaded.project);
+    crate::signals::migrate_project(&mut loaded.project);
     Ok(loaded)
 }
 
