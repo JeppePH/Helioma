@@ -118,10 +118,12 @@ fn default_fps() -> u32 {
     40
 }
 
-pub const PROJECT_VERSION: u32 = 1;
+/// 2: wind speed and gusts in m/s (were km/h).
+pub const PROJECT_VERSION: u32 = 2;
 
+/// A file without a version is from before versions were counted.
 fn default_version() -> u32 {
-    PROJECT_VERSION
+    1
 }
 
 impl Project {

@@ -23,7 +23,7 @@ interface Check {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const EMPTY: Project = {
-  version: 1,
+  version: 2,
   name: "",
   stage: { width: 500, height: 300 },
   fps: 40,

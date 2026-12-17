@@ -428,7 +428,7 @@ export function GeneratorEditor({
                         const dir = { key: "drift_angle", label: "Wind from", min: 0, max: 360, unit: "°" };
                         if (!followed("drift_angle")) add.push({ param: "drift_angle", ...newLink("weather.wind_direction", dir, g.drift_angle) });
                         if (!followed("drift_speed"))
-                          add.push({ param: "drift_speed", signal: "weather.wind_speed", in_min: 0, in_max: 50, out_min: Math.min(g.drift_speed, 0.05), out_max: Math.max(g.drift_speed * 2, 0.8) });
+                          add.push({ param: "drift_speed", signal: "weather.wind_speed", in_min: 0, in_max: 15, out_min: Math.min(g.drift_speed, 0.05), out_max: Math.max(g.drift_speed * 2, 0.8) });
                         links.setFollow([...links.follow, ...add]);
                         if (!g.drift_compass) {
                           set({ drift_compass: true, drift_angle: windFromForPlan(g.drift_angle, north) }, "dirmode");

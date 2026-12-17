@@ -133,7 +133,7 @@ export function newLink(signal: string, p: Param, now: number, signals: SignalsV
   return { signal, in_min, in_max, out_min: now, out_max: far };
 }
 
-/** "Follows Wind speed, now 18 km/h → 1.02" */
+/** "Follows Wind speed, now 5 m/s → 1.02" */
 function linkTitle(l: Link, p: Param, signals: SignalsView | null): string {
   const v = lightsValue(signals, l.signal, l.glide);
   const paused = l.enabled === false ? " (paused)" : "";

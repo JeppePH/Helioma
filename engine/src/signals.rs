@@ -514,6 +514,48 @@ pub fn glide_links(project: &crate::model::Project, extra: Option<&Scene>) -> Ve
         .collect()
 }
 
+/// Bring a project file from an older engine up to [`crate::model::PROJECT_VERSION`].
+pub fn migrate_project(project: &mut crate::model::Project) {
+    migrate_layer_bindings(project);
+    if project.version < 2 {
+        wind_to_metres_per_second(project);
+    }
+    project.version = project.version.max(crate::model::PROJECT_VERSION);
+}
+
+/// Wind speed and gusts were km/h before version 2 and are m/s now: every value a link or a
+/// condition compares them with is turned into m/s, so the lights react to the same wind.
+fn wind_to_metres_per_second(project: &mut crate::model::Project) {
+    const KMH: f64 = 3.6;
+    let is_wind = |s: &str| s == "weather.wind_speed" || s == "weather.wind_gusts";
+    let round = |v: f64| (v / KMH * 100.0).round() / 100.0;
+    for b in project.bindings.iter_mut().filter(|b| is_wind(&b.signal)) {
+        b.in_min = round(b.in_min);
+        b.in_max = round(b.in_max);
+        b.points.iter_mut().for_each(|p| p[0] = round(p[0]));
+    }
+    let follows = project
+        .scenes
+        .iter_mut()
+        .flat_map(|s| s.scene.layers.iter_mut())
+        .flat_map(|l| l.follow.iter_mut())
+        .filter(|f| is_wind(&f.signal));
+    for f in follows {
+        f.in_min = round(f.in_min);
+        f.in_max = round(f.in_max);
+        f.points.iter_mut().for_each(|p| p[0] = round(p[0]));
+    }
+    let insteads = project
+        .modes
+        .iter_mut()
+        .flat_map(|m| m.slots.iter_mut())
+        .filter_map(|s| s.instead.as_mut())
+        .filter(|i| is_wind(&i.signal));
+    for i in insteads {
+        i.value = round(i.value);
+    }
+}
+
 /// Old project files kept layer bindings in `bindings`; they now live on the layer as follows.
 /// Moves them there (for every scene) and keeps only brightness bindings in the list.
 pub fn migrate_layer_bindings(project: &mut crate::model::Project) {
@@ -733,6 +775,23 @@ mod tests {
         migrate_layer_bindings(&mut p);
         assert_eq!(p.bindings.len(), 1);
         assert_eq!(p.scenes[0].scene.layers[0].follow[0].param, "kelvin");
+    }
+
+    #[test]
+    fn old_projects_get_wind_in_metres_per_second() {
+        let mut p: crate::model::Project = serde_json::from_value(serde_json::json!({
+            "version": 1, "name": "t", "stage": {"width": 100.0, "height": 100.0},
+            "bindings": [{"id": "b", "signal": "weather.wind_speed", "target": {"kind": "brightness"},
+                "in_min": 0, "in_max": 36, "out_min": 1, "out_max": 0.5}],
+        }))
+        .unwrap();
+        migrate_project(&mut p);
+        assert_eq!(p.version, crate::model::PROJECT_VERSION);
+        assert_eq!(p.bindings[0].in_max, 10.0);
+        assert_eq!(p.bindings[0].out_min, 1.0);
+        // Already in m/s: left alone.
+        migrate_project(&mut p);
+        assert_eq!(p.bindings[0].in_max, 10.0);
     }
 
     #[test]
