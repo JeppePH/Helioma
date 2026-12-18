@@ -599,7 +599,7 @@ export function LayerLinksProvider({
   return <LinkCtx.Provider value={{ layer, signals, names, open, setOpen, setFollow: onChange, onLinked }}>{children}</LinkCtx.Provider>;
 }
 
-/** The layer's links, for controls that link settings themselves (e.g. "Blow with the real wind"). */
+/** The layer's links, for controls that need to know which settings follow a signal. */
 export function useLayerLinks(): { follow: Follow[]; setFollow: (follow: Follow[] | undefined) => void; setOpen: (key: string | null) => void; onLinked?: (param: string, signal: string) => void } | null {
   const ctx = useContext(LinkCtx);
   return ctx && { follow: ctx.layer.follow ?? [], setFollow: (f) => ctx.setFollow(f), setOpen: ctx.setOpen, onLinked: ctx.onLinked };

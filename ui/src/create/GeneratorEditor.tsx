@@ -1,6 +1,5 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type {
-  Follow,
   Generator,
   GradientShape,
   NoiseStyle,
@@ -12,7 +11,7 @@ import type {
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
 import { colorAt, PALETTES, stopsCss } from "./generators";
 import { compass, driftOnPlan, windFromForPlan } from "../signals";
-import { newLink, ParamRow, useLayerLinks } from "./SignalLink";
+import { ParamRow, useLayerLinks } from "./SignalLink";
 
 type OnChange = (g: Generator, key: string) => void;
 
@@ -418,27 +417,6 @@ export function GeneratorEditor({
                     <DirectionInput value={g.drift_angle} onChange={(v) => set({ drift_angle: v }, "dir")} />
                   )}
                 </Row>
-                {links && !(followed("drift_angle") && followed("drift_speed")) && (
-                  <div style={{ gridColumn: "1 / -1" }}>
-                    <button
-                      className="small"
-                      title="Link the direction to the wind direction outside and the drift to the wind speed (change the mappings with the blue signal buttons)"
-                      onClick={() => {
-                        const add: Follow[] = [];
-                        const dir = { key: "drift_angle", label: "Wind from", min: 0, max: 360, unit: "°" };
-                        if (!followed("drift_angle")) add.push({ param: "drift_angle", ...newLink("weather.wind_direction", dir, g.drift_angle) });
-                        if (!followed("drift_speed"))
-                          add.push({ param: "drift_speed", signal: "weather.wind_speed", in_min: 0, in_max: 50, out_min: Math.min(g.drift_speed, 0.05), out_max: Math.max(g.drift_speed * 2, 0.8) });
-                        links.setFollow([...links.follow, ...add]);
-                        if (!g.drift_compass) {
-                          set({ drift_compass: true, drift_angle: windFromForPlan(g.drift_angle, north) }, "dirmode");
-                        }
-                      }}
-                    >
-                      ≋ Blow with the real wind
-                    </button>
-                  </div>
-                )}
               </>
             )}
           </Group>
