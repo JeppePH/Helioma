@@ -81,7 +81,7 @@ pub struct Shared {
     pub last_backup: Mutex<Option<std::time::Instant>>,
     /// Why the project file could not be loaded at start, until the next Save.
     pub project_error: Mutex<Option<String>>,
-    /// Light one fixture or every fixture on one node in white until the given time; everything
+    /// Light one fixture, every fixture on one node, or one whole node output in white until the given time; everything
     /// else dark.
     pub identify: watch::Sender<Option<(IdentifyTarget, Instant)>>,
     pub light: watch::Sender<LightState>,
@@ -119,6 +119,11 @@ pub struct Shared {
 pub enum IdentifyTarget {
     Fixtures(Vec<String>),
     Node(String),
+    /// One output of a node: every pixel it can carry, wired to a fixture or not.
+    Output {
+        node: String,
+        output: u16,
+    },
 }
 
 pub struct Options {
@@ -713,6 +718,12 @@ pub async fn run_output(shared: Arc<Shared>) {
             (Some((_, until)), Some(mask)) if now < *until => Some(mask.as_slice()),
             _ => None,
         };
+        frame.light_output(match (&identify, identify_now) {
+            (Some((IdentifyTarget::Output { node, output }, _)), Some(_)) => {
+                Some((node.as_str(), *output))
+            }
+            _ => None,
+        });
         let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
         let target = crate::signals::brightness_factor(
             &project.bindings,
@@ -799,6 +810,9 @@ fn identify_mask(project: &Project, target: &IdentifyTarget) -> Vec<bool> {
         .map(|f| match target {
             IdentifyTarget::Fixtures(ids) => ids.contains(&f.id),
             IdentifyTarget::Node(id) => f.patch.node == *id,
+            IdentifyTarget::Output { node, output } => {
+                f.patch.node == *node && f.patch.output == *output
+            }
         })
         .collect()
 }

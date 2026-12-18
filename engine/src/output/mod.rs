@@ -19,6 +19,24 @@ pub struct NodeTarget {
     pub sync: bool,
     /// Range of `OutputFrame::slots` that belong to this node.
     slots: std::ops::Range<usize>,
+    first_universe: u16,
+    universes_per_output: u16,
+}
+
+/// One whole node output lit for identify, wired pixels or not, so people can find where an
+/// output's strip hangs before they draw it.
+#[derive(Debug, Clone)]
+struct LitOutput {
+    node: usize,
+    output: u16,
+    /// Universes of the output, `first..end`.
+    universes: std::ops::Range<u16>,
+    /// The output's universes that no fixture uses yet (not in `OutputFrame::slots`).
+    extra: Vec<Slot>,
+    /// Lit now; false while the extra universes go on being sent dark for a moment.
+    on: bool,
+    /// Frames left to send the extra universes dark after identify ends.
+    linger: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +99,7 @@ pub struct OutputFrame {
     sequence: u8,
     packet: Vec<u8>,
     sync_packet: Vec<u8>,
+    lit: Option<LitOutput>,
 }
 
 impl OutputFrame {
@@ -220,6 +239,8 @@ impl OutputFrame {
                     addr: SocketAddr::new(n.ip, n.port),
                     sync: n.sync,
                     slots: start..end.max(start),
+                    first_universe: n.first_universe,
+                    universes_per_output: n.universes_per_output.clamp(1, 4),
                 }
             })
             .collect::<Vec<_>>();
@@ -264,7 +285,63 @@ impl OutputFrame {
             sequence: 0,
             packet: Vec::with_capacity(18 + 512),
             sync_packet: artnet::art_sync(),
+            lit: None,
         }
+    }
+
+    /// Light every pixel of one node output (wired to a fixture or not) on the next renders, or
+    /// stop with None. Cheap when nothing changes, so the frame loop can call it every frame.
+    pub fn light_output(&mut self, target: Option<(&str, u16)>) {
+        let want = target.and_then(|(id, out)| {
+            let ni = self.nodes.iter().position(|n| n.id == id)?;
+            (1..=8).contains(&out).then_some((ni, out))
+        });
+        let current = self
+            .lit
+            .as_ref()
+            .filter(|l| l.on)
+            .map(|l| (l.node, l.output));
+        if want == current {
+            return;
+        }
+        // Whatever was lit goes dark: unwired bytes are not rewritten by `render`.
+        if let Some(l) = self.lit.as_mut() {
+            let node = &self.nodes[l.node];
+            for slot in &mut self.slots[node.slots.clone()] {
+                if l.universes.contains(&slot.universe) {
+                    slot.data.fill(0);
+                }
+            }
+            for slot in &mut l.extra {
+                slot.data.fill(0);
+            }
+            l.on = false;
+            l.linger = LIT_LINGER_FRAMES;
+        }
+        let Some((ni, out)) = want else { return };
+        let node = &self.nodes[ni];
+        let first = node.first_universe + (out - 1) * node.universes_per_output;
+        let universes = first..first + node.universes_per_output;
+        let wired: Vec<u16> = self.slots[node.slots.clone()]
+            .iter()
+            .map(|s| s.universe)
+            .collect();
+        let extra = universes
+            .clone()
+            .filter(|u| !wired.contains(u))
+            .map(|universe| Slot {
+                universe,
+                data: [0; UNIVERSE_BYTES],
+            })
+            .collect();
+        self.lit = Some(LitOutput {
+            node: ni,
+            output: out,
+            universes,
+            extra,
+            on: true,
+            linger: 0,
+        });
     }
 
     pub fn slots_of(&self, node: &NodeTarget) -> &[Slot] {
@@ -314,6 +391,16 @@ impl OutputFrame {
             load[p.node as usize] += c[0] + c[1] + c[2];
             self.lin[i] = c;
         }
+        // A lit output: count all its pixels, the unwired ones too (a strip may hang there).
+        let lit = self
+            .lit
+            .as_ref()
+            .filter(|l| l.on && identify.is_some())
+            .map(|l| (l.node, l.universes.clone()));
+        if let Some((node, unis)) = &lit {
+            let px = unis.len() as f32 * PIXELS_PER_UNIVERSE as f32;
+            load[*node] += px * LIT_LEVEL * 3.0;
+        }
         // 2. Power limit: scale a node down when its strips would draw more than its supply gives.
         let mut scale = vec![1.0f32; self.nodes.len()];
         for (n, l) in load.iter().enumerate() {
@@ -324,6 +411,21 @@ impl OutputFrame {
             };
             self.node_limited[n] = scale[n] < 1.0;
             self.node_amps[n] = l * scale[n] * self.amps_per_unit;
+        }
+        // The lit output's universes in plain white (same on every colour order); wired pixels
+        // are written over below with their identify colour.
+        if let Some((node, unis)) = &lit {
+            let v = (LIT_LEVEL * scale[*node] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            for slot in &mut self.slots[self.nodes[*node].slots.clone()] {
+                if unis.contains(&slot.universe) {
+                    slot.data.fill(v);
+                }
+            }
+            if let Some(l) = self.lit.as_mut() {
+                for slot in &mut l.extra {
+                    slot.data.fill(v);
+                }
+            }
         }
         // 3. To 8 bits, with temporal dithering so low levels fade smoothly instead of in steps.
         for (i, p) in self.pixels.iter().enumerate() {
@@ -362,7 +464,15 @@ impl OutputFrame {
                 artnet::write_art_dmx(&mut self.packet, slot.universe, self.sequence, &slot.data);
                 record(socket.try_send_to(&self.packet, node.addr), c, &mut report);
             }
-            if node.sync && !node.slots.is_empty() {
+            let extra = match &self.lit {
+                Some(l) if l.node == ni => l.extra.as_slice(),
+                _ => &[],
+            };
+            for slot in extra {
+                artnet::write_art_dmx(&mut self.packet, slot.universe, self.sequence, &slot.data);
+                record(socket.try_send_to(&self.packet, node.addr), c, &mut report);
+            }
+            if node.sync && (!node.slots.is_empty() || !extra.is_empty()) {
                 record(
                     socket.try_send_to(&self.sync_packet, node.addr),
                     c,
@@ -370,9 +480,22 @@ impl OutputFrame {
                 );
             }
         }
+        // After identify ends, the extra universes are sent dark a little longer, then dropped.
+        if let Some(l) = self.lit.as_mut().filter(|l| !l.on) {
+            l.linger = l.linger.saturating_sub(1);
+            if l.linger == 0 {
+                self.lit = None;
+            }
+        }
         report
     }
 }
+
+/// Level of a lit output's pixels: dimmer than fixture identify, since an output can carry up
+/// to 680 pixels.
+const LIT_LEVEL: f32 = 0.3;
+/// Frames to keep sending a lit output's unwired universes dark after it stops (about 1 s).
+const LIT_LINGER_FRAMES: u32 = 40;
 
 /// Identify colour: half white, bright enough to find a strip, gentle on power supplies.
 const IDENTIFY_COLOR: [f32; 3] = [0.5, 0.5, 0.5];
@@ -613,6 +736,67 @@ mod tests {
         let p1 = &f.slots[0].data[9..12];
         assert_eq!(p1[1], 128);
         assert!(p1[0] > 0 && p1[0] < 128 && p1[0] == p1[2], "{p1:?}");
+    }
+
+    #[test]
+    fn lit_output_sends_its_unwired_universes_too() {
+        // Node with 2 universes per output; one 10 px strip on output 1, nothing on output 2.
+        let p = project(
+            vec![node("a", 2, 0, false)],
+            vec![strip("s", "a", 1, 0, 10)],
+        );
+        let mut f = OutputFrame::new(&p);
+        f.light_output(Some(("a", 2)));
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, Some(&[false]));
+        let lit = f.lit.as_ref().unwrap();
+        let unis: Vec<u16> = lit.extra.iter().map(|s| s.universe).collect();
+        assert_eq!(unis, vec![2, 3]);
+        let v = (LIT_LEVEL * 255.0 + 0.5) as u8;
+        assert!(lit.extra.iter().all(|s| s.data.iter().all(|b| *b == v)));
+        // The strip on output 1 is dark while output 2 is lit.
+        assert!(f.slots[0].data[0..30].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn lit_output_fills_unwired_pixels_and_clears_after() {
+        let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 2)]);
+        let mut f = OutputFrame::new(&p);
+        f.light_output(Some(("a", 1)));
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, Some(&[true]));
+        let v = (LIT_LEVEL * 255.0 + 0.5) as u8;
+        // Wired pixel 0 shows the green data end; the unwired rest of the universe is white.
+        assert_eq!(&f.slots[0].data[0..3], &[0, 128, 0]);
+        assert!(f.slots[0].data[6..].iter().all(|b| *b == v));
+        assert!(f.lit.as_ref().unwrap().extra.is_empty());
+        // Stop: the unwired bytes go dark at once, and normal rendering carries on.
+        f.light_output(None);
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..6], &[255, 0, 0, 255, 0, 0]);
+        assert!(f.slots[0].data[6..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn lit_output_respects_the_power_limit() {
+        let mut n = node("a", 1, 0, false);
+        // 170 px * 3 channels * 0.3 = 153 units at 20 mA would be 3.06 A; allow half.
+        n.max_amps = Some(1.53);
+        let p = project(vec![n], vec![]);
+        let mut f = OutputFrame::new(&p);
+        f.light_output(Some(("a", 1)));
+        f.render(&solid([0.0; 3]), 0.0, 1.0, Some(&[]));
+        let v = f.lit.as_ref().unwrap().extra[0].data[0];
+        assert!(v < (LIT_LEVEL * 255.0) as u8 / 2 + 2, "{v}");
+        assert!(f.node_limited[0]);
+    }
+
+    #[test]
+    fn lit_output_unknown_node_or_output_is_ignored() {
+        let p = project(vec![node("a", 1, 0, false)], vec![]);
+        let mut f = OutputFrame::new(&p);
+        f.light_output(Some(("ghost", 1)));
+        assert!(f.lit.is_none());
+        f.light_output(Some(("a", 9)));
+        assert!(f.lit.is_none());
     }
 
     #[test]
