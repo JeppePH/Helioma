@@ -92,10 +92,8 @@ pub struct OutputFrame {
     node_budget: Vec<Option<f32>>,
     /// Amps per channel unit (a channel at full).
     amps_per_unit: f32,
-    /// Temporal dithering: carry each channel's rounding error into the next frame.
+    /// Spatial dithering: levels between the 8-bit steps, spread over neighbouring pixels.
     dither: bool,
-    /// Rounding error per pixel channel, carried between frames when dithering.
-    err: Vec<[f32; 3]>,
     /// This frame's colours (after brightness), before the power limit and rounding.
     lin: Vec<[f32; 3]>,
     /// Zone ids in project order; `zone_gain[i]` belongs to `zone_ids[i]`.
@@ -289,7 +287,6 @@ impl OutputFrame {
             node_budget,
             amps_per_unit,
             dither: project.power.dither,
-            err: vec![[0.0; 3]; pixels.len()],
             lin: vec![[0.0; 3]; pixels.len()],
             fixture_ids: project.fixtures.iter().map(|f| f.id.clone()).collect(),
             preview: vec![0; total as usize * 3],
@@ -452,7 +449,10 @@ impl OutputFrame {
                 }
             }
         }
-        // 3. To 8 bits, with temporal dithering so low levels fade smoothly instead of in steps.
+        // 3. To 8 bits. With dithering, a level between two steps is shown by lighting a share of
+        //    neighbouring pixels one step higher, in a fixed pattern. Nothing changes from frame to
+        //    frame, so a steady scene never flickers (temporal dithering did: 0/1 toggling is very
+        //    visible on WS281x at 40 fps), and in a fade each pixel steps once, at its own moment.
         for (i, p) in self.pixels.iter().enumerate() {
             let s = scale[p.node as usize];
             let mut rgb = [0u8; 3];
@@ -467,15 +467,11 @@ impl OutputFrame {
                 } else {
                     0
                 };
-                if self.dither && v > 0.0 && v < 254.5 {
-                    let want = v + self.err[i][k];
-                    let q = want.round().clamp(0.0, 255.0);
-                    self.err[i][k] = (want - q).clamp(-0.5, 0.5);
-                    rgb[k] = q as u8;
+                rgb[k] = if self.dither {
+                    (v + DITHER[(p.ctx.index & 15) as usize]).clamp(0.0, 255.0) as u8
                 } else {
-                    self.err[i][k] = 0.0;
-                    rgb[k] = (v + 0.5).clamp(0.0, 255.0) as u8;
-                }
+                    (v + 0.5).clamp(0.0, 255.0) as u8
+                };
             }
             let d = &mut self.slots[p.slot as usize].data[p.offset as usize..p.offset as usize + 3];
             for k in 0..3 {
@@ -541,6 +537,20 @@ const LIT_LINGER_FRAMES: u32 = 40;
 const IDENTIFY_COLOR: [f32; 3] = [0.5, 0.5, 0.5];
 /// Pixels from the data end that fade from green to white, so you see which way a strip runs.
 const IDENTIFY_HEAD: u32 = 5;
+
+/// Ordered-dither thresholds for 16 neighbouring pixels: bit-reversed order, so any share of
+/// them that steps up is spread evenly along the strip (e.g. a quarter is every fourth pixel).
+/// Each pixel's three channels share a threshold, so its colour stays together.
+const DITHER: [f32; 16] = {
+    let mut t = [0.0; 16];
+    let mut i = 0;
+    while i < 16 {
+        let r = ((i & 1) << 3) | ((i & 2) << 1) | ((i & 4) >> 1) | ((i & 8) >> 3);
+        t[i] = 1.0 - (r as f32 + 0.5) / 16.0;
+        i += 1;
+    }
+    t
+};
 
 /// Identify colour of pixel `index` on its fixture: pixel 0 green, fading to white over the
 /// first `IDENTIFY_HEAD` pixels, then white.
@@ -702,7 +712,8 @@ mod tests {
 
     #[test]
     fn render_writes_rgb_at_offsets_and_applies_gain() {
-        let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 2, 2)]);
+        let mut p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 2, 2)]);
+        p.power.dither = false;
         let mut f = OutputFrame::new(&p);
         f.render(&solid([1.0, 0.5, 0.0]), 0.0, 0.5, None);
         let d = &f.slots[0].data;
@@ -769,17 +780,37 @@ mod tests {
     }
 
     #[test]
-    fn dithering_shows_levels_between_steps_on_average() {
-        let p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 1)]);
+    fn dithering_spreads_levels_over_pixels_and_never_flickers() {
+        let p = project(
+            vec![node("a", 1, 0, false)],
+            vec![strip("s", "a", 1, 0, 160)],
+        );
         let mut f = OutputFrame::new(&p);
-        // 0.3 of one 8-bit step: without dithering this would always be 0.
-        let level = 0.3 / 255.0;
-        let mut sum = 0u32;
-        for _ in 0..100 {
+        // 0.25 of one 8-bit step: without dithering every pixel would be 0.
+        let level = 0.25 / 255.0;
+        f.render(&solid([level, 0.0, 0.0]), 0.0, 1.0, None);
+        let first: Vec<u8> = (0..160).map(|i| f.slots[0].data[i * 3]).collect();
+        assert_eq!(first.iter().map(|&v| v as u32).sum::<u32>(), 40);
+        assert!(first.iter().all(|&v| v <= 1));
+        // Every fourth pixel: evenly spread, not in clumps.
+        let lit: Vec<usize> = (0..16).filter(|&i| first[i] == 1).collect();
+        assert_eq!(lit.len(), 4);
+        assert!(lit.windows(2).all(|w| w[1] - w[0] == 4), "{lit:?}");
+        // A steady scene sends the very same bytes every frame.
+        for _ in 0..50 {
             f.render(&solid([level, 0.0, 0.0]), 0.0, 1.0, None);
-            sum += f.slots[0].data[0] as u32;
+            let now: Vec<u8> = (0..160).map(|i| f.slots[0].data[i * 3]).collect();
+            assert_eq!(now, first);
         }
-        assert!((25..=35).contains(&sum), "{sum}");
+        // Higher up, pixels differ by at most one step and keep the average.
+        f.render(&solid([40.6 / 255.0, 0.0, 0.0]), 0.0, 1.0, None);
+        let v: Vec<u8> = (0..160).map(|i| f.slots[0].data[i * 3]).collect();
+        assert!(v.iter().all(|&x| x == 40 || x == 41));
+        let avg = v.iter().map(|&x| x as f32).sum::<f32>() / 160.0;
+        assert!((avg - 40.6).abs() < 0.05, "{avg}");
+        // Full and black stay exact.
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..3], &[255, 0, 0]);
         let mut p2 = p.clone();
         p2.power.dither = false;
         let mut f = OutputFrame::new(&p2);
@@ -831,10 +862,11 @@ mod tests {
 
     #[test]
     fn identify_lights_one_fixture_only() {
-        let p = project(
+        let mut p = project(
             vec![node("a", 1, 0, false)],
             vec![strip("s1", "a", 1, 0, 2), strip("s2", "a", 1, 2, 2)],
         );
+        p.power.dither = false;
         let mut f = OutputFrame::new(&p);
         f.render(&solid([1.0, 0.0, 0.0]), 0.0, 0.1, Some(&[false, true]));
         // s2: pixel 0 green (the data end), pixel 1 on its way to white.

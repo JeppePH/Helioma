@@ -250,8 +250,9 @@ Signals steer the light in three places:
 
 **Power and output** (Settings): LED current per colour (WS2812B about 20 mA), and dithering. Each node can have a power
 supply limit in amps (Map, on the node); a frame that would draw more is dimmed on that node only, and health shows the
-current per node. Brightness is perceptual (50 % looks half as bright, about a fifth of the light), and temporal dithering
-gives levels between the 256 steps so dim scenes and slow fades don't step.
+current per node. Brightness is perceptual (50 % looks half as bright, about a fifth of the light), and dithering gives
+levels between the 256 steps by lighting a fixed share of neighbouring LEDs one step higher. The pattern doesn't change
+between frames, so dim scenes don't flicker.
 
 **Other computers** (Settings): anyone on the network (default), with a password (HTTP basic auth, any user name, so
 scripts can send it), or only this PC. This PC is always let in. On Windows the remote password and the MQTT password

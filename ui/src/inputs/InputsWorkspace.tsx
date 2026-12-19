@@ -334,10 +334,13 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
         <div className="row">
           <NumberInput value={power.ma_per_channel} min={1} max={100} step={1} width={64} onChange={(v) => set({ ma_per_channel: v }, "ma")} /> mA
         </div>
-        <label>Smooth low light</label>
-        <label className="switch small" title="Temporal dithering: levels between the 256 steps, so dim scenes and slow fades don't step">
+        <label>Fine dim levels</label>
+        <label
+          className="switch small"
+          title="Shows levels between the 256 steps by lighting a fixed share of neighbouring LEDs one step brighter, so slow fades don't jump and very dim scenes still glow. The pattern never changes from frame to frame, so it doesn't flicker."
+        >
           <input type="checkbox" checked={power.dither} onChange={(e) => set({ dither: e.target.checked })} />
-          dithering
+          spread over neighbouring LEDs
         </label>
         <label title="Lower a colour that is too strong until white looks white. Strips can set their own in Mapping.">White balance</label>
         <BalanceInput value={power.white_balance ?? [1, 1, 1]} onChange={(v) => set({ white_balance: v }, "balance")} />

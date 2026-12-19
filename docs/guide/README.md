@@ -154,7 +154,9 @@ Under **System > Power and output**:
 
 - **LED current per colour**: about 20 mA for WS2812B. With a power supply limit set on a node (Mapping, on the
   node), Helioma dims that node's frame when its strips would draw more. Health shows the amps per node.
-- **Smooth low light**: temporal dithering, so dim scenes and slow fades don't step. Leave it on.
+- **Fine dim levels**: shows levels between the 256 steps by lighting a fixed share of neighbouring LEDs one step
+  brighter (a quarter step: every fourth LED). Slow fades don't jump and very dim scenes still glow. The pattern never
+  changes between frames, so it doesn't flicker. Turn it off if you'd rather every LED shows exactly the same level.
 - **White balance**: the most the red, green and blue LEDs may give. If warm white looks too pink, lower red or
   blue a little until it looks right. A strip from another batch can have its own balance (Mapping, the strip,
   **More > White balance > own**). The map keeps showing the colour meant, not the correction.
