@@ -18,7 +18,7 @@ import type {
   SignalsView,
   SourceStatus,
 } from "../types";
-import { Dot, NumberInput } from "../ui";
+import { BalanceInput, Dot, NumberInput } from "../ui";
 import { LocationSection, ManualChangesSection } from "../schedule/SiteSettings";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
@@ -339,6 +339,8 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
           <input type="checkbox" checked={power.dither} onChange={(e) => set({ dither: e.target.checked })} />
           dithering
         </label>
+        <label title="Lower a colour that is too strong until white looks white. Strips can set their own in Mapping.">White balance</label>
+        <BalanceInput value={power.white_balance ?? [1, 1, 1]} onChange={(v) => set({ white_balance: v }, "balance")} />
       </div>
       <div className="small muted" style={{ marginTop: 6 }}>
         Set each node's power supply (amps) in Mapping, on the node. Helioma dims a node's frame when its strips would draw more. Drawing now: about{" "}

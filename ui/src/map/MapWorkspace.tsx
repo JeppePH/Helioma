@@ -24,7 +24,7 @@ import {
 } from "../edit";
 import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
 import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Shape } from "../types";
-import { ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
+import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
 import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
@@ -948,6 +948,20 @@ function FixtureInspector({
           <ColorOrderSelect value={f.color_order ?? "RGB"} onChange={(v) => set({ color_order: v })} />
           <label>LED type</label>
           <input value={f.led_type ?? ""} placeholder="e.g. WS2812B 120/m" onChange={(e) => set({ led_type: e.target.value || undefined }, `led-${f.id}`)} />
+          <label title="Lower a colour that is too strong on this strip, e.g. LEDs from another batch. Off: the balance under System > Power and output.">
+            White balance
+          </label>
+          <div className="row" style={{ gap: 8 }}>
+            <label className="switch small">
+              <input
+                type="checkbox"
+                checked={f.white_balance !== undefined}
+                onChange={(e) => set({ white_balance: e.target.checked ? (draft.power?.white_balance ?? [1, 1, 1]) : undefined })}
+              />
+              own
+            </label>
+            {f.white_balance && <BalanceInput value={f.white_balance} onChange={(v) => set({ white_balance: v }, `balance-${f.id}`)} />}
+          </div>
         </div>
       </div>
 

@@ -39,6 +39,8 @@ export interface Fixture {
   shape?: Shape;
   color_order?: ColorOrder;
   led_type?: string;
+  /** This strip's own white balance (R, G, B, 0..1); absent: the project's. */
+  white_balance?: Rgb;
   /** Zone id; a fixture is in at most one zone. */
   zone?: string;
 }
@@ -79,6 +81,8 @@ export interface Power {
   /** mA of one colour channel at full (WS2812B about 20). */
   ma_per_channel: number;
   dither: boolean;
+  /** Most each LED channel (R, G, B) may give, 0..1, so white looks white. Absent: [1, 1, 1]. */
+  white_balance?: Rgb;
 }
 
 /** Placement of the floor plan picture on the stage, in cm. */
