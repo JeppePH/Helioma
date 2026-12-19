@@ -716,6 +716,9 @@ function HomeAssistant({ saved, onToggle }: { saved: MqttSettings | null; onTogg
           a <b>light</b>: on/off, brightness, and the saved scenes as effects (transition sets how long the change fades)
         </li>
         <li>
+          a <b>light per zone</b>: on/off and brightness for that zone, on top of the whole house (also on the Live page)
+        </li>
+        <li>
           <b>Scene</b> and <b>Mode</b> pickers, and a <b>Resume schedule</b> button
         </li>
         <li>
