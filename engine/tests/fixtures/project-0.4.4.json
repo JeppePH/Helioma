@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "name": "House (0.4 test file)",
+  "stage": {
+    "width": 1200.0,
+    "height": 800.0
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Living room node",
+      "ip": "192.168.1.201",
+      "universes_per_output": 2,
+      "first_universe": 0,
+      "sync": false,
+      "max_amps": 20.0
+    },
+    {
+      "id": "n2",
+      "name": "Kitchen node",
+      "ip": "192.168.1.202",
+      "universes_per_output": 2,
+      "first_universe": 0,
+      "sync": true
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "f1",
+      "name": "Ceiling cove",
+      "points": [
+        [
+          50.0,
+          50.0
+        ],
+        [
+          650.0,
+          50.0
+        ],
+        [
+          650.0,
+          400.0
+        ]
+      ],
+      "pixel_count": 240,
+      "patch": {
+        "node": "n1",
+        "output": 1,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "GRB",
+      "led_type": "WS2812B 120/m",
+      "zone": "z-living"
+    },
+    {
+      "id": "f2",
+      "name": "Shelf grid",
+      "points": [
+        [
+          100.0,
+          500.0
+        ]
+      ],
+      "pixel_count": 64,
+      "patch": {
+        "node": "n1",
+        "output": 2,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "matrix",
+        "cols": 8,
+        "rows": 8,
+        "spacing": [
+          3.0,
+          3.0
+        ],
+        "serpentine": true,
+        "vertical": false,
+        "start": "top_left",
+        "rotation": 15.0
+      },
+      "color_order": "RGB",
+      "zone": "z-living"
+    },
+    {
+      "id": "f3",
+      "name": "Lamp ring",
+      "points": [
+        [
+          900.0,
+          300.0
+        ]
+      ],
+      "pixel_count": 60,
+      "patch": {
+        "node": "n2",
+        "output": 1,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "ring",
+        "radius": 20.0,
+        "start_angle": 0.0,
+        "clockwise": true
+      },
+      "color_order": "RGB",
+      "zone": "z-kitchen"
+    },
+    {
+      "id": "f4",
+      "name": "Under cabinet",
+      "points": [
+        [
+          700.0,
+          700.0
+        ],
+        [
+          1150.0,
+          700.0
+        ]
+      ],
+      "pixel_count": 120,
+      "patch": {
+        "node": "n2",
+        "output": 3,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    }
+  ],
+  "zones": [
+    {
+      "id": "z-living",
+      "name": "Living room",
+      "color": "#ff9a3c"
+    },
+    {
+      "id": "z-kitchen",
+      "name": "Kitchen",
+      "color": "#5aa0ff"
+    }
+  ],
+  "fps": 40,
+  "scenes": [
+    {
+      "id": "s-day",
+      "name": "Daylight",
+      "layers": [
+        {
+          "id": "l-sky",
+          "name": "Sky",
+          "enabled": true,
+          "generator": {
+            "kind": "sky",
+            "sun_side": 0.6,
+            "night": 0.3,
+            "cloud_effect": 0.7,
+            "contrast": 1.0,
+            "sun_width": 0.5,
+            "saturation": 1.0,
+            "glow": 1.0,
+            "warmth": 0.0,
+            "brightness": 1.0,
+            "elevation": 30.0,
+            "azimuth": 180.0,
+            "clouds": 0.5,
+            "north": 0.0
+          },
+          "blend": "normal",
+          "opacity": 1.0
+        },
+        {
+          "id": "l-noise",
+          "name": "Drift",
+          "enabled": true,
+          "generator": {
+            "kind": "noise",
+            "palette": [
+              {
+                "pos": 0.0,
+                "color": [
+                  0.02,
+                  0.05,
+                  0.3
+                ]
+              },
+              {
+                "pos": 1.0,
+                "color": [
+                  0.6,
+                  0.8,
+                  1.0
+                ]
+              }
+            ],
+            "style": "smooth",
+            "scale": 3.0,
+            "detail": 3,
+            "roughness": 0.5,
+            "lacunarity": 2.0,
+            "evolve": 0.1,
+            "drift_angle": 0.0,
+            "drift_compass": false,
+            "drift_speed": 0.0,
+            "stretch": 1.0,
+            "contrast": 1.0,
+            "balance": 0.0,
+            "exponent": 1.0,
+            "sharpness": 0.0,
+            "fade": 0.0,
+            "fade_angle": 270.0,
+            "seed": 0,
+            "space": "stage"
+          },
+          "blend": "multiply",
+          "opacity": 0.4,
+          "follow": [
+            {
+              "param": "drift_speed",
+              "signal": "weather.wind_speed",
+              "in_min": 0.0,
+              "in_max": 54.0,
+              "out_min": 0.05,
+              "out_max": 0.8
+            },
+            {
+              "param": "opacity",
+              "signal": "sun.elevation",
+              "in_min": -6.0,
+              "in_max": 30.0,
+              "out_min": 0.1,
+              "out_max": 0.5,
+              "points": [
+                [
+                  -6.0,
+                  0.1
+                ],
+                [
+                  10.0,
+                  0.3
+                ],
+                [
+                  30.0,
+                  0.5
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s-evening",
+      "name": "Evening",
+      "layers": [
+        {
+          "id": "l-warm",
+          "name": "Warm",
+          "enabled": true,
+          "generator": {
+            "kind": "kelvin",
+            "kelvin": 2400.0
+          },
+          "blend": "normal",
+          "opacity": 1.0
+        }
+      ]
+    },
+    {
+      "id": "s-storm",
+      "name": "Storm",
+      "layers": [
+        {
+          "id": "l-g",
+          "name": "Gradient",
+          "enabled": true,
+          "generator": {
+            "kind": "gradient",
+            "stops": [
+              {
+                "pos": 0.0,
+                "color": [
+                  1.0,
+                  0.2,
+                  0.02
+                ]
+              },
+              {
+                "pos": 1.0,
+                "color": [
+                  0.1,
+                  0.2,
+                  1.0
+                ]
+              }
+            ],
+            "shape": "linear",
+            "angle": 0.0,
+            "center": [
+              0.5,
+              0.5
+            ],
+            "scale": 1.0,
+            "offset": 0.0,
+            "repeat": "clamp",
+            "speed": 0.0,
+            "space": "stage",
+            "hard": false
+          },
+          "blend": "normal",
+          "opacity": 1.0
+        }
+      ]
+    }
+  ],
+  "modes": [
+    {
+      "id": "m-home",
+      "name": "At home",
+      "slots": [
+        {
+          "start": {
+            "kind": "clock",
+            "minute": 420
+          },
+          "scene": "s-day",
+          "brightness": 0.8,
+          "fade": 60.0,
+          "instead": {
+            "signal": "weather.wind_gusts",
+            "above": true,
+            "value": 72.0,
+            "scene": "s-storm"
+          }
+        },
+        {
+          "start": {
+            "kind": "sun",
+            "event": "sunset",
+            "offset": -30
+          },
+          "scene": "s-evening",
+          "fade": 300.0,
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      ]
+    }
+  ],
+  "site": {
+    "latitude": 56.15,
+    "longitude": 10.2
+  },
+  "place": "Aarhus, Denmark",
+  "timezone": "Europe/Copenhagen",
+  "override_minutes": 120,
+  "weather": false,
+  "sensors": [],
+  "bindings": [
+    {
+      "id": "b1",
+      "enabled": true,
+      "signal": "weather.wind_gusts",
+      "target": {
+        "kind": "brightness"
+      },
+      "in_min": 0.0,
+      "in_max": 90.0,
+      "out_min": 1.0,
+      "out_max": 0.7
+    }
+  ],
+  "power": {
+    "ma_per_channel": 18.0,
+    "dither": true
+  },
+  "north": 30.0
+}

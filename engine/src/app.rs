@@ -550,20 +550,26 @@ pub enum ProjectError {
     Save(std::io::Error),
 }
 
+/// A project file's text as this engine runs it: parsed, and brought up to the current version.
+/// A file from a newer engine is refused.
+pub fn parse_project(text: &str) -> Result<Project, String> {
+    let mut p: Project = serde_json::from_str(text).map_err(|e| format!("not valid: {e}"))?;
+    if p.version > crate::model::PROJECT_VERSION {
+        return Err(format!(
+            "version {} is newer than this engine ({})",
+            p.version,
+            crate::model::PROJECT_VERSION
+        ));
+    }
+    crate::signals::migrate_project(&mut p);
+    Ok(p)
+}
+
 fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
-            let mut p: Project = serde_json::from_str(&text)
-                .map_err(|e| anyhow::anyhow!("project {} is not valid: {e}", path.display()))?;
-            if p.version > crate::model::PROJECT_VERSION {
-                anyhow::bail!(
-                    "project {} has version {}, newer than this engine ({})",
-                    path.display(),
-                    p.version,
-                    crate::model::PROJECT_VERSION
-                );
-            }
-            crate::signals::migrate_project(&mut p);
+            let p = parse_project(&text)
+                .map_err(|e| anyhow::anyhow!("project {}: {e}", path.display()))?;
             // Keep running with what can be sent; the problems show up as patch warnings.
             if let Err(errors) = p.validate() {
                 for e in errors {
