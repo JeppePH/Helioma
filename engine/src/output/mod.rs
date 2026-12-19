@@ -56,6 +56,8 @@ struct MappedPixel {
     order: [u8; 3],
     /// Most each channel may give (white balance), 0..1.
     balance: [f32; 3],
+    /// Index in `OutputFrame::zone_gain` (the last entry: no zone).
+    zone: u16,
     /// Byte offset of this pixel in the preview buffer.
     preview: u32,
     ctx: PixelCtx,
@@ -96,6 +98,11 @@ pub struct OutputFrame {
     err: Vec<[f32; 3]>,
     /// This frame's colours (after brightness), before the power limit and rounding.
     lin: Vec<[f32; 3]>,
+    /// Zone ids in project order; `zone_gain[i]` belongs to `zone_ids[i]`.
+    pub zone_ids: Vec<String>,
+    /// Light factor per zone (0..1) from the zones' own on/off and brightness; the last entry,
+    /// for strips in no zone, stays 1.
+    zone_gain: Vec<f32>,
     /// Problems found while patching, e.g. a fixture on an unknown node.
     pub warnings: Vec<String>,
     sequence: u8,
@@ -122,6 +129,7 @@ impl OutputFrame {
             fixture: u32,
             order: [u8; 3],
             balance: [f32; 3],
+            zone: u16,
             preview: u32,
             ctx: PixelCtx,
         }
@@ -175,6 +183,7 @@ impl OutputFrame {
                     balance: crate::model::clamp_balance(
                         f.white_balance.unwrap_or(project.power.white_balance),
                     ),
+                    zone: zone_of(project, f),
                     preview: (preview_offsets[fi] + i as u32) * 3,
                     ctx: PixelCtx {
                         x: p[0] / sw,
@@ -259,6 +268,7 @@ impl OutputFrame {
                 fixture: p.fixture,
                 order: p.order,
                 balance: p.balance,
+                zone: p.zone,
                 preview: p.preview,
                 ctx: p.ctx,
             })
@@ -288,6 +298,8 @@ impl OutputFrame {
             nodes,
             slots,
             pixels,
+            zone_ids: project.zones.iter().map(|z| z.id.clone()).collect(),
+            zone_gain: vec![1.0; project.zones.len() + 1],
             warnings,
             sequence: 0,
             packet: Vec::with_capacity(18 + 512),
@@ -389,7 +401,11 @@ impl OutputFrame {
                 Some(_) => [0.0; 3],
                 None => sample(&p.ctx, t),
             };
-            let gain = if identify.is_some() { 1.0 } else { gain };
+            let gain = if identify.is_some() {
+                1.0
+            } else {
+                gain * self.zone_gain[p.zone as usize]
+            };
             let b = p.balance;
             let c = [
                 (c[0] * gain).clamp(0.0, 1.0) * b[0],
@@ -469,6 +485,13 @@ impl OutputFrame {
         }
     }
 
+    /// Set zone `i`'s light factor (0..1), used from the next render on.
+    pub fn set_zone_gain(&mut self, i: usize, gain: f32) {
+        if i < self.zone_ids.len() {
+            self.zone_gain[i] = gain.clamp(0.0, 1.0);
+        }
+    }
+
     /// Send every universe as ArtDmx, unicast per node, then ArtSync to nodes that have sync on.
     /// Never waits: a send the OS cannot take right now is counted as an error.
     pub fn send(&mut self, socket: &UdpSocket) -> SendReport {
@@ -524,6 +547,14 @@ fn identify_color(index: u32) -> [f32; 3] {
     let w = IDENTIFY_COLOR[1];
     let k = (index as f32 / IDENTIFY_HEAD as f32).min(1.0);
     [w * k, w, w * k]
+}
+
+/// Index of the fixture's zone in the project's zones; `zones.len()` for none (or an unknown id).
+fn zone_of(project: &Project, f: &crate::model::Fixture) -> u16 {
+    f.zone
+        .as_deref()
+        .and_then(|z| project.zones.iter().position(|x| x.id == z))
+        .unwrap_or(project.zones.len()) as u16
 }
 
 /// Strips whose pixel ranges overlap on the same node output.
@@ -694,6 +725,29 @@ mod tests {
         assert_eq!(&d[6..9], &[128, 255, 255]);
         assert_eq!(&f.preview[0..3], &[255, 255, 255]);
         assert_eq!(&f.preview[6..9], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn zone_gain_dims_only_that_zones_strips() {
+        let mut p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 1)]);
+        p.power.dither = false;
+        p.zones = vec![crate::model::Zone {
+            id: "z".into(),
+            name: "Z".into(),
+            color: "#fff".into(),
+        }];
+        p.fixtures[0].zone = Some("z".into());
+        p.fixtures.push(strip("t", "a", 1, 1, 1));
+        let mut f = OutputFrame::new(&p);
+        assert_eq!(f.zone_ids, vec!["z".to_string()]);
+        f.set_zone_gain(0, 0.5);
+        f.set_zone_gain(5, 0.0); // out of range: ignored
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..6], &[128, 128, 128, 255, 255, 255]);
+        // Identify lights a zone that is off.
+        f.set_zone_gain(0, 0.0);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, Some(&[true, false]));
+        assert!(f.slots[0].data[1] > 0);
     }
 
     #[test]

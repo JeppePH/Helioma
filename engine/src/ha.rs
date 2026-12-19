@@ -12,6 +12,7 @@
 //! - sensor "Running": what runs now and why
 //! - binary sensor "Problem": a node is offline, the frame rate is low or a node is power limited
 //! - sensors "Nodes online", "Frame rate" and "Current": engine health
+//! - one light per zone: on/off, brightness, transition, on top of the whole house's light
 
 use crate::model::Project;
 use crate::schedule::ScheduleStatus;
@@ -34,6 +35,11 @@ pub const FADE_SET: &str = "helioma/fade/set";
 
 /// Topics to subscribe to while Home Assistant is on.
 pub const COMMANDS: [&str; 6] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, FADE_SET, HA_STATUS];
+/// Zone light commands: `helioma/zone/<zone>/set`.
+pub const ZONE_SET_FILTER: &str = "helioma/zone/+/set";
+/// Our light discovery messages as the broker keeps them, read back to remove deleted zones.
+pub const LIGHT_CONFIGS: &str = "homeassistant/light/helioma/+/config";
+const ZONE_CONFIG_PREFIX: &str = "homeassistant/light/helioma/zone_";
 
 /// Largest fade time offered in Home Assistant, in seconds.
 const FADE_MAX_HA: f32 = 300.0;
@@ -75,6 +81,51 @@ fn origin() -> Value {
         "sw_version": env!("CARGO_PKG_VERSION"),
         "support_url": "https://github.com/JeppePH/Helioma",
     })
+}
+
+/// A zone id as one MQTT topic level and entity id: letters, digits, `_` and `-` kept.
+pub fn zone_slug(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn zone_topic(id: &str, what: &str) -> String {
+    format!("{BASE}/zone/{}/{what}", zone_slug(id))
+}
+
+/// A topic Home Assistant commands arrive on.
+pub fn is_command(topic: &str) -> bool {
+    COMMANDS.contains(&topic) || zone_of_topic(topic).is_some()
+}
+
+/// The zone slug in `helioma/zone/<slug>/set`.
+fn zone_of_topic(topic: &str) -> Option<&str> {
+    topic
+        .strip_prefix("helioma/zone/")?
+        .strip_suffix("/set")
+        .filter(|s| !s.is_empty() && !s.contains('/'))
+}
+
+/// A retained zone light config the broker still holds for a zone that is gone.
+pub fn stale_zone_config(topic: &str, payload: &[u8], p: &Project) -> bool {
+    topic.starts_with(ZONE_CONFIG_PREFIX)
+        && !payload.is_empty()
+        && !p
+            .zones
+            .iter()
+            .any(|z| config_topic("light", &format!("zone_{}", zone_slug(&z.id))) == topic)
+}
+
+/// A zone light config topic (to remove when the zone is gone).
+pub fn is_zone_config(topic: &str) -> bool {
+    topic.starts_with(ZONE_CONFIG_PREFIX)
 }
 
 fn scene_names(p: &Project) -> Vec<String> {
@@ -241,14 +292,37 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
     .into_iter()
     .zip(ENTITIES)
     .map(|(v, (c, o))| (config_topic(c, o), v.to_string()))
+    .chain(p.zones.iter().map(|z| {
+        let object = format!("zone_{}", zone_slug(&z.id));
+        let v = merge(
+            common(&object),
+            json!({
+                "name": z.name,
+                "schema": "json",
+                "command_topic": zone_topic(&z.id, "set"),
+                "state_topic": zone_topic(&z.id, "state"),
+                "brightness": true,
+                "brightness_scale": 255,
+                "supported_color_modes": ["brightness"],
+                "icon": "mdi:led-strip",
+            }),
+        );
+        (config_topic("light", &object), v.to_string())
+    }))
     .collect()
 }
 
 /// Empty retained messages that remove the entities from Home Assistant.
-pub fn removal() -> Vec<(String, String)> {
+pub fn removal(p: &Project) -> Vec<(String, String)> {
     ENTITIES
         .iter()
-        .map(|(c, o)| (config_topic(c, o), String::new()))
+        .map(|(c, o)| config_topic(c, o))
+        .chain(
+            p.zones
+                .iter()
+                .map(|z| config_topic("light", &format!("zone_{}", zone_slug(&z.id)))),
+        )
+        .map(|t| (t, String::new()))
         .collect()
 }
 
@@ -273,7 +347,16 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
         light["effect"] = json!(s);
     }
     let running = running_text(l, scene.as_deref(), mode.as_deref(), sched);
-    vec![
+    let zones = p.zones.iter().map(|z| {
+        let zl = l.zone(&z.id);
+        let v = json!({
+            "state": if zl.on { "ON" } else { "OFF" },
+            "brightness": (zl.brightness.clamp(0.0, 1.0) * 255.0).round() as u32,
+            "color_mode": "brightness",
+        });
+        (zone_topic(&z.id, "state"), v.to_string())
+    });
+    let mut out = vec![
         ("helioma/light/state".into(), light.to_string()),
         (
             "helioma/scene/state".into(),
@@ -288,7 +371,9 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
             "helioma/fade/state".into(),
             format!("{}", (l.default_fade * 10.0).round() / 10.0),
         ),
-    ]
+    ];
+    out.extend(zones);
+    out
 }
 
 fn running_text(
@@ -460,7 +545,28 @@ pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePat
                 .ok_or_else(|| format!("fade time: '{text}' is not a number of seconds"))?;
             patch.default_fade = Some(secs.min(FADE_MAX_HA));
         }
-        _ => return Err(format!("not a command topic: {topic}")),
+        t => {
+            let slug = zone_of_topic(t).ok_or_else(|| format!("not a command topic: {topic}"))?;
+            let zone = p
+                .zones
+                .iter()
+                .find(|z| zone_slug(&z.id) == slug)
+                .ok_or_else(|| format!("no zone '{slug}'"))?;
+            let v: Value = serde_json::from_str(text).map_err(|e| format!("zone command: {e}"))?;
+            let mut z = crate::state::ZonePatch::default();
+            match v["state"].as_str() {
+                Some("ON") => z.on = Some(true),
+                Some("OFF") => z.on = Some(false),
+                _ => {}
+            }
+            if let Some(b) = v["brightness"].as_f64() {
+                z.brightness = Some((b / 255.0) as f32);
+            }
+            if let Some(t) = v["transition"].as_f64() {
+                patch.fade = Some(t as f32);
+            }
+            patch.zones.insert(zone.id.clone(), z);
+        }
     }
     Ok(patch)
 }
@@ -510,7 +616,107 @@ mod tests {
         assert_eq!(light["schema"], "json");
         let mode: Value = serde_json::from_str(&d[2].1).unwrap();
         assert_eq!(mode["options"], json!(["No mode", "Everyday"]));
-        assert!(removal().iter().all(|(_, p)| p.is_empty()));
+        assert!(removal(&project()).iter().all(|(_, p)| p.is_empty()));
+    }
+
+    fn with_zones() -> Project {
+        let mut p = project();
+        p.zones = vec![
+            crate::model::Zone {
+                id: "Living room".into(),
+                name: "Living room".into(),
+                color: "#fff".into(),
+            },
+            crate::model::Zone {
+                id: "z2".into(),
+                name: "Kitchen".into(),
+                color: "#fff".into(),
+            },
+        ];
+        p
+    }
+
+    #[test]
+    fn each_zone_is_a_light() {
+        let p = with_zones();
+        let d = discovery(&p);
+        assert_eq!(d.len(), 13);
+        assert_eq!(
+            d[11].0,
+            "homeassistant/light/helioma/zone_living_room/config"
+        );
+        let z: Value = serde_json::from_str(&d[11].1).unwrap();
+        assert_eq!(z["name"], "Living room");
+        assert_eq!(z["command_topic"], "helioma/zone/living_room/set");
+        assert_eq!(z["state_topic"], "helioma/zone/living_room/state");
+        assert_eq!(z["unique_id"], "helioma_zone_living_room");
+        assert_eq!(z["device"]["identifiers"], json!(["helioma"]));
+        assert_eq!(removal(&p).len(), 13);
+
+        let mut l = LightState::default();
+        l.zones.insert(
+            "z2".into(),
+            crate::state::ZoneLight {
+                on: false,
+                brightness: 0.2,
+            },
+        );
+        let st = state(&l, &p, &ScheduleStatus::default());
+        let kitchen = st
+            .iter()
+            .find(|(t, _)| t == "helioma/zone/z2/state")
+            .unwrap();
+        let v: Value = serde_json::from_str(&kitchen.1).unwrap();
+        assert_eq!(v["state"], "OFF");
+        assert_eq!(v["brightness"], 51);
+        let living = st
+            .iter()
+            .find(|(t, _)| t == "helioma/zone/living_room/state")
+            .unwrap();
+        assert!(living.1.contains("\"ON\""));
+    }
+
+    #[test]
+    fn zone_commands_and_stale_configs() {
+        let p = with_zones();
+        assert!(is_command("helioma/zone/z2/set"));
+        assert!(!is_command("helioma/zone/z2/state"));
+        let c = command(
+            "helioma/zone/z2/set",
+            br#"{"state":"ON","brightness":255,"transition":3}"#,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(
+            c.zones.get("z2"),
+            Some(&crate::state::ZonePatch {
+                on: Some(true),
+                brightness: Some(1.0)
+            })
+        );
+        assert_eq!(c.fade, Some(3.0));
+        assert_eq!(c.on, None);
+        assert!(command("helioma/zone/gone/set", br#"{"state":"ON"}"#, &p).is_err());
+        assert!(stale_zone_config(
+            "homeassistant/light/helioma/zone_gone/config",
+            b"{}",
+            &p
+        ));
+        assert!(!stale_zone_config(
+            "homeassistant/light/helioma/zone_z2/config",
+            b"{}",
+            &p
+        ));
+        assert!(!stale_zone_config(
+            "homeassistant/light/helioma/zone_gone/config",
+            b"",
+            &p
+        ));
+        assert!(!stale_zone_config(
+            "homeassistant/light/helioma/light/config",
+            b"{}",
+            &p
+        ));
     }
 
     #[test]

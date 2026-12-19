@@ -380,6 +380,14 @@ export interface LightState {
   fade: number;
   /** Fade for changes that give none (buttons, Home Assistant without a transition), in seconds. */
   default_fade: number;
+  /** Each zone's own on/off and brightness, on top of the whole house's. A zone not listed is on at full. */
+  zones?: Record<string, ZoneLight>;
+}
+
+export interface ZoneLight {
+  on: boolean;
+  /** Perceived brightness, 0..1. */
+  brightness: number;
 }
 
 export interface NodeHealth {
