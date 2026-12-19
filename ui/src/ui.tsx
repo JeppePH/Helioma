@@ -70,6 +70,28 @@ const toHex = (c: Rgb) =>
 const fromHex = (h: string): Rgb => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2) as Rgb;
 
 /** Colour picker for linear RGB (the engine's colour space); the picker shows sRGB. */
+/** White balance as three percentages: the most the red, green and blue LEDs may give. */
+export function BalanceInput({ value, onChange }: { value: Rgb; onChange: (v: Rgb) => void }) {
+  return (
+    <div className="row" style={{ gap: 6 }}>
+      {(["R", "G", "B"] as const).map((name, k) => (
+        <label key={name} className="row" style={{ gap: 3 }} title={`Most the ${["red", "green", "blue"][k]} LEDs may give`}>
+          {name}
+          <NumberInput
+            value={Math.round(value[k] * 100)}
+            min={0}
+            max={100}
+            step={1}
+            width={52}
+            onChange={(v) => onChange(value.map((x, i) => (i === k ? v / 100 : x)) as Rgb)}
+          />
+        </label>
+      ))}
+      %
+    </div>
+  );
+}
+
 export function ColorInput({ value, onChange }: { value: Rgb; onChange: (c: Rgb) => void }) {
   return <input type="color" value={toHex(value)} onChange={(e) => onChange(fromHex(e.target.value))} />;
 }

@@ -95,6 +95,10 @@ pub struct Power {
     /// Temporal dithering: smoother fades at low brightness.
     #[serde(default = "yes")]
     pub dither: bool,
+    /// White balance: the most each LED channel (R, G, B) may give, 0..1. Lowers the channels
+    /// that are too strong so white looks white. Strips can set their own.
+    #[serde(default = "full_balance", skip_serializing_if = "is_full_balance")]
+    pub white_balance: [f32; 3],
 }
 
 impl Default for Power {
@@ -102,8 +106,22 @@ impl Default for Power {
         Self {
             ma_per_channel: default_ma(),
             dither: true,
+            white_balance: full_balance(),
         }
     }
+}
+
+fn full_balance() -> [f32; 3] {
+    [1.0; 3]
+}
+
+fn is_full_balance(b: &[f32; 3]) -> bool {
+    *b == full_balance()
+}
+
+/// A white balance with every channel in 0..1 (NaN as 1).
+pub fn clamp_balance(b: [f32; 3]) -> [f32; 3] {
+    b.map(|v| if v.is_nan() { 1.0 } else { v.clamp(0.0, 1.0) })
 }
 
 fn default_ma() -> f32 {
@@ -410,6 +428,10 @@ pub struct Fixture {
     /// Free-text LED type, e.g. "WS2812B 120/m". Informational for now; power data comes later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub led_type: Option<String>,
+    /// This strip's own white balance (R, G, B, each 0..1), e.g. for LEDs from another batch.
+    /// None: the project's (`Power::white_balance`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_balance: Option<[f32; 3]>,
     /// The zone the fixture belongs to (id in `Project::zones`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,

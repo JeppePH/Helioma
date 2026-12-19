@@ -54,6 +54,8 @@ struct MappedPixel {
     fixture: u32,
     /// Wire byte k carries colour channel order[k].
     order: [u8; 3],
+    /// Most each channel may give (white balance), 0..1.
+    balance: [f32; 3],
     /// Byte offset of this pixel in the preview buffer.
     preview: u32,
     ctx: PixelCtx,
@@ -77,7 +79,7 @@ pub struct OutputFrame {
     pub fixture_ids: Vec<String>,
     /// Pixels per fixture in the preview (every pixel of its shape, sent or not).
     pub preview_counts: Vec<u32>,
-    /// RGB of every fixture's pixels in project and wiring order, as sent (after brightness).
+    /// RGB of every fixture's pixels in project and wiring order, after brightness and the power limit, before white balance (the colour meant).
     pub preview: Vec<u8>,
     pub counters: Vec<NodeCounters>,
     /// Estimated current per node in the last frame, in amps (after the power limit).
@@ -119,6 +121,7 @@ impl OutputFrame {
             offset: u16,
             fixture: u32,
             order: [u8; 3],
+            balance: [f32; 3],
             preview: u32,
             ctx: PixelCtx,
         }
@@ -169,6 +172,9 @@ impl OutputFrame {
                     offset: ((pixel % PIXELS_PER_UNIVERSE) * 3) as u16,
                     fixture: fi as u32,
                     order: f.color_order.wire(),
+                    balance: crate::model::clamp_balance(
+                        f.white_balance.unwrap_or(project.power.white_balance),
+                    ),
                     preview: (preview_offsets[fi] + i as u32) * 3,
                     ctx: PixelCtx {
                         x: p[0] / sw,
@@ -252,6 +258,7 @@ impl OutputFrame {
                 offset: p.offset,
                 fixture: p.fixture,
                 order: p.order,
+                balance: p.balance,
                 preview: p.preview,
                 ctx: p.ctx,
             })
@@ -383,10 +390,11 @@ impl OutputFrame {
                 None => sample(&p.ctx, t),
             };
             let gain = if identify.is_some() { 1.0 } else { gain };
+            let b = p.balance;
             let c = [
-                (c[0] * gain).clamp(0.0, 1.0),
-                (c[1] * gain).clamp(0.0, 1.0),
-                (c[2] * gain).clamp(0.0, 1.0),
+                (c[0] * gain).clamp(0.0, 1.0) * b[0],
+                (c[1] * gain).clamp(0.0, 1.0) * b[1],
+                (c[2] * gain).clamp(0.0, 1.0) * b[2],
             ];
             load[p.node as usize] += c[0] + c[1] + c[2];
             self.lin[i] = c;
@@ -431,9 +439,17 @@ impl OutputFrame {
         for (i, p) in self.pixels.iter().enumerate() {
             let s = scale[p.node as usize];
             let mut rgb = [0u8; 3];
+            let mut shown = [0u8; 3];
             #[allow(clippy::needless_range_loop)]
             for k in 0..3 {
                 let v = self.lin[i][k] * s * 255.0;
+                // The preview shows the colour meant, before white balance corrects the LEDs.
+                let b = p.balance[k];
+                shown[k] = if b > 0.0 {
+                    (v / b + 0.5).clamp(0.0, 255.0) as u8
+                } else {
+                    0
+                };
                 if self.dither && v > 0.0 && v < 254.5 {
                     let want = v + self.err[i][k];
                     let q = want.round().clamp(0.0, 255.0);
@@ -449,7 +465,7 @@ impl OutputFrame {
                 d[k] = rgb[p.order[k] as usize];
             }
             let o = p.preview as usize;
-            self.preview[o..o + 3].copy_from_slice(&rgb);
+            self.preview[o..o + 3].copy_from_slice(&shown);
         }
     }
 
@@ -660,6 +676,41 @@ mod tests {
         let d = &f.slots[0].data;
         assert_eq!(&d[0..6], &[0; 6]); // pixels 0 and 1 are not mapped
         assert_eq!(&d[6..12], &[128, 64, 0, 128, 64, 0]);
+    }
+
+    #[test]
+    fn white_balance_lowers_channels_on_the_wire_not_in_the_preview() {
+        let mut p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 2)]);
+        p.power.dither = false;
+        p.power.white_balance = [1.0, 0.8, 0.5];
+        // The second strip has its own balance.
+        let mut other = strip("t", "a", 1, 2, 1);
+        other.white_balance = Some([0.5, 1.0, 1.0]);
+        p.fixtures.push(other);
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        let d = &f.slots[0].data;
+        assert_eq!(&d[0..3], &[255, 204, 128]);
+        assert_eq!(&d[6..9], &[128, 255, 255]);
+        assert_eq!(&f.preview[0..3], &[255, 255, 255]);
+        assert_eq!(&f.preview[6..9], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn white_balance_counts_in_the_power_estimate_and_is_clamped() {
+        let mut p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 1)]);
+        p.power.white_balance = [2.0, f32::NAN, -1.0];
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..3], &[255, 255, 0]);
+        let full = {
+            let mut q = p.clone();
+            q.power.white_balance = [1.0; 3];
+            let mut g = OutputFrame::new(&q);
+            g.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+            g.node_amps[0]
+        };
+        assert!((f.node_amps[0] - full * 2.0 / 3.0).abs() < 1e-4);
     }
 
     #[test]
