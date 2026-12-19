@@ -36,10 +36,10 @@ pub fn parse_open_meteo(v: &serde_json::Value) -> Vec<(&'static str, f64, &'stat
         ("temperature_2m", "weather.temperature", "°C"),
         ("cloud_cover", "weather.cloud_cover", "%"),
         ("precipitation", "weather.precipitation", "mm"),
-        ("wind_speed_10m", "weather.wind_speed", "km/h"),
+        ("wind_speed_10m", "weather.wind_speed", "m/s"),
         // Where the wind comes from, in degrees clockwise from north (0 = N, 90 = E).
         ("wind_direction_10m", "weather.wind_direction", "°"),
-        ("wind_gusts_10m", "weather.wind_gusts", "km/h"),
+        ("wind_gusts_10m", "weather.wind_gusts", "m/s"),
         ("relative_humidity_2m", "weather.humidity", "%"),
         ("weather_code", "weather.code", "WMO"),
         ("is_day", "weather.is_day", ""),
@@ -53,7 +53,7 @@ pub fn parse_open_meteo(v: &serde_json::Value) -> Vec<(&'static str, f64, &'stat
 pub fn url(lat: f64, lon: f64) -> String {
     format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.3}&longitude={lon:.3}\
-         &current=temperature_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,relative_humidity_2m,weather_code,is_day"
+         &current=temperature_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,relative_humidity_2m,weather_code,is_day&wind_speed_unit=ms"
     )
 }
 
@@ -213,7 +213,7 @@ async fn fetch_met(client: &reqwest::Client, lat: f64, lon: f64) -> anyhow::Resu
 }
 
 /// The same signals as [`parse_open_meteo`], from a MET Norway Locationforecast answer: the forecast
-/// step nearest `now`. Wind comes in m/s and is turned into km/h; precipitation is the next hour's.
+/// step nearest `now`. Wind is in m/s, as MET Norway sends it; precipitation is the next hour's.
 pub fn parse_met(
     v: &serde_json::Value,
     now: chrono::DateTime<chrono::Utc>,
@@ -260,20 +260,16 @@ pub fn parse_met(
         "weather.precipitation",
         "mm",
     );
-    put(
-        now_["wind_speed"].as_f64().map(|x| x * 3.6),
-        "weather.wind_speed",
-        "km/h",
-    );
+    put(now_["wind_speed"].as_f64(), "weather.wind_speed", "m/s");
     put(
         now_["wind_from_direction"].as_f64(),
         "weather.wind_direction",
         "°",
     );
     put(
-        now_["wind_speed_of_gust"].as_f64().map(|x| x * 3.6),
+        now_["wind_speed_of_gust"].as_f64(),
         "weather.wind_gusts",
-        "km/h",
+        "m/s",
     );
     put(now_["relative_humidity"].as_f64(), "weather.humidity", "%");
     put(
@@ -367,7 +363,7 @@ mod tests {
         let out = parse_open_meteo(&v);
         assert_eq!(out.len(), 9);
         assert!(out.contains(&("weather.wind_direction", 250.0, "°")));
-        assert!(out.contains(&("weather.wind_gusts", 41.4, "km/h")));
+        assert!(out.contains(&("weather.wind_gusts", 41.4, "m/s")));
         assert!(out.contains(&("weather.cloud_cover", 100.0, "%")));
         assert!(out.contains(&("weather.temperature", 4.1, "°C")));
         assert!(parse_open_meteo(&serde_json::json!({})).is_empty());
@@ -393,8 +389,8 @@ mod tests {
         let out = parse_met(&v, now, false);
         assert_eq!(out.len(), 9);
         assert!(out.contains(&("weather.temperature", 3.2, "°C")));
-        assert!(out.contains(&("weather.wind_speed", 18.0, "km/h")));
-        assert!(out.contains(&("weather.wind_gusts", 36.0, "km/h")));
+        assert!(out.contains(&("weather.wind_speed", 5.0, "m/s")));
+        assert!(out.contains(&("weather.wind_gusts", 10.0, "m/s")));
         assert!(out.contains(&("weather.wind_direction", 240.1, "°")));
         assert!(out.contains(&("weather.precipitation", 0.4, "mm")));
         assert!(out.contains(&("weather.code", 80.0, "WMO")));

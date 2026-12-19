@@ -225,7 +225,7 @@ simulated time. Leaving Live or Scenes also ends it.
 
 Signals are live numbers the light can follow:
 - **Weather** (switch on in Settings; needs the location and internet): `weather.cloud_cover`, `temperature`,
-  `precipitation`, `wind_speed`, `humidity`, `code` (WMO), `is_day`, from Open-Meteo every 10 minutes.
+  `precipitation`, `wind_speed` and `wind_gusts` (m/s), `humidity`, `code` (WMO), `is_day`, from Open-Meteo every 10 minutes.
 - **Sun height**: `sun.elevation` in degrees, every 5 seconds.
 - **Time of day**: `time.hour` (7.5 = 07:30, site time), every 5 seconds.
 - **Sensors over MQTT**: set the broker in Settings (stored in settings.json, not the project), then add sensors:

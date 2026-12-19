@@ -30,8 +30,8 @@ export const WEATHER_PRESETS: WeatherPreset[] = [
     values: {
       "weather.cloud_cover": 5,
       "weather.precipitation": 0,
-      "weather.wind_speed": 8,
-      "weather.wind_gusts": 15,
+      "weather.wind_speed": 2,
+      "weather.wind_gusts": 4,
       "weather.temperature": 18,
       "weather.humidity": 55,
       "weather.code": 0,
@@ -43,8 +43,8 @@ export const WEATHER_PRESETS: WeatherPreset[] = [
     values: {
       "weather.cloud_cover": 95,
       "weather.precipitation": 0,
-      "weather.wind_speed": 12,
-      "weather.wind_gusts": 22,
+      "weather.wind_speed": 3,
+      "weather.wind_gusts": 6,
       "weather.temperature": 12,
       "weather.humidity": 75,
       "weather.code": 3,
@@ -56,8 +56,8 @@ export const WEATHER_PRESETS: WeatherPreset[] = [
     values: {
       "weather.cloud_cover": 100,
       "weather.precipitation": 2.5,
-      "weather.wind_speed": 20,
-      "weather.wind_gusts": 35,
+      "weather.wind_speed": 5.5,
+      "weather.wind_gusts": 10,
       "weather.temperature": 10,
       "weather.humidity": 92,
       "weather.code": 63,
@@ -69,8 +69,8 @@ export const WEATHER_PRESETS: WeatherPreset[] = [
     values: {
       "weather.cloud_cover": 100,
       "weather.precipitation": 8,
-      "weather.wind_speed": 55,
-      "weather.wind_gusts": 90,
+      "weather.wind_speed": 15,
+      "weather.wind_gusts": 25,
       "weather.temperature": 14,
       "weather.humidity": 90,
       "weather.code": 95,
@@ -82,8 +82,8 @@ export const WEATHER_PRESETS: WeatherPreset[] = [
     values: {
       "weather.cloud_cover": 100,
       "weather.precipitation": 1.5,
-      "weather.wind_speed": 10,
-      "weather.wind_gusts": 20,
+      "weather.wind_speed": 3,
+      "weather.wind_gusts": 5.5,
       "weather.temperature": -3,
       "weather.humidity": 88,
       "weather.code": 73,
@@ -95,8 +95,8 @@ export const WEATHER_PRESETS: WeatherPreset[] = [
     values: {
       "weather.cloud_cover": 40,
       "weather.precipitation": 0,
-      "weather.wind_speed": 45,
-      "weather.wind_gusts": 75,
+      "weather.wind_speed": 12.5,
+      "weather.wind_gusts": 21,
       "weather.temperature": 8,
       "weather.humidity": 60,
       "weather.code": 2,
@@ -108,7 +108,7 @@ export const WEATHER_PRESETS: WeatherPreset[] = [
 export const WEATHER_SLIDERS: [string, number, number, number][] = [
   ["weather.cloud_cover", 0, 100, 1],
   ["weather.temperature", -20, 35, 0.5],
-  ["weather.wind_speed", 0, 100, 1],
+  ["weather.wind_speed", 0, 30, 0.5],
   ["weather.wind_direction", 0, 359, 1],
   ["weather.precipitation", 0, 10, 0.1],
 ];

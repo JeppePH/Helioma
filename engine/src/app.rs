@@ -242,6 +242,10 @@ impl Shared {
         backup: bool,
     ) -> Result<(), ProjectError> {
         project.validate().map_err(ProjectError::Invalid)?;
+        // Projects reach here migrated (files) or from the UI, which works in today's units, so
+        // an older version number must not make the next start migrate them again.
+        let mut project = project;
+        project.version = crate::model::PROJECT_VERSION;
         let project = Arc::new(project);
         if save {
             if self.project_error.lock().unwrap().is_some() && self.project_path.exists() {
@@ -559,7 +563,7 @@ fn load_project(path: &std::path::Path) -> anyhow::Result<Project> {
                     crate::model::PROJECT_VERSION
                 );
             }
-            crate::signals::migrate_layer_bindings(&mut p);
+            crate::signals::migrate_project(&mut p);
             // Keep running with what can be sent; the problems show up as patch warnings.
             if let Err(errors) = p.validate() {
                 for e in errors {

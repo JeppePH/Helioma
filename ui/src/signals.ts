@@ -8,8 +8,8 @@ export const KNOWN_SIGNALS: { name: string; label: string; unit: string }[] = [
   { name: "weather.cloud_cover", label: "Cloud cover", unit: "%" },
   { name: "weather.temperature", label: "Outdoor temperature", unit: "°C" },
   { name: "weather.precipitation", label: "Rain/snow", unit: "mm" },
-  { name: "weather.wind_speed", label: "Wind speed", unit: "km/h" },
-  { name: "weather.wind_gusts", label: "Wind gusts", unit: "km/h" },
+  { name: "weather.wind_speed", label: "Wind speed", unit: "m/s" },
+  { name: "weather.wind_gusts", label: "Wind gusts", unit: "m/s" },
   { name: "weather.wind_direction", label: "Wind direction (from)", unit: "°" },
   { name: "weather.humidity", label: "Humidity", unit: "%" },
   { name: "weather.code", label: "Weather code (WMO)", unit: "" },
@@ -24,8 +24,8 @@ export function defaultInRange(name: string): [number, number] {
   if (name === "time.hour") return [6, 22];
   if (name === "weather.temperature") return [-5, 25];
   if (name === "weather.cloud_cover" || name === "weather.humidity") return [0, 100];
-  if (name === "weather.wind_speed") return [0, 50];
-  if (name === "weather.wind_gusts") return [0, 80];
+  if (name === "weather.wind_speed") return [0, 15];
+  if (name === "weather.wind_gusts") return [0, 25];
   if (name === "weather.wind_direction") return [0, 360];
   if (name === "weather.is_day") return [0, 1];
   return [0, 100];
