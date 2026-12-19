@@ -1,7 +1,7 @@
 {
   "name": "helioma-ui",
   "private": true,
-  "version": "0.4.5",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
