@@ -5,6 +5,7 @@
 
 use crate::render::Scene;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,46 @@ pub struct LightState {
     /// Fade for changes that don't say how long to take (the UI's buttons, Home Assistant without
     /// a transition), in seconds.
     pub default_fade: f32,
+    /// On/off and brightness per zone (id in the project's zones), on top of the whole house's.
+    /// A zone not listed is on at full.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub zones: BTreeMap<String, ZoneLight>,
+}
+
+/// One zone's own on/off and brightness.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZoneLight {
+    pub on: bool,
+    /// Perceived brightness, 0..1, like the whole house's.
+    pub brightness: f32,
+}
+
+impl Default for ZoneLight {
+    fn default() -> Self {
+        Self {
+            on: true,
+            brightness: 1.0,
+        }
+    }
+}
+
+impl ZoneLight {
+    /// Perceived level, 0..1: the brightness, or 0 when off.
+    pub fn level(&self) -> f32 {
+        if self.on {
+            self.brightness.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// A change to one zone: only the fields that are set change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct ZonePatch {
+    pub on: Option<bool>,
+    pub brightness: Option<f32>,
 }
 
 impl Default for LightState {
@@ -41,6 +82,7 @@ impl Default for LightState {
             override_until: None,
             fade: 1.0,
             default_fade: 1.0,
+            zones: BTreeMap::new(),
         }
     }
 }
@@ -74,6 +116,11 @@ impl LightState {
         }
     }
 
+    /// A zone's own on/off and brightness (on at full when not set).
+    pub fn zone(&self, id: &str) -> ZoneLight {
+        self.zones.get(id).copied().unwrap_or_default()
+    }
+
     pub fn gain(&self) -> f32 {
         if self.on {
             brightness_curve(self.brightness)
@@ -102,6 +149,9 @@ pub struct LightStatePatch {
     pub fade: Option<f32>,
     /// Set the fade used when a change gives none.
     pub default_fade: Option<f32>,
+    /// Zones to change, by zone id.
+    #[serde(default)]
+    pub zones: BTreeMap<String, ZonePatch>,
 }
 
 pub(crate) mod double_option {
@@ -128,6 +178,11 @@ impl LightStatePatch {
                 return Err(format!("mode '{id}' is not in the project"));
             }
         }
+        for id in self.zones.keys() {
+            if !project.zones.iter().any(|z| &z.id == id) {
+                return Err(format!("zone '{id}' is not in the project"));
+            }
+        }
         Ok(())
     }
 
@@ -140,7 +195,8 @@ impl LightStatePatch {
         let visible = self.on.is_some()
             || self.brightness.is_some()
             || self.scene.is_some()
-            || self.scene_id.is_some();
+            || self.scene_id.is_some()
+            || !self.zones.is_empty();
         if visible {
             s.fade = self
                 .fade
@@ -157,6 +213,20 @@ impl LightStatePatch {
             } else {
                 s.brightness
             };
+        }
+        for (id, z) in self.zones {
+            let mut cur = s.zone(&id);
+            if let Some(on) = z.on {
+                cur.on = on;
+            }
+            if let Some(b) = z.brightness.filter(|b| b.is_finite()) {
+                cur.brightness = b.clamp(0.0, 1.0);
+            }
+            if cur == ZoneLight::default() {
+                s.zones.remove(&id);
+            } else {
+                s.zones.insert(id, cur);
+            }
         }
         let manual = self.scene.is_some() || self.scene_id.is_some();
         if let Some(sc) = self.scene {
@@ -366,10 +436,62 @@ mod tests {
             override_until: Some(123),
             fade: 2.0,
             default_fade: 3.5,
+            zones: [(
+                "kitchen".to_string(),
+                ZoneLight {
+                    on: false,
+                    brightness: 0.4,
+                },
+            )]
+            .into(),
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_or_default::<LightState>(&path), s);
         assert!(!path.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn zone_changes_fade_and_full_on_zones_are_not_stored() {
+        let mut p = crate::model::Project::empty();
+        p.zones = vec![crate::model::Zone {
+            id: "z1".into(),
+            name: "Kitchen".into(),
+            color: "#fff".into(),
+        }];
+        let mut s = LightState::default();
+        let mut patch = LightStatePatch::default();
+        patch.zones.insert(
+            "z1".into(),
+            ZonePatch {
+                on: Some(false),
+                brightness: Some(2.0),
+            },
+        );
+        patch.check(&p).unwrap();
+        patch.apply(&mut s, 0, 0);
+        assert_eq!(
+            s.zone("z1"),
+            ZoneLight {
+                on: false,
+                brightness: 1.0
+            }
+        );
+        assert_eq!(s.zone("z1").level(), 0.0);
+        assert_eq!(s.fade, s.default_fade);
+        let mut back = LightStatePatch::default();
+        back.zones.insert(
+            "z1".into(),
+            ZonePatch {
+                on: Some(true),
+                brightness: None,
+            },
+        );
+        back.apply(&mut s, 0, 0);
+        assert!(s.zones.is_empty());
+        assert_eq!(s.zone("other"), ZoneLight::default());
+        let mut bad = LightStatePatch::default();
+        bad.zones.insert("nope".into(), ZonePatch::default());
+        assert!(bad.check(&p).is_err());
     }
 
     #[test]

@@ -5,7 +5,7 @@ import { usePlanUnderlay } from "./map/Plan";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
 import { SimStage } from "./sim/SimulateBar";
 import type { Simulation } from "./sim/useSimulation";
-import type { Health, LightState, Project, SavedScene, Scene, ScheduleStatus, SignalsView } from "./types";
+import type { Health, LightState, Project, SavedScene, Scene, ScheduleStatus, SignalsView, ZoneLight } from "./types";
 import { Dot, EditableValue, NumberInput } from "./ui";
 
 interface Props {
@@ -83,6 +83,8 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
           </label>
         </div>
 
+        {(project.zones ?? []).length > 0 && <ZonesCard project={project} light={light} onLight={onLight} />}
+
         <RunningCard light={light} schedule={schedule} project={project} onLight={onLight} />
 
         <div className="live-card">
@@ -141,6 +143,49 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
           <MapCanvas project={project} selected={null} look="show" floorplan={plan} contentScene={contentScene} />
         </SimStage>
       </div>
+    </div>
+  );
+}
+
+/** Each zone on its own: on/off and brightness, on top of the whole house (also a light in Home Assistant). */
+function ZonesCard({ project, light, onLight }: Pick<Props, "project" | "light" | "onLight">) {
+  const zoneOf = (id: string): ZoneLight => light.zones?.[id] ?? { on: true, brightness: 1 };
+  const set = (id: string, z: Partial<ZoneLight>, fade?: number) =>
+    onLight({ zones: { ...(light.zones ?? {}), [id]: { ...zoneOf(id), ...z } }, ...(fade !== undefined ? { fade } : {}) });
+  return (
+    <div className="live-card">
+      <div className="section-title">Zones</div>
+      {(project.zones ?? []).map((zone) => {
+        const z = zoneOf(zone.id);
+        return (
+          <div key={zone.id} className="row" style={{ gap: 8, marginTop: 6 }}>
+            <button
+              className={`small ${z.on ? "on" : ""}`}
+              onClick={() => set(zone.id, { on: !z.on })}
+              title={z.on ? `Turn ${zone.name} off` : `Turn ${zone.name} on`}
+              aria-pressed={z.on}
+            >
+              <Icon name="power" size={13} />
+            </button>
+            <span className="zone-dot" style={{ background: zone.color }} />
+            <span style={{ minWidth: 80 }}>{zone.name}</span>
+            <input
+              type="range"
+              className="grow"
+              min={0}
+              max={1}
+              step={0.01}
+              value={z.brightness}
+              disabled={!z.on}
+              onChange={(e) => set(zone.id, { brightness: Number(e.target.value), on: true }, 0.15)}
+              aria-label={`${zone.name} brightness`}
+            />
+            <span className="small muted" style={{ width: 34, textAlign: "right" }}>
+              {z.on ? `${Math.round(z.brightness * 100)}%` : "Off"}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

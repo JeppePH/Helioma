@@ -627,6 +627,15 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut fading: Option<SceneFade> = None;
     // On/off and brightness, faded (perceived level; 0 when off).
     let mut level = LevelRamp::new(light_rx.borrow().level(), Instant::now());
+    // Each zone's own on/off and brightness, faded the same way (perceived level).
+    let mut zone_levels: std::collections::HashMap<String, LevelRamp> = project
+        .zones
+        .iter()
+        .map(|z| {
+            let l = light_rx.borrow().zone(&z.id).level();
+            (z.id.clone(), LevelRamp::new(l, Instant::now()))
+        })
+        .collect();
     let mut shown_id: Option<String> = light_rx.borrow().scene_id.clone();
     let mut frame = OutputFrame::new(&project);
     log_warnings(&frame);
@@ -690,6 +699,13 @@ pub async fn run_output(shared: Arc<Shared>) {
             }
             shown_id.clone_from(&light.scene_id);
             level.set(light.level(), light.fade, now);
+            for z in &next_project.zones {
+                let target = light.zone(&z.id).level();
+                zone_levels
+                    .entry(z.id.clone())
+                    .or_insert_with(|| LevelRamp::new(target, now))
+                    .set(target, light.fade, now);
+            }
         }
         if project_changed {
             project = project_rx.borrow_and_update().clone();
@@ -736,6 +752,12 @@ pub async fn run_output(shared: Arc<Shared>) {
         );
         bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);
         let gain = state::brightness_curve(level.at(now)) * fade * bound_gain;
+        for i in 0..frame.zone_ids.len() {
+            let g = zone_levels
+                .get(frame.zone_ids[i].as_str())
+                .map_or(1.0, |r| state::brightness_curve(r.at(now)));
+            frame.set_zone_gain(i, g);
+        }
         let t = start.elapsed().as_secs_f32();
         // The day simulator drives the lights while it runs (the map always shows what is sent);
         // going in and out of it blends over SIM_BLEND.
