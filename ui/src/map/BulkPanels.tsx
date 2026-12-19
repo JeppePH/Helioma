@@ -241,6 +241,7 @@ export function MultiInspector({
           <label>Colour order</label>
           <ColorOrderSelect
             value={fs[0].color_order ?? "RGB"}
+            mixed={new Set(fs.map((f) => f.color_order ?? "RGB")).size > 1}
             onChange={(v) =>
               setDraft((p) => ({
                 ...p,
