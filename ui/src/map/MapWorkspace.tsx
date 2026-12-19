@@ -184,7 +184,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   }, [walkId, pending]);
   useEffect(() => {
     if (walk && tool !== "strip") setWalk(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
   useEffect(() => {
     if (!showPlan) setMeasured(null);
@@ -603,7 +602,17 @@ function OutputsTree({
 }) {
   const [adding, setAdding] = useState(false);
   const [showEmpty, setShowEmpty] = useState<Record<string, boolean>>({});
+  const [folded, setFolded] = useStoredSet("foldedNodes");
   const zoneColor = new Map(zonesOf(draft).map((z) => [z.id, z.color]));
+  const nodeOf = (fid: string) => draft.fixtures.find((f) => f.id === fid)?.patch.node;
+
+  // Selecting a strip on the canvas unfolds its node so it shows here. Only on a new selection,
+  // so a node can still be folded while one of its strips stays selected.
+  const selKey = selIds.join(",");
+  useEffect(() => {
+    const nodes = new Set(selIds.map(nodeOf));
+    setFolded((s) => ([...s].some((id) => nodes.has(id)) ? new Set([...s].filter((id) => !nodes.has(id))) : s));
+  }, [selKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
@@ -618,8 +627,17 @@ function OutputsTree({
       <div className="section">
         <div className="row" style={{ marginBottom: 6 }}>
           <h3 className="grow" style={{ margin: 0 }}>
-            Nodes and outputs
+            Nodes ({draft.nodes.length})
           </h3>
+          {draft.nodes.length > 1 && (
+            <button
+              className="ghost small"
+              onClick={() => setFolded(() => (folded.size === draft.nodes.length ? new Set() : new Set(draft.nodes.map((n) => n.id))))}
+              title="Fold or unfold every node"
+            >
+              {folded.size === draft.nodes.length ? "Unfold all" : "Fold all"}
+            </button>
+          )}
           <button onClick={() => setAdding(!adding)} title="Add a node that does not answer ArtPoll, by its IP">
             {adding ? "Close" : "+ Node by IP"}
           </button>
@@ -639,14 +657,32 @@ function OutputsTree({
         const h = health?.nodes.find((x) => x.id === n.id);
         const outs = Array.from({ length: 8 }, (_, i) => i + 1);
         const anyEmptyHidden = outs.some((o) => stripsOn(draft, n.id, o).length === 0);
+        const strips = draft.fixtures.filter((f) => f.patch.node === n.id);
+        const px = strips.reduce((a, f) => a + f.pixel_count, 0);
+        const isFolded = folded.has(n.id);
         return (
           <div key={n.id} style={{ padding: "6px 4px" }}>
             <div className={`tree-node ${sel?.kind === "node" && sel.id === n.id ? "sel" : ""}`} onClick={() => onSel({ kind: "node", id: n.id })}>
+              <button
+                className="ghost fold-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFolded((s) => toggle(s, n.id));
+                }}
+                title={isFolded ? "Show this node's outputs and strips" : "Fold this node to one line"}
+              >
+                <Icon name="chevron" size={14} className={isFolded ? "folded" : ""} />
+              </button>
               <Dot ok={h?.online ?? null} title={h?.online ? "Online" : h?.online === false ? "No reply" : "Not seen yet"} />
-              <b className="grow">{n.name}</b>
+              <div className="grow" style={{ minWidth: 0 }}>
+                <b>{n.name}</b>
+                <div className={`small ${strips.length === 0 ? "warn" : "muted"}`}>
+                  {strips.length === 0 ? "No strips on the canvas yet" : `${strips.length} strip${strips.length === 1 ? "" : "s"} · ${px} px`}
+                </div>
+              </div>
               <span className="small muted">{n.ip}</span>
             </div>
-            {outs.map((o) => {
+            {!isFolded && outs.map((o) => {
               const list = stripsOn(draft, n.id, o);
               const isActive = active?.node === n.id && active.output === o;
               const isLit = lit?.node === n.id && lit.output === o;
@@ -694,7 +730,7 @@ function OutputsTree({
                 </div>
               );
             })}
-            {anyEmptyHidden && (
+            {!isFolded && anyEmptyHidden && (
               <button className="ghost small" style={{ marginLeft: 16 }} onClick={() => setShowEmpty({ ...showEmpty, [n.id]: !showEmpty[n.id] })}>
                 {showEmpty[n.id] ? "Hide empty outputs" : "Show all 8 outputs"}
               </button>
