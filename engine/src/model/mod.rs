@@ -92,7 +92,8 @@ pub struct Power {
     /// Current of one LED colour channel at full, in milliamps (WS2812B: about 20).
     #[serde(default = "default_ma")]
     pub ma_per_channel: f32,
-    /// Temporal dithering: smoother fades at low brightness.
+    /// Dithering: levels between the 8-bit steps, shown by lighting a fixed share of
+    /// neighbouring pixels one step higher. Never changes between frames, so it can't flicker.
     #[serde(default = "yes")]
     pub dither: bool,
     /// White balance: the most each LED channel (R, G, B) may give, 0..1. Lowers the channels
