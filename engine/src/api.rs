@@ -853,6 +853,9 @@ struct Identify {
     /// Or: light every fixture on this node.
     #[serde(default)]
     node: Option<String>,
+    /// With `node`: light only this output (1 to 8), every pixel it carries, wired or not.
+    #[serde(default)]
+    output: Option<u16>,
     #[serde(default = "identify_seconds")]
     seconds: f32,
 }
@@ -865,10 +868,11 @@ async fn identify(State(s): S, Json(i): Json<Identify>) -> Response {
     let until = Instant::now() + Duration::from_secs_f32(i.seconds.clamp(0.0, 600.0));
     let mut fixtures = i.fixtures;
     fixtures.extend(i.fixture);
-    let target = match (fixtures.is_empty(), i.node) {
-        (false, _) => Some(IdentifyTarget::Fixtures(fixtures)),
-        (true, Some(n)) => Some(IdentifyTarget::Node(n)),
-        (true, None) => None,
+    let target = match (fixtures.is_empty(), i.node, i.output) {
+        (false, _, _) => Some(IdentifyTarget::Fixtures(fixtures)),
+        (true, Some(node), Some(output)) => Some(IdentifyTarget::Output { node, output }),
+        (true, Some(n), None) => Some(IdentifyTarget::Node(n)),
+        (true, None, _) => None,
     };
     s.identify.send_replace(target.map(|t| (t, until)));
     StatusCode::NO_CONTENT.into_response()

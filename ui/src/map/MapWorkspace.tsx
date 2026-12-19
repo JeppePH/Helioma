@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../icons";
 import { FloorplanPanel, useFloorplanImage, usePlanSource, WalkBar, walkOrder } from "./Plan";
 import { api, usePoll } from "../api";
@@ -45,6 +45,16 @@ interface Props {
 }
 
 type Target = { node: string; output: number };
+
+/** How long clicking an output in Wiring lights it on the real LEDs. */
+const LIT_OUTPUT_SECONDS = 10;
+
+// Identify requests go out one after another, so a "stop" from one panel can't overtake the
+// "light this" from the next.
+let identifyChain: Promise<unknown> = Promise.resolve();
+function identify(body: Record<string, unknown>) {
+  identifyChain = identifyChain.then(() => api.post("/api/identify", body).catch(() => undefined));
+}
 type Selection = { kind: "fixture"; id: string } | { kind: "node"; id: string } | null;
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -139,21 +149,40 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   useEffect(() => {
     if (!identifyOnSelect || !identifyKey) return;
     // Stays lit until another strip is picked or Identify is turned off: renewed before the engine's 10-minute limit.
-    const send = () => void api.post("/api/identify", { fixtures: identifyKey.split(","), seconds: 600 }).catch(() => undefined);
+    const send = () => identify({ fixtures: identifyKey.split(","), seconds: 600 });
     send();
     const t = window.setInterval(send, 300_000);
     return () => {
       window.clearInterval(t);
-      void api.post("/api/identify", { fixture: null }).catch(() => undefined);
+      identify({ fixture: null });
     };
   }, [identifyKey, identifyOnSelect]);
+
+  // Clicking an output in Wiring lights all of it for a few seconds, strips drawn or not, so
+  // people see where it hangs before they draw it.
+  const [litOut, setLitOut] = useState<(Target & { at: number }) | null>(null);
+  const identifyKeyRef = useRef(identifyKey);
+  identifyKeyRef.current = identifyKey;
+  useEffect(() => {
+    if (identifyKey) setLitOut(null);
+  }, [identifyKey]);
+  useEffect(() => {
+    if (!litOut || !identifyOnSelect) return;
+    identify({ node: litOut.node, output: litOut.output, seconds: LIT_OUTPUT_SECONDS });
+    const t = window.setTimeout(() => setLitOut(null), LIT_OUTPUT_SECONDS * 1000);
+    return () => {
+      window.clearTimeout(t);
+      // Picking a strip takes over identify by itself; otherwise turn the output off.
+      if (!identifyKeyRef.current) identify({ fixture: null });
+    };
+  }, [litOut, identifyOnSelect]);
 
   // While walking, light the current strip (for 2 minutes, or until the next one).
   useEffect(() => {
     if (!walkId) return;
     if (pending.has(walkId)) return;
-    api.post("/api/identify", { fixtures: [walkId], seconds: 120 }).catch(() => undefined);
-    return () => void api.post("/api/identify", { fixture: null }).catch(() => undefined);
+    identify({ fixtures: [walkId], seconds: 120 });
+    return () => identify({ fixture: null });
   }, [walkId, pending]);
   useEffect(() => {
     if (walk && tool !== "strip") setWalk(null);
@@ -298,7 +327,9 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             onActive={(t) => {
               setTarget(t);
               selectFixtures([]);
+              if (identifyOnSelect) setLitOut({ ...t, at: Date.now() });
             }}
+            lit={identifyOnSelect ? litOut : null}
             sel={sel}
             selIds={live}
             onSel={(s, additive) => {
@@ -561,6 +592,7 @@ function OutputsTree({
   setDraft,
   active,
   onActive,
+  lit,
   sel,
   selIds,
   onSel,
@@ -573,6 +605,8 @@ function OutputsTree({
   setDraft: Props["setDraft"];
   active: Target | null;
   onActive: (t: Target) => void;
+  /** The output lit on the real LEDs right now, if any. */
+  lit: Target | null;
   sel: Selection;
   selIds: string[];
   onSel: (s: Selection, additive?: boolean) => void;
@@ -629,6 +663,7 @@ function OutputsTree({
             {outs.map((o) => {
               const list = stripsOn(draft, n.id, o);
               const isActive = active?.node === n.id && active.output === o;
+              const isLit = lit?.node === n.id && lit.output === o;
               if (list.length === 0 && !isActive && !showEmpty[n.id]) return null;
               const used = nextStartPixel(draft, n.id, o);
               const cap = outputCapacity(n);
@@ -637,10 +672,15 @@ function OutputsTree({
                   <div
                     className={`tree-out ${isActive ? "active" : ""}`}
                     onClick={() => onActive({ node: n.id, output: o })}
-                    title="Click to draw new fixtures onto this output"
+                    title="Click to draw new fixtures onto this output. With Identify on, the whole output lights white on the real LEDs for 10 s, so you can see where it hangs."
                   >
                     <div className="row">
                       <span className="grow">Out {o}</span>
+                      {isLit && (
+                        <span className="lit-tag" title="Lit white on the real LEDs">
+                          <Icon name="identify" size={13} /> lit
+                        </span>
+                      )}
                       <span className={`small ${used > cap ? "bad" : "muted"}`}>
                         {used}/{cap} px
                       </span>
@@ -1158,7 +1198,7 @@ function NodeInspector({
       <div className="section">
         <h3>Node tools</h3>
         <div className="row" style={{ flexWrap: "wrap", marginBottom: 8 }}>
-          <button onClick={() => call(api.post("/api/identify", { node: node.id, seconds: 10 }))} title="Light every fixture on this node white for 10 s">
+          <button onClick={() => identify({ node: node.id, seconds: 10 })} title="Light every fixture on this node white for 10 s">
             Light its fixtures
           </button>
           <button
