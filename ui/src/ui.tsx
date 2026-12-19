@@ -8,7 +8,23 @@ export function Dot({ ok, title }: { ok: boolean | null; title?: string }) {
   return <span className="dot" style={{ background: color }} title={title} />;
 }
 
-/** Number field that ignores an empty box while typing. */
+/** A typed number box value: null while it can't be read yet ("", "-", "."), else clamped to the range. */
+export function readNumberBox(text: string, min?: number, max?: number): number | null {
+  if (!/\d/.test(text)) return null;
+  let v = parseTyped(text);
+  if (v === null) return null;
+  if (min !== undefined) v = Math.max(min, v);
+  if (max !== undefined) v = Math.min(max, v);
+  return v;
+}
+
+const showNumber = (v: number) => (Number.isFinite(v) ? String(Number(v.toFixed(3))) : "");
+
+/**
+ * Number field. While it has focus, the box keeps exactly what was typed, so the last digit can be
+ * deleted and ".2" reads as 0.2 (a comma works too). In-range values apply as they are typed; the rest
+ * is clamped when the box loses focus or Enter is pressed, and an empty box goes back to the old value.
+ */
 export function NumberInput({
   value,
   onChange,
@@ -24,21 +40,53 @@ export function NumberInput({
   step?: number;
   width?: number;
 }) {
+  const [text, setText] = useState<string | null>(null);
+  const commit = () => {
+    if (text === null) return;
+    const v = readNumberBox(text, min, max);
+    setText(null);
+    if (v !== null && v !== value) onChange(v);
+  };
+  const nudge = (dir: 1 | -1) => {
+    const base = text !== null ? (readNumberBox(text) ?? value) : value;
+    const d = step ?? 1;
+    const v = readNumberBox(String(+(base + dir * d).toFixed(6)), min, max);
+    if (v === null) return;
+    if (text !== null) setText(showNumber(v));
+    if (v !== value) onChange(v);
+  };
   return (
     <input
-      type="number"
-      value={Number.isFinite(value) ? Number(value.toFixed(3)) : ""}
-      min={min}
-      max={max}
-      step={step}
+      type="text"
+      inputMode="decimal"
+      className="number-input"
+      value={text ?? showNumber(value)}
       style={{ width }}
+      onFocus={(e) => {
+        setText(showNumber(value));
+        e.target.select();
+      }}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit();
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          setText(null);
+          e.currentTarget.blur();
+        } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          nudge(e.key === "ArrowUp" ? 1 : -1);
+        }
+      }}
       onChange={(e) => {
-        if (e.target.value === "") return;
-        let v = Number(e.target.value);
-        if (!Number.isFinite(v)) return;
-        if (min !== undefined) v = Math.max(min, v);
-        if (max !== undefined) v = Math.min(max, v);
-        onChange(v);
+        const raw = e.target.value;
+        setText(raw);
+        const v = readNumberBox(raw);
+        if (v === null) return;
+        // Apply live only when it is already in range; out-of-range values wait for blur so typing "1" on the
+        // way to "12" in a 10-99 box isn't pushed up to 10.
+        if ((min === undefined || v >= min) && (max === undefined || v <= max) && v !== value) onChange(v);
       }}
     />
   );
@@ -55,9 +103,24 @@ export function CornerSelect({ value, onChange }: { value: Corner; onChange: (v:
   );
 }
 
-export function ColorOrderSelect({ value, onChange }: { value: ColorOrder; onChange: (v: ColorOrder) => void }) {
+/** Colour order picker. With `mixed` (several strips with different orders) it shows "(mixed)", so any pick,
+ *  including the order some strips already have, sets it on all of them. */
+export function ColorOrderSelect({
+  value,
+  mixed,
+  onChange,
+}: {
+  value: ColorOrder;
+  mixed?: boolean;
+  onChange: (v: ColorOrder) => void;
+}) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value as ColorOrder)}>
+    <select value={mixed ? "__mixed" : value} onChange={(e) => onChange(e.target.value as ColorOrder)}>
+      {mixed && (
+        <option value="__mixed" disabled>
+          (mixed)
+        </option>
+      )}
       {COLOR_ORDERS.map((o) => (
         <option key={o}>{o}</option>
       ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayScale, parseTyped, typedValue } from "./ui";
+import { displayScale, parseTyped, readNumberBox, typedValue } from "./ui";
 
 describe("typing a slider value", () => {
   it("reads typed numbers", () => {
@@ -20,5 +20,23 @@ describe("typing a slider value", () => {
     expect(typedValue(-4, { min: 0, max: 10, step: 1, scale: 1 })).toBe(0);
     expect(typedValue(3.6, { min: 0, max: 10, step: 1, scale: 1 })).toBe(4);
     expect(typedValue(0.123, { min: 0, max: 1, step: 0.01, scale: 1 })).toBe(0.123);
+  });
+});
+
+describe("typing in a number box", () => {
+  it("waits while the box can't be read yet", () => {
+    expect(readNumberBox("")).toBeNull();
+    expect(readNumberBox("-")).toBeNull();
+    expect(readNumberBox(".")).toBeNull();
+  });
+  it("reads a leading point as zero", () => {
+    expect(readNumberBox(".2")).toBe(0.2);
+    expect(readNumberBox(",5")).toBe(0.5);
+    expect(readNumberBox("-.25")).toBe(-0.25);
+    expect(readNumberBox("3.")).toBe(3);
+  });
+  it("clamps to the range", () => {
+    expect(readNumberBox("150", 0, 100)).toBe(100);
+    expect(readNumberBox("-2", 0, 100)).toBe(0);
   });
 });

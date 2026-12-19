@@ -694,7 +694,7 @@ function OutputsTree({
                   <div
                     className={`tree-out ${isActive ? "active" : ""}`}
                     onClick={() => onActive({ node: n.id, output: o })}
-                    title="Click to draw new fixtures onto this output. With Identify on, the whole output lights white on the real LEDs for 10 s, so you can see where it hangs."
+                    title="Click to draw new fixtures onto this output. With Identify on, the whole output lights white on the real LEDs for 10 s while the rest keeps playing, so you can see where it hangs."
                   >
                     <div className="row">
                       <span className="grow">Out {o}</span>

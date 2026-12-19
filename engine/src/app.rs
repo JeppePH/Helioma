@@ -81,8 +81,8 @@ pub struct Shared {
     pub last_backup: Mutex<Option<std::time::Instant>>,
     /// Why the project file could not be loaded at start, until the next Save.
     pub project_error: Mutex<Option<String>>,
-    /// Light one fixture, every fixture on one node, or one whole node output in white until the given time; everything
-    /// else dark.
+    /// Light one fixture or every fixture on one node in white until the given time, everything
+    /// else dark; or mark one whole node output in white while everything else keeps playing.
     pub identify: watch::Sender<Option<(IdentifyTarget, Instant)>>,
     pub light: watch::Sender<LightState>,
     pub settings: Mutex<Settings>,
