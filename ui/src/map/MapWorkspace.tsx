@@ -67,12 +67,10 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const [fit, setFit] = useState(0);
   const [view, setView] = useState<"map" | "patch">(() => (localStorage.getItem("mapView") === "patch" ? "patch" : "map"));
   useEffect(() => localStorage.setItem("mapView", view), [view]);
-  // Tabs in setup order: Floor plan, Wiring, Rooms. Rooms stays the default view, as it is used most day to day.
-  const [leftTab, setLeftTab] = useState<"outputs" | "zones" | "plan">(() => {
-    const t = localStorage.getItem("mapLeftTab");
-    return t === "outputs" || t === "plan" ? t : "zones";
-  });
-  const showPlan = leftTab === "plan";
+  // Left tabs in setup order: Wiring, then Zones (the default view, used most day to day).
+  const [leftTab, setLeftTab] = useState<"outputs" | "zones">(() => (localStorage.getItem("mapLeftTab") === "outputs" ? "outputs" : "zones"));
+  // The floor plan opens from the toolbar, in the right-hand panel.
+  const [showPlan, setShowPlan] = useState(false);
   const [planVersion, setPlanVersion] = useState(() => Date.now());
   const planImg = useFloorplanImage(planVersion, !!draft.floorplan);
   const planSrc = usePlanSource(planImg, draft.floorplan);
@@ -131,6 +129,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const selectFixtures = (ids: string[]) => {
     setSelIds(ids);
     setSelNode(null);
+    // Picking something shows its settings on the right, in place of the floor plan.
+    if (ids.length > 0) setShowPlan(false);
   };
 
   // Draw onto the picked output, or the first one with room.
@@ -287,13 +287,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       <aside className="side">
         <div className="seg-choice side-tabs">
           <button
-            className={leftTab === "plan" ? "on" : ""}
-            onClick={() => setLeftTab("plan")}
-            title="A drawing of the room under the map, with its real scale"
-          >
-            Floor plan
-          </button>
-          <button
             className={leftTab === "outputs" ? "on" : ""}
             onClick={() => setLeftTab("outputs")}
             title="Network card, nodes found on it, and the strips wired to each output"
@@ -301,23 +294,10 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             Wiring
           </button>
           <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
-            Rooms ({zonesOf(draft).length})
+            Zones ({zonesOf(draft).length})
           </button>
         </div>
-        {leftTab === "plan" ? (
-          <FloorplanPanel
-            draft={draft}
-            setDraft={setDraft}
-            img={planImg}
-            onUploaded={() => setPlanVersion(Date.now())}
-            measuring={tool === "measure"}
-            setMeasuring={(on) => setTool(on ? "measure" : "select")}
-            measured={measured}
-            onClose={() => setLeftTab("zones")}
-            onError={onError}
-            onFit={() => window.setTimeout(() => setFit((n) => n + 1), 50)}
-          />
-        ) : leftTab === "outputs" ? (
+        {leftTab === "outputs" ? (
           <OutputsTree
             draft={draft}
             setDraft={setDraft}
@@ -333,6 +313,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             onSel={(s, additive) => {
               if (s?.kind === "node") {
                 setSelNode(s.id);
+                setShowPlan(false);
                 setSelIds([]);
               } else if (s?.kind === "fixture") selectFixtures(additive ? (live.includes(s.id) ? live.filter((x) => x !== s.id) : [...live, s.id]) : [s.id]);
               else selectFixtures([]);
@@ -402,8 +383,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               <span className="sep" />
               <button
                 className={`icon-btn ${showPlan ? "on" : ""}`}
-                onClick={() => setLeftTab(showPlan ? "zones" : "plan")}
-                title="A floor plan picture under the map, with its real scale"
+                onClick={() => {
+                  if (!showPlan) selectFixtures([]);
+                  setShowPlan(!showPlan);
+                }}
+                title="Floor plan: a picture of the room under the map, with its real scale"
               >
                 <Icon name="image" />
               </button>
@@ -504,9 +488,22 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
         )}
       </div>
 
-      {(selectedMany.length > 1 || selectedFixture || selectedNode) && (
+      {(showPlan || selectedMany.length > 1 || selectedFixture || selectedNode) && (
         <aside className="side right">
-          {selectedMany.length > 1 ? (
+          {showPlan ? (
+            <FloorplanPanel
+              draft={draft}
+              setDraft={setDraft}
+              img={planImg}
+              onUploaded={() => setPlanVersion(Date.now())}
+              measuring={tool === "measure"}
+              setMeasuring={(on) => setTool(on ? "measure" : "select")}
+              measured={measured}
+              onClose={() => setShowPlan(false)}
+              onError={onError}
+              onFit={() => window.setTimeout(() => setFit((n) => n + 1), 50)}
+            />
+          ) : selectedMany.length > 1 ? (
             <MultiInspector fs={selectedMany} draft={draft} setDraft={setDraft} onSelect={selectFixtures} openDialog={setDialog} />
           ) : selectedFixture ? (
             <FixtureInspector
@@ -1273,7 +1270,7 @@ function Help({ draft }: { draft: Project }) {
     <div>
       <ol>
         <li>
-          <b>Floor plan</b> (left): put a drawing of the room under the map and measure a wall to give it its real scale.
+          <b>Floor plan</b> (picture button in the toolbar): put a drawing of the room under the map and measure a wall to give it its real scale.
         </li>
         <li>
           <b>Wiring</b> (left): pick the network card, see every node that answers on it and add them; <b>+ Node by IP</b> for one that does not answer.
@@ -1286,7 +1283,7 @@ function Help({ draft }: { draft: Project }) {
           <b>Walk the strips</b>: each strip lights white on the real LEDs in turn; draw where you see it on the plan.
         </li>
         <li>
-          <b>Rooms</b> (left): group the strips by room, so a scene layer can light one room on its own.
+          <b>Zones</b> (left): group the strips into zones, for example one per room, so a scene layer can light one zone on its own.
         </li>
         <li>
           Changes reach the lights as you make them and save on their own; <span className="kbd">Ctrl</span>+<span className="kbd">Z</span> undoes. <b>Patch</b>{" "}
