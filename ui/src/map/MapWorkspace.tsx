@@ -67,7 +67,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const [fit, setFit] = useState(0);
   const [view, setView] = useState<"map" | "patch">(() => (localStorage.getItem("mapView") === "patch" ? "patch" : "map"));
   useEffect(() => localStorage.setItem("mapView", view), [view]);
-  // Rooms first: zones are how people think about the place; outputs are wiring.
+  // Tabs in setup order: Floor plan, Wiring, Rooms. Rooms stays the default view, as it is used most day to day.
   const [leftTab, setLeftTab] = useState<"outputs" | "zones" | "plan">(() => {
     const t = localStorage.getItem("mapLeftTab");
     return t === "outputs" || t === "plan" ? t : "zones";
@@ -288,8 +288,12 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
     <div className="workspace">
       <aside className="side">
         <div className="seg-choice side-tabs">
-          <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
-            Rooms ({zonesOf(draft).length})
+          <button
+            className={leftTab === "plan" ? "on" : ""}
+            onClick={() => setLeftTab("plan")}
+            title="A drawing of the room under the map, with its real scale"
+          >
+            Floor plan
           </button>
           <button
             className={leftTab === "outputs" ? "on" : ""}
@@ -298,12 +302,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
           >
             Wiring
           </button>
-          <button
-            className={leftTab === "plan" ? "on" : ""}
-            onClick={() => setLeftTab("plan")}
-            title="A drawing of the room under the map, with its real scale"
-          >
-            Floor plan
+          <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
+            Rooms ({zonesOf(draft).length})
           </button>
         </div>
         {leftTab === "plan" ? (
@@ -1295,8 +1295,7 @@ function Help({ draft, onClose }: { draft: Project; onClose: () => void }) {
           <b>Floor plan</b> (left): put a drawing of the room under the map and measure a wall to give it its real scale.
         </li>
         <li>
-          <b>Rooms</b> (left): group the strips by room, so a scene layer can light one room on its own. <b>Wiring</b>: pick the network card, see every node
-          that answers on it and add them; <b>+ Node by IP</b> for one that does not answer.
+          <b>Wiring</b> (left): pick the network card, see every node that answers on it and add them; <b>+ Node by IP</b> for one that does not answer.
         </li>
         <li>
           Add the strips: <b>+ Strips…</b> adds a row and patches it over the nodes. Or pick <b>Strip</b>, <b>Matrix</b> or <b>Circle</b> and click twice on the
@@ -1304,6 +1303,9 @@ function Help({ draft, onClose }: { draft: Project; onClose: () => void }) {
         </li>
         <li>
           <b>Walk the strips</b>: each strip lights white on the real LEDs in turn; draw where you see it on the plan.
+        </li>
+        <li>
+          <b>Rooms</b> (left): group the strips by room, so a scene layer can light one room on its own.
         </li>
         <li>
           Changes reach the lights as you make them and save on their own; <span className="kbd">Ctrl</span>+<span className="kbd">Z</span> undoes. <b>Patch</b>{" "}
