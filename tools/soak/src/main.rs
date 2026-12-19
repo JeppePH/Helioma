@@ -328,7 +328,15 @@ fn write_results(
 fn start_engine(o: &Opts, project: &Path) -> Result<Child, String> {
     let data = o.out.join("data");
     let log = std::fs::File::create(o.out.join("engine.console.log")).map_err(|e| e.to_string())?;
-    Command::new(&o.engine)
+    // Run a copy under its own name, so nothing that stops Helioma engines by name (an older
+    // Helioma's update or restart) can end the run, and a rebuild can replace the original.
+    let exe = o.out.join(format!(
+        "helioma-soak-engine{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    std::fs::copy(&o.engine, &exe)
+        .map_err(|e| format!("copy {} to {}: {e}", o.engine.display(), exe.display()))?;
+    Command::new(&exe)
         .arg(project)
         .arg("--data-dir")
         .arg(&data)
