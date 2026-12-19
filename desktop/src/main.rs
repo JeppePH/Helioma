@@ -126,7 +126,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Stop the engine: the one this app started, and any other copy (it holds port 8080).
+    /// Stop the engine: the one this app started, a leftover copy of the same .exe, and an
+    /// engine holding port 8080 (which the new one needs). Never other engines on the PC, such
+    /// as a soak test run from a source checkout: those keep running.
     fn kill(&self) {
         if let Some(mut c) = self.child.lock().unwrap().take() {
             let _ = c.kill();
@@ -135,9 +137,16 @@ impl Engine {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let _ = Command::new("taskkill")
-                .args(["/IM", "helioma-engine.exe", "/F"])
+            let exe = self.exe.as_deref().map(plain_path).unwrap_or_default();
+            let _ = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &stop_script(&exe, 8080),
+                ])
                 .creation_flags(0x0800_0000)
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
@@ -159,6 +168,27 @@ impl Engine {
             .unwrap()
             .is_some_and(|t| t.elapsed() < START_GRACE)
     }
+}
+
+/// PowerShell that stops engines run from `exe` and the engine listening on `port`, and no others.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn stop_script(exe: &str, port: u16) -> String {
+    let exe = exe.replace('\'', "''");
+    format!(
+        "$e = Get-Process helioma-engine -ErrorAction SilentlyContinue; \
+         $e | Where-Object {{ $_.Path -and $_.Path -ieq '{exe}' }} | Stop-Process -Force -ErrorAction SilentlyContinue; \
+         $p = Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | \
+         Select-Object -ExpandProperty OwningProcess; \
+         $e | Where-Object {{ $p -contains $_.Id }} | Stop-Process -Force -ErrorAction SilentlyContinue"
+    )
+}
+
+/// A full path as Windows shows it for a running process: resolved, without the `\\?\` prefix.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn plain_path(p: &Path) -> String {
+    let full = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let s = full.display().to_string();
+    s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
 }
 
 /// What /api/health says, in a line for the tray.

@@ -220,8 +220,11 @@ pub async fn install(shared: Arc<Shared>, version: &str) -> Result<(), String> {
         );
         set_busy(Some(format!("Installing {version}")));
         let script = folder.join("install.cmd");
-        std::fs::write(&script, install_script(&dir, &setup, &folder))
-            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            &script,
+            install_script(&dir, &setup, &folder, std::process::id()),
+        )
+        .map_err(|e| e.to_string())?;
         run_detached(&script)
     }
     .await;
@@ -275,8 +278,13 @@ pub(crate) fn desktop_exe(dir: &Path) -> Option<String> {
 }
 
 /// A Windows batch script that closes Helioma, runs the installer silently and starts it again.
-pub fn install_script(dir: &Path, setup: &Path, log_dir: &Path) -> String {
+///
+/// It stops this engine (`engine_pid`) and any engine run from the install folder, never other
+/// engines on the PC: a soak test or a dev copy must keep running through an update.
+pub fn install_script(dir: &Path, setup: &Path, log_dir: &Path, engine_pid: u32) -> String {
     let app = desktop_exe(dir).unwrap_or_else(|| "Helioma.exe".into());
+    // Single quotes in a PowerShell string are doubled.
+    let ps_dir = dir.display().to_string().replace('\'', "''");
     let log = log_dir.join("install.log");
     format!(
         "@echo off\r\n\
@@ -284,7 +292,8 @@ pub fn install_script(dir: &Path, setup: &Path, log_dir: &Path) -> String {
          echo %date% %time% installing {setup} >> \"{log}\"\r\n\
          timeout /t 2 /nobreak >nul\r\n\
          taskkill /im \"{app}\" /f >nul 2>&1\r\n\
-         taskkill /im helioma-engine.exe /f >nul 2>&1\r\n\
+         taskkill /pid {engine_pid} /f >nul 2>&1\r\n\
+         powershell -NoProfile -Command \"Get-Process helioma-engine -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{ps_dir}\\*' }} | Stop-Process -Force\" >nul 2>&1\r\n\
          timeout /t 2 /nobreak >nul\r\n\
          \"{setup}\" /S\r\n\
          echo %date% %time% installer exit code %errorlevel% >> \"{log}\"\r\n\
@@ -374,9 +383,12 @@ mod tests {
         std::fs::write(dir.path().join("uninstall.exe"), "").unwrap();
         std::fs::write(dir.path().join("helioma-desktop.exe"), "").unwrap();
         let setup = dir.path().join("Helioma_0.2.0_x64-setup.exe");
-        let s = install_script(dir.path(), &setup, dir.path());
+        let s = install_script(dir.path(), &setup, dir.path(), 4242);
         assert!(s.contains("taskkill /im \"helioma-desktop.exe\" /f"));
-        assert!(s.contains("taskkill /im helioma-engine.exe /f"));
+        // Only this engine and engines from the install folder, never every engine on the PC.
+        assert!(s.contains("taskkill /pid 4242 /f"));
+        assert!(!s.contains("/im helioma-engine.exe"));
+        assert!(s.contains(&format!("$_.Path -like '{}\\*'", dir.path().display())));
         assert!(s.contains(&format!("\"{}\" /S", setup.display())));
         assert!(s.contains("start \"\""));
         assert!(s.contains("helioma-desktop.exe\"\r\n"));

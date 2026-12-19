@@ -82,8 +82,12 @@ if ($before -eq $after) {
 if ($NoBuild) { Pause-IfDoubleClicked; exit 0 }
 
 # 2. A running dev engine or desktop app locks its .exe, so the build could not replace it.
-$locked = Get-Process helioma-engine, helioma-desktop -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $_.Path.StartsWith($PSScriptRoot, [System.StringComparison]::OrdinalIgnoreCase) }
+#    Only the debug engine this script rebuilds: a soak test runs target\release and must keep running.
+$debugEngine = Join-Path $PSScriptRoot "target\debug\helioma-engine.exe"
+$locked = @(Get-Process helioma-engine -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path -ieq $debugEngine }) +
+    @(Get-Process helioma-desktop -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith($PSScriptRoot, [System.StringComparison]::OrdinalIgnoreCase) })
 if ($locked) {
     Say "Stopping the Helioma started from this folder (dev.cmd) so it can be rebuilt; start it again with dev.cmd"
     $locked | Stop-Process -Force -ErrorAction SilentlyContinue

@@ -95,7 +95,8 @@ and 7,000 pixels, like the first install, switching scenes every 10 minutes. It 
 writes `soak-results\<date-time>\report.md` (pass or fail per check: no crashes or restarts, frame rate, late
 frames, send errors, packets at the nodes, memory trend, render time; CPU for information) and `samples.csv` every
 10 minutes, so a run stopped early still has a report. It uses port 18090 and its own data folder, so it can run
-next to Helioma, but the two share the CPU; for clean numbers close Helioma first or run it on another PC.
+next to Helioma, but the two share the CPU; for clean numbers close Helioma first or run it on another PC. The engine runs as its own copy, `helioma-soak-engine.exe` in the results folder, so updating or restarting Helioma
+during a run doesn't end it.
 
 ## Run it by hand
 

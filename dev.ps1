@@ -66,8 +66,14 @@ function Stop-Engine {
         Stop-Process -Id $script:engine.Id -Force -ErrorAction SilentlyContinue
         $script:engine.WaitForExit(5000) | Out-Null
     }
-    # An engine started some other way still holds the exe and port 8080.
-    Get-Process helioma-engine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    # An engine started some other way may still hold this checkout's debug .exe or port 8080.
+    # Leave every other engine alone (a soak test runs target\release on its own port).
+    $exe = Join-Path $PSScriptRoot "target\debug\helioma-engine.exe"
+    $port = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess
+    Get-Process helioma-engine -ErrorAction SilentlyContinue |
+        Where-Object { ($_.Path -and $_.Path -ieq $exe) -or ($port -contains $_.Id) } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
 # Show why the engine stopped: exit code and the end of its logs.
