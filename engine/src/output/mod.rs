@@ -309,7 +309,7 @@ impl OutputFrame {
     }
 
     /// Light every pixel of one node output (wired to a fixture or not) on the next renders, or
-    /// stop with None. Cheap when nothing changes, so the frame loop can call it every frame.
+    /// stop with None. Everything else keeps showing the scene. Cheap when nothing changes, so the frame loop can call it every frame.
     pub fn light_output(&mut self, target: Option<(&str, u16)>) {
         let want = target.and_then(|(id, out)| {
             let ni = self.nodes.iter().position(|n| n.id == id)?;
@@ -393,15 +393,16 @@ impl OutputFrame {
     ) {
         // 1. Colour of every pixel after brightness, and the load per node.
         let mut load = vec![0.0f32; self.nodes.len()];
+        // A lit output is marked on top of the running show; other identify targets light alone.
+        let overlay = self.lit.as_ref().is_some_and(|l| l.on);
         for (i, p) in self.pixels.iter().enumerate() {
+            let marked = identify.is_some_and(|m| m.get(p.fixture as usize) == Some(&true));
             let c = match identify {
-                Some(mask) if mask.get(p.fixture as usize) == Some(&true) => {
-                    identify_color(p.ctx.index)
-                }
-                Some(_) => [0.0; 3],
-                None => sample(&p.ctx, t),
+                _ if marked => identify_color(p.ctx.index),
+                Some(_) if !overlay => [0.0; 3],
+                _ => sample(&p.ctx, t),
             };
-            let gain = if identify.is_some() {
+            let gain = if identify.is_some() && !overlay || marked {
                 1.0
             } else {
                 gain * self.zone_gain[p.zone as usize]
@@ -858,8 +859,8 @@ mod tests {
         assert_eq!(unis, vec![2, 3]);
         let v = (LIT_LEVEL * 255.0 + 0.5) as u8;
         assert!(lit.extra.iter().all(|s| s.data.iter().all(|b| *b == v)));
-        // The strip on output 1 is dark while output 2 is lit.
-        assert!(f.slots[0].data[0..30].iter().all(|b| *b == 0));
+        // The strip on output 1 keeps showing the scene while output 2 is lit.
+        assert_eq!(&f.slots[0].data[0..6], &[255, 0, 0, 255, 0, 0]);
     }
 
     #[test]
