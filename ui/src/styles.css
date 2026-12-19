@@ -154,6 +154,14 @@ button.status-pill:hover:not(:disabled) { background: rgba(245, 197, 66, 0.14); 
 .tree-node { padding: 6px 8px; display: flex; align-items: center; gap: 6px; border-radius: var(--radius); cursor: pointer; }
 .tree-node:hover { background: var(--panel-2); }
 .tree-node.sel { background: #1c2333; }
+button.fold, button.fold-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; }
+button.fold-btn { margin-left: -4px; color: var(--muted); }
+.icon-svg.folded { transform: rotate(-90deg); }
+.fold-summary { margin-top: 4px; cursor: pointer; }
+.new-tag { color: var(--accent); font-weight: 600; }
+.found-added { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text-2); }
+.found-added:hover { background: var(--panel-2); }
+.found-warn { flex-basis: 100%; padding-left: 16px; }
 .tree-out { padding: 5px 8px 5px 22px; border-radius: var(--radius); cursor: pointer; }
 .tree-out:hover { background: var(--panel-2); }
 .tree-out.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
