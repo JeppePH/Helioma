@@ -13,6 +13,7 @@ import { GENERATORS, labelOf, PRESETS } from "./generators";
 import { LOOKS } from "./looks";
 import { SimStage } from "../sim/SimulateBar";
 import type { Simulation } from "../sim/useSimulation";
+import { SCENES_HELP } from "../pageHelp";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -145,7 +146,7 @@ export function CreateWorkspace(props: Props) {
           </div>
         </aside>
         <div className="center">
-          {stage(<MapCanvas project={savedProject} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />)}
+          {stage(<MapCanvas help={SCENES_HELP} project={savedProject} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />)}
         </div>
       </div>
     );
@@ -374,6 +375,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
         </div>
         {stage(
   <MapCanvas
+            help={SCENES_HELP}
             project={mapProject}
             selected={null}
             look="show"

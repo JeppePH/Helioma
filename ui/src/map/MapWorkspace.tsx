@@ -73,8 +73,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
     return t === "outputs" || t === "plan" ? t : "zones";
   });
   const showPlan = leftTab === "plan";
-  const [showHelp, setShowHelp] = useState(() => localStorage.getItem("showMapHelp") !== "0");
-  useEffect(() => localStorage.setItem("showMapHelp", showHelp ? "1" : "0"), [showHelp]);
   const [planVersion, setPlanVersion] = useState(() => Date.now());
   const planImg = useFloorplanImage(planVersion, !!draft.floorplan);
   const planSrc = usePlanSource(planImg, draft.floorplan);
@@ -433,11 +431,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
           <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
             <Icon name="redo" />
           </button>
-          {view === "map" && (
-            <button className="icon-btn" onClick={() => setFit((n) => n + 1)} title="Fit to view (F)">
-              <Icon name="fit" />
-            </button>
-          )}
           <button className="icon-btn" onClick={() => setDialog({ kind: "files" })} title="Export or import the layout as JSON or CSV">
             <Icon name="file" />
           </button>
@@ -447,9 +440,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             title={`Identify: light the selected fixtures white on the real LEDs (${identifyOnSelect ? "on" : "off"})`}
           >
             <Icon name="identify" />
-          </button>
-          <button className={`icon-btn ${showHelp ? "on" : ""}`} onClick={() => setShowHelp(!showHelp)} title="Help: how mapping works and the keys">
-            <Icon name="help" />
           </button>
         </div>
         {view === "patch" ? (
@@ -483,6 +473,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
               contentScene={contentScene}
               floorplan={planSrc && draft.floorplan ? { ...draft.floorplan, img: planSrc } : null}
+              help={{ title: "Mapping", storageKey: "showMapHelp", defaultOpen: true, content: <Help draft={draft} /> }}
               onMeasure={(a, b) => {
                 setMeasured({ a, b });
                 setTool("select");
@@ -513,7 +504,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
         )}
       </div>
 
-      {(selectedMany.length > 1 || selectedFixture || selectedNode || showHelp) && (
+      {(selectedMany.length > 1 || selectedFixture || selectedNode) && (
         <aside className="side right">
           {selectedMany.length > 1 ? (
             <MultiInspector fs={selectedMany} draft={draft} setDraft={setDraft} onSelect={selectFixtures} openDialog={setDialog} />
@@ -540,9 +531,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               onRenamed={found.reload}
               onError={onError}
             />
-          ) : (
-            showHelp && <Help draft={draft} onClose={() => setShowHelp(false)} />
-          )}
+          ) : null}
         </aside>
       )}
       {dialog?.kind === "rows" && <RowsDialog draft={draft} setDraft={setDraft} onDone={selectFixtures} onClose={() => setDialog(null)} />}
@@ -1278,19 +1267,11 @@ function fullWhiteAmps(p: Project, node: string): number {
   return (px * 3 * ma) / 1000;
 }
 
-function Help({ draft, onClose }: { draft: Project; onClose: () => void }) {
+function Help({ draft }: { draft: Project }) {
   const px = draft.fixtures.reduce((s, f) => s + f.pixel_count, 0);
   return (
-    <div className="section">
-      <div className="row">
-        <h3 className="grow" style={{ margin: 0 }}>
-          Mapping
-        </h3>
-        <button className="icon-btn" onClick={onClose} title="Hide the help (the ? button in the toolbar brings it back)">
-          <Icon name="close" />
-        </button>
-      </div>
-      <ol style={{ paddingLeft: 18, margin: "0 0 12px", lineHeight: 1.7 }}>
+    <div>
+      <ol>
         <li>
           <b>Floor plan</b> (left): put a drawing of the room under the map and measure a wall to give it its real scale.
         </li>

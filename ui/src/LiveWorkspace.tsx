@@ -7,6 +7,7 @@ import { SimStage } from "./sim/SimulateBar";
 import type { Simulation } from "./sim/useSimulation";
 import type { Health, LightState, Project, SavedScene, Scene, ScheduleStatus, SignalsView, ZoneLight } from "./types";
 import { Dot, EditableValue, NumberInput } from "./ui";
+import { LIVE_HELP } from "./pageHelp";
 
 interface Props {
   project: Project;
@@ -140,7 +141,7 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
       </aside>
       <div className="center">
         <SimStage sim={sim} project={project} light={light} signals={signals}>
-          <MapCanvas project={project} selected={null} look="show" floorplan={plan} contentScene={contentScene} />
+          <MapCanvas help={LIVE_HELP} project={project} selected={null} look="show" floorplan={plan} contentScene={contentScene} />
         </SimStage>
       </div>
     </div>
