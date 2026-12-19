@@ -55,9 +55,24 @@ export function CornerSelect({ value, onChange }: { value: Corner; onChange: (v:
   );
 }
 
-export function ColorOrderSelect({ value, onChange }: { value: ColorOrder; onChange: (v: ColorOrder) => void }) {
+/** Colour order picker. With `mixed` (several strips with different orders) it shows "(mixed)", so any pick,
+ *  including the order some strips already have, sets it on all of them. */
+export function ColorOrderSelect({
+  value,
+  mixed,
+  onChange,
+}: {
+  value: ColorOrder;
+  mixed?: boolean;
+  onChange: (v: ColorOrder) => void;
+}) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value as ColorOrder)}>
+    <select value={mixed ? "__mixed" : value} onChange={(e) => onChange(e.target.value as ColorOrder)}>
+      {mixed && (
+        <option value="__mixed" disabled>
+          (mixed)
+        </option>
+      )}
       {COLOR_ORDERS.map((o) => (
         <option key={o}>{o}</option>
       ))}
