@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { pixelPositions, type Pt } from "../geometry";
 import { useContent, usePreview, useShowContent } from "../preview";
 import { Icon } from "../icons";
@@ -74,6 +74,16 @@ interface Props {
   look?: "edit" | "show";
   /** Measure tool: two clicks give a distance (cm). */
   onMeasure?: (a: [number, number], b: [number, number]) => void;
+  /** What the ? button in the top-right corner shows: help for this page. */
+  help?: CanvasHelp;
+}
+
+export interface CanvasHelp {
+  title: string;
+  /** localStorage key that remembers whether the help is open. */
+  storageKey: string;
+  defaultOpen?: boolean;
+  content: ReactNode;
 }
 
 export interface LayerEdit {
@@ -122,6 +132,7 @@ export function MapCanvas({
   contentScene,
   onMeasure,
   look = "edit",
+  help,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -140,6 +151,19 @@ export function MapCanvas({
   // The canvas polls the lights itself, so a new frame redraws only the canvas, not the whole app.
   const preview = usePreview(true);
   const [showContent, setShowContent] = useShowContent();
+  // The Fit button in the corner; the page can also ask for a fit (F key, new floor plan).
+  const [fitLocal, setFitLocal] = useState(0);
+  const fitAsked = fitSignal + fitLocal;
+  const [helpOpen, setHelpOpen] = useState(() => {
+    if (!help) return false;
+    const v = localStorage.getItem(help.storageKey);
+    return v === null ? !!help.defaultOpen : v !== "0";
+  });
+  const toggleHelp = () => {
+    if (!help) return;
+    localStorage.setItem(help.storageKey, helpOpen ? "0" : "1");
+    setHelpOpen(!helpOpen);
+  };
   const content = useContent(contentScene, showContent && contentScene !== undefined);
   // The content image as a small canvas, scaled up over the stage when drawing.
   const contentCanvas = useMemo(() => {
@@ -193,13 +217,13 @@ export function MapCanvas({
   // Fit to content on first load (unless another tab already set the view) and when asked.
   useEffect(() => {
     if (size.w < 50) return;
-    if (!fitted.current && fitSignal === 0 && sharedView) {
+    if (!fitted.current && fitAsked === 0 && sharedView) {
       fitted.current = true;
       const v = sharedView;
       setView({ scale: v.scale, ox: size.w / 2 - v.cx * v.scale, oy: size.h / 2 - v.cy * v.scale });
       return;
     }
-    if (fitted.current && fitSignal === 0) return;
+    if (fitted.current && fitAsked === 0) return;
     fitted.current = true;
     let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
     for (const { px } of positions)
@@ -220,7 +244,7 @@ export function MapCanvas({
       oy: size.h / 2 + 20 - ((y0 + y1) / 2) * scale,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitSignal, size.w > 50]);
+  }, [fitAsked, size.w > 50]);
 
   // Cancel a half-drawn strip when the tool changes.
   useEffect(() => setDraft([]), [tool]);
@@ -1053,7 +1077,28 @@ export function MapCanvas({
         <button onClick={() => zoomBy(1.3)} title="Zoom in">
           +
         </button>
+        <button onClick={() => setFitLocal((n) => n + 1)} title="Fit to view (F in Mapping)">
+          <Icon name="fit" size={15} />
+        </button>
       </div>
+      {help && (
+        <button className={`canvas-help-btn ${helpOpen ? "on" : ""}`} onClick={toggleHelp} title={helpOpen ? "Hide the help" : "Help for this page"}>
+          <Icon name="help" size={17} />
+        </button>
+      )}
+      {help && helpOpen && (
+        <div className="canvas-help">
+          <div className="row" style={{ marginBottom: 6 }}>
+            <h3 className="grow" style={{ margin: 0 }}>
+              {help.title}
+            </h3>
+            <button className="icon-btn" onClick={toggleHelp} title="Hide the help (the ? button brings it back)">
+              <Icon name="close" />
+            </button>
+          </div>
+          {help.content}
+        </div>
+      )}
     </div>
   );
 }
