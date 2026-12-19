@@ -1,0 +1,1230 @@
+{
+  "version": 1,
+  "name": "Soak test: 5 fake nodes, 7,000 pixels",
+  "stage": {
+    "width": 1000.0,
+    "height": 600.0
+  },
+  "nodes": [
+    {
+      "id": "node1",
+      "name": "Fake node 1",
+      "ip": "127.0.0.2",
+      "universes_per_output": 4,
+      "first_universe": 0,
+      "sync": false,
+      "port": 6455,
+      "max_amps": 40.0
+    },
+    {
+      "id": "node2",
+      "name": "Fake node 2",
+      "ip": "127.0.0.3",
+      "universes_per_output": 4,
+      "first_universe": 0,
+      "sync": false,
+      "port": 6455,
+      "max_amps": 40.0
+    },
+    {
+      "id": "node3",
+      "name": "Fake node 3",
+      "ip": "127.0.0.4",
+      "universes_per_output": 4,
+      "first_universe": 0,
+      "sync": false,
+      "port": 6455,
+      "max_amps": 40.0
+    },
+    {
+      "id": "node4",
+      "name": "Fake node 4",
+      "ip": "127.0.0.5",
+      "universes_per_output": 4,
+      "first_universe": 0,
+      "sync": false,
+      "port": 6455,
+      "max_amps": 40.0
+    },
+    {
+      "id": "node5",
+      "name": "Fake node 5",
+      "ip": "127.0.0.6",
+      "universes_per_output": 4,
+      "first_universe": 0,
+      "sync": false,
+      "port": 6455,
+      "max_amps": 40.0
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "n1s1",
+      "name": "Strip 1.1",
+      "points": [
+        [
+          20.0,
+          10.0
+        ],
+        [
+          165.83333,
+          10.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 1,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n1s2",
+      "name": "Strip 1.2",
+      "points": [
+        [
+          20.0,
+          24.5
+        ],
+        [
+          165.83333,
+          24.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 1,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n1s3",
+      "name": "Strip 1.3",
+      "points": [
+        [
+          20.0,
+          39.0
+        ],
+        [
+          165.83333,
+          39.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 2,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n1s4",
+      "name": "Strip 1.4",
+      "points": [
+        [
+          20.0,
+          53.5
+        ],
+        [
+          165.83333,
+          53.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 2,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n1s5",
+      "name": "Strip 1.5",
+      "points": [
+        [
+          20.0,
+          68.0
+        ],
+        [
+          165.83333,
+          68.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 3,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n1s6",
+      "name": "Strip 1.6",
+      "points": [
+        [
+          20.0,
+          82.5
+        ],
+        [
+          165.83333,
+          82.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 3,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n1s7",
+      "name": "Strip 1.7",
+      "points": [
+        [
+          20.0,
+          97.0
+        ],
+        [
+          165.83333,
+          97.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 4,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n1s8",
+      "name": "Strip 1.8",
+      "points": [
+        [
+          20.0,
+          111.5
+        ],
+        [
+          165.83333,
+          111.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node1",
+        "output": 4,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s1",
+      "name": "Strip 2.1",
+      "points": [
+        [
+          20.0,
+          126.0
+        ],
+        [
+          165.83333,
+          126.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 1,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s2",
+      "name": "Strip 2.2",
+      "points": [
+        [
+          20.0,
+          140.5
+        ],
+        [
+          165.83333,
+          140.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 1,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s3",
+      "name": "Strip 2.3",
+      "points": [
+        [
+          20.0,
+          155.0
+        ],
+        [
+          165.83333,
+          155.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 2,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s4",
+      "name": "Strip 2.4",
+      "points": [
+        [
+          20.0,
+          169.5
+        ],
+        [
+          165.83333,
+          169.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 2,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s5",
+      "name": "Strip 2.5",
+      "points": [
+        [
+          20.0,
+          184.0
+        ],
+        [
+          165.83333,
+          184.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 3,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s6",
+      "name": "Strip 2.6",
+      "points": [
+        [
+          20.0,
+          198.5
+        ],
+        [
+          165.83333,
+          198.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 3,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s7",
+      "name": "Strip 2.7",
+      "points": [
+        [
+          20.0,
+          213.0
+        ],
+        [
+          165.83333,
+          213.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 4,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n2s8",
+      "name": "Strip 2.8",
+      "points": [
+        [
+          20.0,
+          227.5
+        ],
+        [
+          165.83333,
+          227.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node2",
+        "output": 4,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s1",
+      "name": "Strip 3.1",
+      "points": [
+        [
+          20.0,
+          242.0
+        ],
+        [
+          165.83333,
+          242.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 1,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s2",
+      "name": "Strip 3.2",
+      "points": [
+        [
+          20.0,
+          256.5
+        ],
+        [
+          165.83333,
+          256.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 1,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s3",
+      "name": "Strip 3.3",
+      "points": [
+        [
+          20.0,
+          271.0
+        ],
+        [
+          165.83333,
+          271.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 2,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s4",
+      "name": "Strip 3.4",
+      "points": [
+        [
+          20.0,
+          285.5
+        ],
+        [
+          165.83333,
+          285.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 2,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s5",
+      "name": "Strip 3.5",
+      "points": [
+        [
+          20.0,
+          300.0
+        ],
+        [
+          165.83333,
+          300.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 3,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s6",
+      "name": "Strip 3.6",
+      "points": [
+        [
+          20.0,
+          314.5
+        ],
+        [
+          165.83333,
+          314.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 3,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s7",
+      "name": "Strip 3.7",
+      "points": [
+        [
+          20.0,
+          329.0
+        ],
+        [
+          165.83333,
+          329.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 4,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n3s8",
+      "name": "Strip 3.8",
+      "points": [
+        [
+          20.0,
+          343.5
+        ],
+        [
+          165.83333,
+          343.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node3",
+        "output": 4,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s1",
+      "name": "Strip 4.1",
+      "points": [
+        [
+          20.0,
+          358.0
+        ],
+        [
+          165.83333,
+          358.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 1,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s2",
+      "name": "Strip 4.2",
+      "points": [
+        [
+          20.0,
+          372.5
+        ],
+        [
+          165.83333,
+          372.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 1,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s3",
+      "name": "Strip 4.3",
+      "points": [
+        [
+          20.0,
+          387.0
+        ],
+        [
+          165.83333,
+          387.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 2,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s4",
+      "name": "Strip 4.4",
+      "points": [
+        [
+          20.0,
+          401.5
+        ],
+        [
+          165.83333,
+          401.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 2,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s5",
+      "name": "Strip 4.5",
+      "points": [
+        [
+          20.0,
+          416.0
+        ],
+        [
+          165.83333,
+          416.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 3,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s6",
+      "name": "Strip 4.6",
+      "points": [
+        [
+          20.0,
+          430.5
+        ],
+        [
+          165.83333,
+          430.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 3,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s7",
+      "name": "Strip 4.7",
+      "points": [
+        [
+          20.0,
+          445.0
+        ],
+        [
+          165.83333,
+          445.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 4,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n4s8",
+      "name": "Strip 4.8",
+      "points": [
+        [
+          20.0,
+          459.5
+        ],
+        [
+          165.83333,
+          459.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node4",
+        "output": 4,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s1",
+      "name": "Strip 5.1",
+      "points": [
+        [
+          20.0,
+          474.0
+        ],
+        [
+          165.83333,
+          474.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 1,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s2",
+      "name": "Strip 5.2",
+      "points": [
+        [
+          20.0,
+          488.5
+        ],
+        [
+          165.83333,
+          488.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 1,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s3",
+      "name": "Strip 5.3",
+      "points": [
+        [
+          20.0,
+          503.0
+        ],
+        [
+          165.83333,
+          503.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 2,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s4",
+      "name": "Strip 5.4",
+      "points": [
+        [
+          20.0,
+          517.5
+        ],
+        [
+          165.83333,
+          517.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 2,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s5",
+      "name": "Strip 5.5",
+      "points": [
+        [
+          20.0,
+          532.0
+        ],
+        [
+          165.83333,
+          532.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 3,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s6",
+      "name": "Strip 5.6",
+      "points": [
+        [
+          20.0,
+          546.5
+        ],
+        [
+          165.83333,
+          546.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 3,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s7",
+      "name": "Strip 5.7",
+      "points": [
+        [
+          20.0,
+          561.0
+        ],
+        [
+          165.83333,
+          561.0
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 4,
+        "start_pixel": 0
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    },
+    {
+      "id": "n5s8",
+      "name": "Strip 5.8",
+      "points": [
+        [
+          20.0,
+          575.5
+        ],
+        [
+          165.83333,
+          575.5
+        ]
+      ],
+      "pixel_count": 175,
+      "patch": {
+        "node": "node5",
+        "output": 4,
+        "start_pixel": 175
+      },
+      "shape": {
+        "kind": "polyline"
+      },
+      "color_order": "RGB"
+    }
+  ],
+  "zones": [],
+  "fps": 40,
+  "scenes": [
+    {
+      "id": "busy",
+      "name": "Busy",
+      "layers": [
+        {
+          "id": "fire",
+          "name": "fire",
+          "enabled": true,
+          "generator": {
+            "kind": "noise",
+            "palette": [
+              {
+                "pos": 0.0,
+                "color": [
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "pos": 0.35,
+                "color": [
+                  0.5,
+                  0.02,
+                  0.0
+                ]
+              },
+              {
+                "pos": 0.65,
+                "color": [
+                  1.0,
+                  0.25,
+                  0.0
+                ]
+              },
+              {
+                "pos": 0.85,
+                "color": [
+                  1.0,
+                  0.6,
+                  0.05
+                ]
+              },
+              {
+                "pos": 1.0,
+                "color": [
+                  1.0,
+                  0.9,
+                  0.4
+                ]
+              }
+            ],
+            "style": "turbulent",
+            "scale": 5.0,
+            "detail": 4,
+            "roughness": 0.5,
+            "lacunarity": 2.0,
+            "evolve": 0.6,
+            "drift_angle": 270.0,
+            "drift_speed": 1.2,
+            "stretch": 0.6,
+            "contrast": 1.4,
+            "balance": 0.0,
+            "exponent": 1.0,
+            "sharpness": 0.0,
+            "fade": 0.58,
+            "fade_angle": 270.0,
+            "seed": 0,
+            "space": "stage"
+          },
+          "blend": "normal",
+          "opacity": 1.0
+        },
+        {
+          "id": "rainbow",
+          "name": "rainbow",
+          "enabled": true,
+          "generator": {
+            "kind": "gradient",
+            "stops": [
+              {
+                "pos": 0.0,
+                "color": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "pos": 0.16666667,
+                "color": [
+                  1.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "pos": 0.33333334,
+                "color": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "pos": 0.5,
+                "color": [
+                  0.0,
+                  1.0,
+                  1.0
+                ]
+              },
+              {
+                "pos": 0.6666667,
+                "color": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "pos": 0.8333333,
+                "color": [
+                  1.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "pos": 1.0,
+                "color": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              }
+            ],
+            "shape": "linear",
+            "angle": 0.0,
+            "center": [
+              0.5,
+              0.5
+            ],
+            "scale": 1.0,
+            "offset": 0.0,
+            "repeat": "clamp",
+            "speed": 0.05,
+            "space": "stage",
+            "hard": false
+          },
+          "blend": "screen",
+          "opacity": 0.4
+        },
+        {
+          "id": "sparkle",
+          "name": "sparkle",
+          "enabled": true,
+          "generator": {
+            "kind": "sparkle",
+            "color": [
+              1.0,
+              0.9,
+              0.7
+            ],
+            "background": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "density": 0.08,
+            "speed": 1.5,
+            "decay": 1.0
+          },
+          "blend": "add",
+          "opacity": 0.8
+        }
+      ]
+    },
+    {
+      "id": "calm",
+      "name": "Calm",
+      "layers": [
+        {
+          "id": "layer1",
+          "name": "Warm white",
+          "enabled": true,
+          "generator": {
+            "kind": "kelvin",
+            "kelvin": 2700.0
+          },
+          "blend": "normal",
+          "opacity": 1.0
+        }
+      ]
+    }
+  ],
+  "modes": [],
+  "override_minutes": 120,
+  "weather": false,
+  "sensors": [],
+  "bindings": [],
+  "power": {
+    "ma_per_channel": 20.0,
+    "dither": true
+  }
+}
