@@ -57,6 +57,12 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
   const sensors = project.sensors ?? [];
   const sceneOf = (id: string | null | undefined) => scenes.find((x) => x.id === id);
   const setSignal = (name: string, v: number) => sim.change((x) => ({ ...x, preset: null, signals: { ...x.signals, [name]: v } }));
+  const clearSignal = (name: string) =>
+    sim.change((x) => {
+      const rest = { ...x.signals };
+      delete rest[name];
+      return { ...x, signals: rest };
+    });
   const v = sim.view;
   const valueOf = (name: string, fallback: number) => s.signals[name] ?? v?.signals[name]?.value ?? signals?.signals[name]?.value ?? fallback;
   const shownScene = v?.scene ? sceneOf(v.scene) : null;
@@ -142,7 +148,7 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
             {WEATHER_SLIDERS.map(([name, min, max, step]) => (
               <label key={name} className="small">
                 <span className="muted">{signalLabel(name)}</span>
-                <Slider value={valueOf(name, min)} min={min} max={max} step={step} onChange={(x) => setSignal(name, x)} format={(x) => formatSignal(name, x)} />
+                <Slider value={valueOf(name, min)} min={min} max={max} step={step} onChange={(x) => setSignal(name, x)} onReset={() => clearSignal(name)} format={(x) => formatSignal(name, x)} />
               </label>
             ))}
             {sensors.map((sn) => {
@@ -152,7 +158,7 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
               return (
                 <label key={name} className="small">
                   <span className="muted">{sn.name}</span>
-                  <Slider value={valueOf(name, now)} min={0} max={max} step={max > 200 ? 1 : 0.5} onChange={(x) => setSignal(name, x)} format={(x) => formatSignal(name, x, sn.unit ?? "")} />
+                  <Slider value={valueOf(name, now)} min={0} max={max} step={max > 200 ? 1 : 0.5} onChange={(x) => setSignal(name, x)} onReset={() => clearSignal(name)} format={(x) => formatSignal(name, x, sn.unit ?? "")} />
                 </label>
               );
             })}

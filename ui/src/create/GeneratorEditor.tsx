@@ -9,7 +9,7 @@ import type {
   Stop,
 } from "../types";
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
-import { colorAt, PALETTES, stopsCss } from "./generators";
+import { colorAt, GENERATORS, PALETTES, stopsCss } from "./generators";
 import { compass, driftOnPlan, windFromForPlan } from "../signals";
 import { ParamRow, useLayerLinks } from "./SignalLink";
 
@@ -108,6 +108,13 @@ export function GeneratorEditor({
   const links = useLayerLinks();
   const followed = (param: string) => !!links?.follow.some((f) => f.param === param);
   const [more, setMore] = useState(false);
+  // The new-layer value of each setting, for double-click reset on the sliders.
+  const defaults = GENERATORS.find((d) => d.kind === g.kind)?.make() as Record<string, unknown> | undefined;
+  const dv = (key: string, i?: number): number | undefined => {
+    const x = defaults?.[key];
+    const n = i === undefined ? x : Array.isArray(x) ? x[i] : undefined;
+    return typeof n === "number" ? n : undefined;
+  };
   const set = (c: Partial<Generator>, key: string) =>
     onChange({ ...g, ...c } as Generator, key);
   const space = (v: Space, key = "space") => (
@@ -139,7 +146,7 @@ export function GeneratorEditor({
       return (
         <div className="grid2">
           <Row param="kelvin" label="Temperature">
-            <Slider
+            <Slider defaultValue={dv("kelvin")}
               value={g.kelvin}
               min={1800}
               max={6500}
@@ -190,7 +197,7 @@ export function GeneratorEditor({
             )}
             {g.space === "stage" && g.shape !== "radial" && (
               <Row param="angle" label={g.shape === "angular" ? "Start angle" : "Direction"}>
-                <Slider
+                <Slider defaultValue={dv("angle")}
                   value={g.angle}
                   min={0}
                   max={360}
@@ -203,7 +210,7 @@ export function GeneratorEditor({
             {g.space === "stage" && g.shape !== "linear" && (
               <>
                 <Row label="Centre X">
-                  <Slider
+                  <Slider defaultValue={dv("center", 0)}
                     value={g.center[0]}
                     min={0}
                     max={1}
@@ -212,7 +219,7 @@ export function GeneratorEditor({
                   />
                 </Row>
                 <Row label="Centre Y">
-                  <Slider
+                  <Slider defaultValue={dv("center", 1)}
                     value={g.center[1]}
                     min={0}
                     max={1}
@@ -223,7 +230,7 @@ export function GeneratorEditor({
               </>
             )}
             <Row param="scale" label="Repeats" hint="How many times the colours fit across">
-              <Slider
+              <Slider defaultValue={dv("scale")}
                 value={g.scale}
                 min={0.1}
                 max={10}
@@ -244,7 +251,7 @@ export function GeneratorEditor({
               />
             </Row>
             <Row param="offset" label="Shift">
-              <Slider
+              <Slider defaultValue={dv("offset")}
                 value={g.offset}
                 min={-1}
                 max={1}
@@ -258,7 +265,7 @@ export function GeneratorEditor({
               label="Speed"
               hint="Repeats per second; negative runs the other way"
             >
-              <Slider
+              <Slider defaultValue={dv("speed")}
                 value={g.speed}
                 min={-2}
                 max={2}
@@ -289,22 +296,20 @@ export function GeneratorEditor({
           </Group>
           <Group title="Noise">
             <Row param="scale" label="Size" hint="How many features fit across (frequency)">
-              <Slider
+              <Slider defaultValue={dv("scale")}
                 value={g.scale}
                 min={0.2}
                 max={30}
                 step={0.1}
                 onChange={(v) => set({ scale: v }, "scale")}
-                format={(v) =>
-                  v < 2 ? "huge" : v < 5 ? "large" : v < 12 ? "medium" : "fine"
-                }
+                format={(v) => v.toFixed(1)}
               />
             </Row>
             <Row param="contrast"
               label="Amplitude"
               hint="How far the noise swings: 0 is one flat colour"
             >
-              <Slider
+              <Slider defaultValue={dv("contrast")}
                 value={g.contrast}
                 min={0}
                 max={4}
@@ -317,7 +322,7 @@ export function GeneratorEditor({
               label="Offset"
               hint="Shifts every value toward the low or the high colours"
             >
-              <Slider
+              <Slider defaultValue={dv("balance")}
                 value={g.balance}
                 min={-1}
                 max={1}
@@ -334,7 +339,7 @@ export function GeneratorEditor({
           </Group>
           <Group title="Harmonics">
             <Row label="Harmonics" hint="Octaves: layers of finer noise">
-              <Slider
+              <Slider defaultValue={dv("detail")}
                 value={g.detail}
                 min={1}
                 max={8}
@@ -347,7 +352,7 @@ export function GeneratorEditor({
               label="Harmonic gain"
               hint="Persistence: how strong each finer layer is"
             >
-              <Slider
+              <Slider defaultValue={dv("roughness")}
                 value={g.roughness}
                 min={0}
                 max={1}
@@ -359,7 +364,7 @@ export function GeneratorEditor({
               label="Harmonic spread"
               hint="Lacunarity: size step between layers"
             >
-              <Slider
+              <Slider defaultValue={dv("lacunarity")}
                 value={g.lacunarity}
                 min={1.2}
                 max={4}
@@ -371,7 +376,7 @@ export function GeneratorEditor({
           </Group>
           <Group title="Motion">
             <Row param="evolve" label="Change" hint="How fast the pattern changes shape">
-              <Slider
+              <Slider defaultValue={dv("evolve")}
                 value={g.evolve}
                 min={0}
                 max={3}
@@ -381,7 +386,7 @@ export function GeneratorEditor({
               />
             </Row>
             <Row param="drift_speed" label="Drift">
-              <Slider
+              <Slider defaultValue={dv("drift_speed")}
                 value={g.drift_speed}
                 min={0}
                 max={3}
@@ -432,7 +437,7 @@ export function GeneratorEditor({
                   label="Sharpness"
                   hint="Soft gradients or crisp edges between low and high"
                 >
-                  <Slider
+                  <Slider defaultValue={dv("sharpness")}
                     value={g.sharpness}
                     min={0}
                     max={1}
@@ -444,7 +449,7 @@ export function GeneratorEditor({
                   label="Exponent"
                   hint="Above 1: sparse bright peaks; below 1: sparse dark gaps"
                 >
-                  <Slider
+                  <Slider defaultValue={dv("exponent")}
                     value={g.exponent}
                     min={0.2}
                     max={5}
@@ -470,7 +475,7 @@ export function GeneratorEditor({
                     label="Stretch"
                     hint="Above 1: wide features; below 1: tall features"
                   >
-                    <Slider
+                    <Slider defaultValue={dv("stretch")}
                       value={g.stretch}
                       min={0.2}
                       max={6}
@@ -509,7 +514,7 @@ export function GeneratorEditor({
                     label="Fade out"
                     hint="Darken toward one side, like flames fading upward"
                   >
-                    <Slider
+                    <Slider defaultValue={dv("fade")}
                       value={g.fade}
                       min={0}
                       max={1}
@@ -550,7 +555,7 @@ export function GeneratorEditor({
           </Group>
           <Group title="Segments">
             <Row param="count" label="Count">
-              <Slider
+              <Slider defaultValue={dv("count")}
                 value={g.count}
                 min={1}
                 max={20}
@@ -560,7 +565,7 @@ export function GeneratorEditor({
               />
             </Row>
             <Row param="width" label="Length">
-              <Slider
+              <Slider defaultValue={dv("width")}
                 value={g.width}
                 min={0.01}
                 max={1}
@@ -569,7 +574,7 @@ export function GeneratorEditor({
               />
             </Row>
             <Row param="softness" label="Tail" hint="0: hard block; 100%: fades out behind">
-              <Slider
+              <Slider defaultValue={dv("softness")}
                 value={g.softness}
                 min={0}
                 max={1}
@@ -580,7 +585,7 @@ export function GeneratorEditor({
           </Group>
           <Group title="Motion">
             <Row param="speed" label="Speed" hint="Laps per second">
-              <Slider
+              <Slider defaultValue={dv("speed")}
                 value={g.speed}
                 min={-2}
                 max={2}
@@ -610,31 +615,31 @@ export function GeneratorEditor({
             Set north on the floor plan (Mapping › Floor plan) so the sun side is right. Use Simulate a day to see it at any hour.
           </div>
           <Row param="sun_side" label="Sun side" hint="How much brighter and warmer the side facing the sun is">
-            <Slider value={g.sun_side} min={0} max={1} onChange={(v) => set({ sun_side: v }, "ss")} format={pct} />
+            <Slider defaultValue={dv("sun_side")} value={g.sun_side} min={0} max={1} onChange={(v) => set({ sun_side: v }, "ss")} format={pct} />
           </Row>
           <Row param="night" label="Night" hint="How bright the night sky stays (50%: moonlit blue)">
-            <Slider value={g.night} min={0} max={1} onChange={(v) => set({ night: v }, "n")} format={pct} />
+            <Slider defaultValue={dv("night")} value={g.night} min={0} max={1} onChange={(v) => set({ night: v }, "n")} format={pct} />
           </Row>
           <Row param="cloud_effect" label="Clouds" hint="How much clouds grey and soften the light">
-            <Slider value={g.cloud_effect} min={0} max={1} onChange={(v) => set({ cloud_effect: v }, "ce")} format={pct} />
+            <Slider defaultValue={dv("cloud_effect")} value={g.cloud_effect} min={0} max={1} onChange={(v) => set({ cloud_effect: v }, "ce")} format={pct} />
           </Row>
           <Row param="contrast" label="Contrast" hint="How different the sun side and the shade side are (100%: as the sky is)">
-            <Slider value={g.contrast ?? 1} min={0} max={2} onChange={(v) => set({ contrast: v }, "ct")} format={pct} />
+            <Slider defaultValue={dv("contrast")} value={g.contrast ?? 1} min={0} max={2} onChange={(v) => set({ contrast: v }, "ct")} format={pct} />
           </Row>
           <Row param="sun_width" label="Sun width" hint="How far the sun side reaches round the room: low is a narrow patch, high reaches all round">
-            <Slider value={g.sun_width ?? 0.5} min={0} max={1} onChange={(v) => set({ sun_width: v }, "sw")} format={pct} />
+            <Slider defaultValue={dv("sun_width")} value={g.sun_width ?? 0.5} min={0} max={1} onChange={(v) => set({ sun_width: v }, "sw")} format={pct} />
           </Row>
           <Row param="saturation" label="Colour" hint="Colour strength: 0% is grey, 100% as the sky is">
-            <Slider value={g.saturation ?? 1} min={0} max={2} onChange={(v) => set({ saturation: v }, "sat")} format={pct} />
+            <Slider defaultValue={dv("saturation")} value={g.saturation ?? 1} min={0} max={2} onChange={(v) => set({ saturation: v }, "sat")} format={pct} />
           </Row>
           <Row param="glow" label="Dawn and dusk glow" hint="Extra colour while the sun is near the horizon (100%: as the sky is)">
-            <Slider value={g.glow ?? 1} min={0} max={2} onChange={(v) => set({ glow: v }, "gl")} format={pct} />
+            <Slider defaultValue={dv("glow")} value={g.glow ?? 1} min={0} max={2} onChange={(v) => set({ glow: v }, "gl")} format={pct} />
           </Row>
           <Row param="warmth" label="Warmth" hint="Shift the whole sky warmer (+) or cooler (−)">
-            <Slider value={g.warmth ?? 0} min={-1} max={1} onChange={(v) => set({ warmth: v }, "wm")} format={signedPct} />
+            <Slider defaultValue={dv("warmth")} value={g.warmth ?? 0} min={-1} max={1} onChange={(v) => set({ warmth: v }, "wm")} format={signedPct} />
           </Row>
           <Row param="brightness" label="Brightness" hint="Overall brightness of this layer (100%: as the sky is)">
-            <Slider value={g.brightness ?? 1} min={0} max={2} onChange={(v) => set({ brightness: v }, "br")} format={pct} />
+            <Slider defaultValue={dv("brightness")} value={g.brightness ?? 1} min={0} max={2} onChange={(v) => set({ brightness: v }, "br")} format={pct} />
           </Row>
         </div>
       );
@@ -657,7 +662,7 @@ export function GeneratorEditor({
           </Group>
           <Group title="Flashes">
             <Row param="density" label="Density">
-              <Slider
+              <Slider defaultValue={dv("density")}
                 value={g.density}
                 min={0}
                 max={0.5}
@@ -666,7 +671,7 @@ export function GeneratorEditor({
               />
             </Row>
             <Row param="speed" label="Rate">
-              <Slider
+              <Slider defaultValue={dv("speed")}
                 value={g.speed}
                 min={0.05}
                 max={8}
@@ -676,7 +681,7 @@ export function GeneratorEditor({
               />
             </Row>
             <Row param="decay" label="Length" hint="How long each flash glows">
-              <Slider
+              <Slider defaultValue={dv("decay")}
                 value={g.decay}
                 min={0.05}
                 max={1}
