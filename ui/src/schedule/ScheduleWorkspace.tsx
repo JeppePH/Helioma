@@ -20,10 +20,13 @@ interface Props {
   signals: SignalsView | null;
   /** Open the day simulator on this mode (in Live, where the map is). */
   onSimulate: (mode: string) => void;
+  /** The picked space: Run this mode runs it there only. Null: the house. */
+  space?: string | null;
 }
 
 /** Modes: which scene shows when, through the day. */
-export function ScheduleWorkspace({ project, setProject, savedProject, light, schedule, onLight, dirty, signals, onSimulate }: Props) {
+export function ScheduleWorkspace({ project, setProject, savedProject, light, schedule, onLight, dirty, signals, onSimulate, space = null }: Props) {
+  const spaceName = (savedProject.spaces ?? []).find((s) => s.id === space)?.name ?? null;
   const names = signalNames(
     signals,
     (project.sensors ?? []).map((s) => s.id),
@@ -47,7 +50,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
       <aside className="side" style={{ width: 300 }}>
         <div className="section">
           <h3>Running now</h3>
-          <RunningCard light={light} schedule={schedule} project={savedProject} onLight={onLight} />
+          <RunningCard light={light} schedule={schedule} project={savedProject} onLight={onLight} spaceName={spaceName} />
         </div>
         <div className="section">
           <div className="row">
@@ -104,10 +107,10 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
                 <button
                   className="primary"
                   disabled={!savedHasSel || dirty}
-                  title={!savedHasSel || dirty ? "Saving…" : "Let this mode pick the scenes from now on"}
+                  title={!savedHasSel || dirty ? "Saving…" : spaceName ? `Let this mode pick the scenes in ${spaceName} from now on` : "Let this mode pick the scenes from now on"}
                   onClick={() => onLight({ mode: sel.id })}
                 >
-                  <Icon name="play" size={13} /> Run this mode
+                  <Icon name="play" size={13} /> {spaceName ? `Run in ${spaceName}` : "Run this mode"}
                 </button>
               )}
               <button
@@ -558,12 +561,26 @@ export function RunningCard({
   schedule,
   project,
   onLight,
+  spaceName = null,
 }: {
   light: LightState;
   schedule: ScheduleStatus | null;
   project: Project;
   onLight: (p: Partial<LightState> & { resume?: boolean }) => void;
+  /** Showing a space's light (shaped like the house's). */
+  spaceName?: string | null;
 }) {
+  if (spaceName && !light.scene_id && !light.mode) {
+    return (
+      <div className="status-card small" style={{ display: "grid", gap: 4 }}>
+        <div>
+          <b>{spaceName}</b>
+          {light.on ? ` · ${Math.round(light.brightness * 100)}%` : " · off"}
+        </div>
+        <div className="muted">Follows the house: shows the house's scene and mode. Pick a scene or run a mode to give it its own.</div>
+      </div>
+    );
+  }
   const mode = (project.modes ?? []).find((m) => m.id === light.mode);
   const sceneName = (id: string | null | undefined) => (project.scenes ?? []).find((s) => s.id === id)?.name ?? (id ? id : "a free look");
   const held = light.override_until !== null && light.mode !== null;
@@ -576,6 +593,7 @@ export function RunningCard({
   return (
     <div className="status-card small" style={{ display: "grid", gap: 4 }}>
       <div>
+        {spaceName && <span className="muted">{spaceName}: </span>}
         <b>{light.on ? sceneName(light.scene_id) : "Lights off"}</b>
         {light.on && ` · ${Math.round(light.brightness * 100)}%`}
       </div>

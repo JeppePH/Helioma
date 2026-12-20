@@ -3,6 +3,7 @@ import { addScene, modesUsing, removeScene, updateScene } from "../library";
 import { MapCanvas } from "../map/MapCanvas";
 import { usePlanUnderlay } from "../map/Plan";
 import { areaAround, stageArea } from "../transform";
+import { fixturesIn, spaceBounds, spaceById, spacesOf, zonesIn } from "../spaces";
 import type { Area, Blend, Generator, Layer, LightState, Project, Scene, SignalsView } from "../types";
 import { NumberInput, Slider } from "../ui";
 import { Icon } from "../icons";
@@ -30,6 +31,8 @@ interface Props {
   onLight: (patch: Partial<LightState>) => void;
   signals: SignalsView | null;
   sim: Simulation;
+  /** The picked space: the scene goes on its lights and is drawn in its box. Null: the house. */
+  space?: string | null;
 }
 
 /** The scene library: pick a scene to edit, make new ones, show one on the lights. */
@@ -157,7 +160,18 @@ export function CreateWorkspace(props: Props) {
           </div>
         </aside>
         <div className="center">
-          {stage(<MapCanvas help={SCENES_HELP} project={savedProject} selected={null} look="show" floorplan={plan} contentScene={props.lightsScene} />)}
+          {stage(
+            <MapCanvas
+              help={SCENES_HELP}
+              project={savedProject}
+              selected={null}
+              look="show"
+              floorplan={plan}
+              contentScene={props.lightsScene}
+              spaces={{ list: spacesOf(savedProject), current: props.space ?? null }}
+              fitBox={boxOf(savedProject, props.space)}
+            />,
+          )}
         </div>
       </div>
     );
@@ -182,8 +196,15 @@ export function CreateWorkspace(props: Props) {
       }
       signals={props.signals}
       stage={stage}
+      space={props.space ?? null}
     />
   );
+}
+
+/** The picked space's box for Fit, or null. */
+function boxOf(p: Project, space: string | null | undefined): [number, number, number, number] | null {
+  const sp = spaceById(p, space);
+  return sp ? spaceBounds(sp) : null;
 }
 
 interface EditorProps {
@@ -196,12 +217,27 @@ interface EditorProps {
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
   signals: SignalsView | null;
   stage: (canvas: ReactNode) => ReactNode;
+  /** The picked space: layer boxes are in its own coordinates (its top-left corner is 0, 0). */
+  space: string | null;
 }
 
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage }: EditorProps) {
+function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage, space }: EditorProps) {
+  // In a space, the scene is drawn inside its box: layer boxes are kept relative to the box's
+  // corner, and "whole stage" means the whole space.
+  const sp = spaceById(mapProject, space);
+  const [ox, oy] = sp ? [sp.x, sp.y] : [0, 0];
+  const areaProject: Project = sp
+    ? {
+        ...project,
+        stage: { width: sp.w, height: sp.h },
+        fixtures: fixturesIn(project, sp.id).map((f) => ({ ...f, points: f.points.map(([x, y]) => [x - ox, y - oy] as [number, number]) })),
+        zones: zonesIn(project, sp.id),
+      }
+    : project;
+  const north = sp?.north ?? project.north;
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Shown top-down like an image editor: last layer on top.
@@ -339,9 +375,14 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                       <Slider defaultValue={1} value={l.opacity} onChange={(v) => update(l.id, { opacity: v }, `op-${l.id}`)} format={(v) => `${Math.round(v * 100)}%`} />
                     </ParamRow>
                   </div>
-                  <AreaEditor layer={l} project={project} onChange={(a, key) => update(l.id, { area: a }, key ? `${key}-${l.id}` : undefined)} />
-                  <ZoneTargets layer={l} project={project} onChange={(zones) => update(l.id, { zones: zones.length ? zones : undefined })} />
-                  <GeneratorEditor g={l.generator} north={project.north} onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)} />
+                  <AreaEditor
+                    layer={l}
+                    project={areaProject}
+                    inSpace={!!sp}
+                    onChange={(a, key) => update(l.id, { area: a }, key ? `${key}-${l.id}` : undefined)}
+                  />
+                  <ZoneTargets layer={l} project={areaProject} onChange={(zones) => update(l.id, { zones: zones.length ? zones : undefined })} />
+                  <GeneratorEditor g={l.generator} north={north} onChange={(g, key) => setGen(l.id, g, `${key}-${l.id}`)} />
                   </LayerLinksProvider>
                   {orphanFollows(l).map((f) => (
                     <div key={f.param} className="small muted row" style={{ marginTop: 6 }}>
@@ -392,11 +433,17 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             look="show"
             floorplan={plan}
             contentScene={lightsScene}
+            spaces={{ list: spacesOf(mapProject), current: space }}
+            fitBox={sp ? spaceBounds(sp) : null}
             layerEdit={{
-              layers: scene.layers.filter((l) => l.enabled),
+              layers: scene.layers
+                .filter((l) => l.enabled)
+                .map((l) =>
+                  !sp ? l : { ...l, area: l.area ? { ...l.area, x: l.area.x + ox, y: l.area.y + oy } : { x: ox + sp.w / 2, y: oy + sp.h / 2, w: sp.w, h: sp.h, rotation: 0 } },
+                ),
               selected: open,
               onSelect: setOpen,
-              onArea: (id, area, key) => update(id, { area }, key),
+              onArea: (id, area, key) => update(id, { area: { ...area, x: area.x - ox, y: area.y - oy } }, key),
             }}
           />,
         )}
@@ -432,7 +479,17 @@ function ZoneTargets({ layer, project, onChange }: { layer: Layer; project: Proj
   );
 }
 
-function AreaEditor({ layer, project, onChange }: { layer: Layer; project: Project; onChange: (a: Area | undefined, key?: string) => void }) {
+function AreaEditor({
+  layer,
+  project,
+  inSpace,
+  onChange,
+}: {
+  layer: Layer;
+  project: Project;
+  inSpace?: boolean;
+  onChange: (a: Area | undefined, key?: string) => void;
+}) {
   const a = layer.area;
   const [fitTo, setFitTo] = useState("");
   const fit = (ids: string[]) => {
@@ -450,8 +507,8 @@ function AreaEditor({ layer, project, onChange }: { layer: Layer; project: Proje
     <div style={{ marginBottom: 8 }}>
       <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
         <span className="small muted">Covers</span>
-        <button className={`small ${a ? "ghost" : "primary"}`} onClick={() => onChange(undefined)} title="The content fills the whole stage">
-          Whole stage
+        <button className={`small ${a ? "ghost" : "primary"}`} onClick={() => onChange(undefined)} title={`The content fills the whole ${inSpace ? "space" : "stage"}`}>
+          {inSpace ? "Whole space" : "Whole stage"}
         </button>
         <button className="ghost small" onClick={() => fit(project.fixtures.map((f) => f.id))} title="Fit the content around all fixtures">
           All fixtures
