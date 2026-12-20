@@ -46,9 +46,104 @@ pub struct Sim {
     pub request: SimRequest,
     pub at: NaiveDateTime,
     pub until: Instant,
-    /// The simulated scene and its output gain; the frame loop sends this while it is set.
-    pub scene: Option<Arc<Scene>>,
+    /// What the simulated moment looks like; the frame loop sends this while it is set.
+    pub lights: Option<Arc<SimLights>>,
+}
+
+/// The simulated scenes and gains: the house's, and each space's (in the project's order).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimLights {
+    pub house: Arc<Scene>,
     pub gain: f32,
+    /// Per space: its own scene (None: the house's) and its gain.
+    pub spaces: Vec<(Option<Arc<Scene>>, f32)>,
+    /// Boxes (`x, y, w, h`) of the spaces with their own scene, for the map.
+    pub boxes: Vec<([f32; 4], Arc<Scene>)>,
+}
+
+impl SimLights {
+    /// Colour of a pixel in space `si`, gain included (see `OutputFrame::pixel_places`).
+    pub fn sample(
+        &self,
+        si: usize,
+        g: &crate::render::PixelCtx,
+        l: &crate::render::PixelCtx,
+        t: f32,
+    ) -> crate::render::Rgb {
+        let (c, k) = match self.spaces.get(si) {
+            Some((Some(own), k)) => (own.sample(l, t), *k),
+            Some((None, k)) => (self.house.sample(g, t), *k),
+            None => (self.house.sample(g, t), self.gain),
+        };
+        [c[0] * k, c[1] * k, c[2] * k]
+    }
+}
+
+/// The lights at a simulated moment: the house as `evaluate` gives it, and each space with a
+/// scene or mode of its own evaluated the same way. Returns the house's explanation, with the
+/// spaces' in `SimView::spaces`.
+pub fn sim_lights<Tz: TimeZone>(
+    project: &Project,
+    light: &LightState,
+    real: &Signals,
+    req: &SimRequest,
+    local: NaiveDateTime,
+    tz: &Tz,
+) -> (SimView, SimLights) {
+    let (mut view, sim_light) = evaluate(project, light, real, req, local, tz);
+    let house = Arc::new(crate::app::shown_scene_at(
+        &sim_light,
+        project,
+        &view.signals,
+        view.unix,
+    ));
+    let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
+    let mut spaces = Vec::with_capacity(project.spaces.len());
+    let mut boxes = Vec::new();
+    for sp in &project.spaces {
+        let sl = light.space(&sp.id);
+        let own_level = crate::state::brightness_curve(sl.brightness);
+        if !sl.own() {
+            spaces.push((None, gain * own_level));
+            continue;
+        }
+        // The space's own mode (the request's mode is the house's).
+        let sreq = SimRequest {
+            at: String::new(),
+            mode: None,
+            signals: req.signals.clone(),
+        };
+        let (mut sview, s_light) = evaluate(project, &sl.as_light(light), real, &sreq, local, tz);
+        let mut as_house = light.clone();
+        as_house.spaces.insert(
+            sp.id.clone(),
+            crate::state::SpaceLight {
+                scene_id: s_light.scene_id.clone(),
+                ..sl.clone()
+            },
+        );
+        match crate::app::space_scene_at(&as_house, project, sp, &sview.signals, sview.unix) {
+            Some(scene) => {
+                let scene = Arc::new(scene);
+                boxes.push(([sp.x, sp.y, sp.w, sp.h], scene.clone()));
+                let k = crate::state::brightness_curve(s_light.brightness) * view.bound_brightness;
+                spaces.push((Some(scene), k));
+            }
+            None => spaces.push((None, gain * own_level)),
+        }
+        sview.signals = Signals::default();
+        sview.sun = None;
+        view.spaces.insert(sp.id.clone(), sview);
+    }
+    (
+        view,
+        SimLights {
+            house,
+            gain,
+            spaces,
+            boxes,
+        },
+    )
 }
 
 /// The simulated moment, and why it looks the way it does.
@@ -83,6 +178,10 @@ pub struct SimView {
     pub off_now: bool,
     /// Seconds until the simulation ends by itself.
     pub expires_in: u64,
+    /// Spaces with a scene or mode of their own, by space id (their signals and sun are the
+    /// house's).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub spaces: BTreeMap<String, SimView>,
 }
 
 /// Parse "2026-06-21T18:30", "2026-06-21T18:30:15" or the same with a space.
@@ -338,7 +437,8 @@ pub fn glance<Tz: TimeZone>(
 ) -> Glance {
     let frame = OutputFrame::new(project);
     // A few pixels per zone, spread over its strips; strips without a zone form one more row.
-    let mut groups: Vec<(Option<String>, String, Vec<crate::render::PixelCtx>)> = project
+    type Place = (usize, crate::render::PixelCtx, crate::render::PixelCtx);
+    let mut groups: Vec<(Option<String>, String, Vec<Place>)> = project
         .zones
         .iter()
         .map(|z| (Some(z.id.clone()), z.name.clone(), Vec::new()))
@@ -351,9 +451,9 @@ pub fn glance<Tz: TimeZone>(
             .position(|z| crate::render::zone_hash(&z.id) == zone)
             .unwrap_or(project.zones.len())
     };
-    let mut all: Vec<Vec<crate::render::PixelCtx>> = vec![Vec::new(); groups.len()];
-    for p in frame.pixel_ctxs() {
-        all[index_of(p.zone)].push(*p);
+    let mut all: Vec<Vec<Place>> = vec![Vec::new(); groups.len()];
+    for (si, g, l) in frame.pixel_places() {
+        all[index_of(g.zone)].push((si, *g, *l));
     }
     for (g, pixels) in groups.iter_mut().zip(all) {
         let step = (pixels.len() / GLANCE_SAMPLES).max(1);
@@ -374,19 +474,17 @@ pub fn glance<Tz: TimeZone>(
     let mut colors: Vec<String> = vec![String::new(); groups.len()];
     for minute in (0..1440).step_by(GLANCE_STEP_MIN as usize) {
         let local = midnight + chrono::Duration::minutes(minute as i64);
-        let (view, sim_light) = evaluate(project, light, real, &sim_req, local, tz);
-        let scene = crate::app::shown_scene_at(&sim_light, project, &view.signals, view.unix);
-        let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
+        let (_, lights) = sim_lights(project, light, real, &sim_req, local, tz);
         for (g, out) in groups.iter().zip(colors.iter_mut()) {
             let mut sum = [0.0f32; 3];
-            for p in &g.2 {
-                let c = scene.sample(p, 0.0);
+            for (si, gp, lp) in &g.2 {
+                let c = lights.sample(*si, gp, lp, 0.0);
                 for k in 0..3 {
                     sum[k] += c[k].clamp(0.0, 1.0);
                 }
             }
             let n = g.2.len() as f32;
-            let [r, gr, b] = sum.map(|v| crate::render::to_u8(v / n * gain));
+            let [r, gr, b] = sum.map(|v| crate::render::to_u8(v / n));
             out.push_str(&format!("{r:02x}{gr:02x}{b:02x}"));
         }
     }
@@ -402,7 +500,7 @@ pub fn glance<Tz: TimeZone>(
 }
 
 /// Evaluate the running simulation (if any) in the project's time zone.
-pub fn view_now(shared: &Shared) -> Option<(SimView, LightState)> {
+pub fn view_now(shared: &Shared) -> Option<(SimView, SimLights)> {
     let (req, at, until) = {
         let g = shared.sim.lock().unwrap();
         let s = g.as_ref()?;
@@ -411,12 +509,12 @@ pub fn view_now(shared: &Shared) -> Option<(SimView, LightState)> {
     let project = shared.project.borrow().clone();
     let light = shared.light.borrow().clone();
     let real = shared.signals.borrow().clone();
-    let (mut view, sim_light) = match crate::schedule::site_tz(&project) {
-        Some(tz) => evaluate(&project, &light, &real, &req, at, &tz),
-        None => evaluate(&project, &light, &real, &req, at, &chrono::Local),
+    let (mut view, lights) = match crate::schedule::site_tz(&project) {
+        Some(tz) => sim_lights(&project, &light, &real, &req, at, &tz),
+        None => sim_lights(&project, &light, &real, &req, at, &chrono::Local),
     };
     view.expires_in = until.saturating_duration_since(Instant::now()).as_secs();
-    Some((view, sim_light))
+    Some((view, lights))
 }
 
 /// Start or change the simulation. Every call also restarts the expiry clock.
@@ -431,8 +529,7 @@ pub fn set(shared: &Shared, request: SimRequest) -> Result<SimView, String> {
         request,
         at,
         until: Instant::now() + EXPIRES_AFTER,
-        scene: None,
-        gain: 0.0,
+        lights: None,
     });
     let view = refresh(shared);
     shared.sim_on.store(true, Ordering::Relaxed);
@@ -441,30 +538,20 @@ pub fn set(shared: &Shared, request: SimRequest) -> Result<SimView, String> {
 
 /// Work out the simulated scene and gain for the frame loop. Returns the explanation.
 fn refresh(shared: &Shared) -> Option<SimView> {
-    let (view, sim_light) = view_now(shared)?;
-    let project = shared.project.borrow().clone();
-    let scene = Arc::new(crate::app::shown_scene_at(
-        &sim_light,
-        &project,
-        &view.signals,
-        view.unix,
-    ));
-    let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
+    let (view, lights) = view_now(shared)?;
     if let Some(s) = shared.sim.lock().unwrap().as_mut() {
-        s.scene = Some(scene);
-        s.gain = gain;
+        s.lights = Some(Arc::new(lights));
     }
     Some(view)
 }
 
-/// The simulated scene and gain while a simulation runs (read by the frame loop each frame).
-pub fn on_lights(shared: &Shared) -> Option<(Arc<Scene>, f32)> {
+/// The simulated lights while a simulation runs (read by the frame loop each frame).
+pub fn on_lights(shared: &Shared) -> Option<Arc<SimLights>> {
     if !shared.sim_on.load(Ordering::Relaxed) {
         return None;
     }
     let g = shared.sim.lock().unwrap();
-    let s = g.as_ref()?;
-    Some((s.scene.clone()?, s.gain))
+    g.as_ref()?.lights.clone()
 }
 
 pub fn stop(shared: &Shared) {
@@ -474,16 +561,30 @@ pub fn stop(shared: &Shared) {
 
 /// The scene the map should draw under the LEDs: the simulated one while simulating.
 pub fn content_scene(shared: &Shared) -> Arc<Scene> {
-    if let Some(scene) = shared
+    if let Some(l) = shared
         .sim
         .lock()
         .unwrap()
         .as_ref()
-        .and_then(|s| s.scene.clone())
+        .and_then(|s| s.lights.clone())
     {
-        return scene;
+        return l.house.clone();
     }
     shared.shown.lock().unwrap().clone()
+}
+
+/// The spaces the map should draw with scenes of their own: boxes (`x, y, w, h`) and scenes.
+pub fn content_spaces(shared: &Shared) -> Vec<([f32; 4], Arc<Scene>)> {
+    if let Some(l) = shared
+        .sim
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|s| s.lights.clone())
+    {
+        return l.boxes.clone();
+    }
+    shared.shown_spaces.lock().unwrap().clone()
 }
 
 /// Keeps the simulated scene up to date (project, light or signal changes) and ends a

@@ -19,6 +19,11 @@ pub struct Project {
     /// Zones: named groups of fixtures (each fixture in at most one). Layers can target zones.
     #[serde(default)]
     pub zones: Vec<Zone>,
+    /// Spaces: buildings or floors, each a box on the stage. A strip belongs to the space whose
+    /// box holds its centre. Each space can show its own scene and mode (see `LightState`).
+    /// Empty: the whole stage is one space.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spaces: Vec<Space>,
     #[serde(default = "default_fps")]
     pub fps: u32,
     /// The scene library.
@@ -190,6 +195,26 @@ impl Project {
                 errors.push(format!("zone id '{}' is empty or used twice", z.id));
             }
         }
+        let mut sids = std::collections::HashSet::new();
+        for sp in &self.spaces {
+            if sp.id.is_empty() || !sids.insert(sp.id.as_str()) {
+                errors.push(format!("space id '{}' is empty or used twice", sp.id));
+            }
+            if ![sp.x, sp.y, sp.w, sp.h].iter().all(|v| v.is_finite()) || sp.w <= 0.0 || sp.h <= 0.0
+            {
+                errors.push(format!("space {}: its box needs a size", sp.name));
+            }
+        }
+        for z in &self.zones {
+            if let Some(sp) = &z.space {
+                if !sids.contains(sp.as_str()) {
+                    errors.push(format!(
+                        "zone {}: space '{sp}' is not in the project",
+                        z.name
+                    ));
+                }
+            }
+        }
         let mut fids = std::collections::HashSet::new();
         for f in &self.fixtures {
             if let Some(z) = &f.zone {
@@ -337,6 +362,37 @@ impl Project {
         self.scenes.iter().find(|s| s.id == id)
     }
 
+    /// Index in `spaces` of the space a fixture belongs to: the first whose box holds the
+    /// fixture's centre (the middle of its pixels' bounding box). None: in no space.
+    pub fn space_of(&self, f: &Fixture) -> Option<usize> {
+        if self.spaces.is_empty() {
+            return None;
+        }
+        let pts = f.pixel_positions();
+        let pts = if pts.is_empty() {
+            f.points.clone()
+        } else {
+            pts
+        };
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in &pts {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if pts.is_empty() {
+            return None;
+        }
+        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        self.spaces.iter().position(|s| s.contains(c))
+    }
+
+    /// Which way north is in a space: its own setting, else the project's.
+    pub fn north_of(&self, space: Option<&Space>) -> f32 {
+        space.and_then(|s| s.north).unwrap_or(self.north)
+    }
+
     pub fn empty() -> Self {
         Self {
             version: PROJECT_VERSION,
@@ -348,6 +404,7 @@ impl Project {
             nodes: vec![],
             fixtures: vec![],
             zones: vec![],
+            spaces: vec![],
             fps: default_fps(),
             scenes: vec![],
             modes: vec![],
@@ -372,6 +429,34 @@ pub struct Zone {
     /// Colour on the map, as `#rrggbb`.
     #[serde(default = "zone_color")]
     pub color: String,
+    /// The space the zone was made in (id in `Project::spaces`). Lists only; the lights go by
+    /// where each strip is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+}
+
+/// A building or floor: a named box on the stage, in centimetres (top-left corner and size).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Space {
+    pub id: String,
+    pub name: String,
+    /// Colour on the map, as `#rrggbb`.
+    #[serde(default = "zone_color")]
+    pub color: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Which way north is in this space, degrees clockwise from "up". None: the project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub north: Option<f32>,
+}
+
+impl Space {
+    /// Is the stage point `p` (cm) inside the box?
+    pub fn contains(&self, p: [f32; 2]) -> bool {
+        p[0] >= self.x && p[0] <= self.x + self.w && p[1] >= self.y && p[1] <= self.y + self.h
+    }
 }
 
 fn zone_color() -> String {
@@ -683,6 +768,45 @@ mod tests {
         assert_eq!(p[0], [0.0, 0.0]);
         assert_eq!(p[1], [10.0, 0.0]);
         assert_eq!(p[2], [10.0, 10.0]);
+    }
+
+    #[test]
+    fn a_strip_belongs_to_the_space_that_holds_its_centre() {
+        let space = |id: &str, x: f32| Space {
+            id: id.into(),
+            name: id.into(),
+            color: "#fff".into(),
+            x,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+            north: Some(90.0),
+        };
+        let mut p = Project::empty();
+        let strip = |a: f32, b: f32| Fixture {
+            points: vec![[a, 50.0], [b, 50.0]],
+            pixel_count: 10,
+            ..Default::default()
+        };
+        // Without spaces, nothing is in one.
+        assert_eq!(p.space_of(&strip(10.0, 90.0)), None);
+        p.spaces = vec![space("ground", 0.0), space("first", 200.0)];
+        assert_eq!(p.space_of(&strip(10.0, 90.0)), Some(0));
+        // Hanging over the edge: the centre decides.
+        assert_eq!(p.space_of(&strip(180.0, 260.0)), Some(1));
+        assert_eq!(p.space_of(&strip(120.0, 160.0)), None);
+        assert_eq!(p.north_of(p.spaces.first()), 90.0);
+        assert_eq!(p.north_of(None), 0.0);
+        // A zone in a missing space and a space without a size are errors.
+        p.zones = vec![Zone {
+            id: "z".into(),
+            name: "z".into(),
+            color: "#fff".into(),
+            space: Some("attic".into()),
+        }];
+        p.spaces[1].w = 0.0;
+        let errors = p.validate().unwrap_err();
+        assert_eq!(errors.len(), 2, "{errors:?}");
     }
 
     fn fixture(shape: Shape, count: u32) -> Fixture {

@@ -6,7 +6,7 @@ use crate::health::{FrameStats, Health, NetworkHealth, NodeHealth, WindowSummary
 use crate::model::Project;
 use crate::net;
 use crate::output::OutputFrame;
-use crate::render::Scene;
+use crate::render::{Look, PixelCtx, Rgb, Scene};
 use crate::schedule::{active_slot, sun_today, ScheduleStatus};
 use crate::state::{self, LightState, Settings};
 use helioma_artnet as artnet;
@@ -95,6 +95,9 @@ pub struct Shared {
     /// The scene the frame loop renders right now, with signal links applied. The map's content
     /// image is drawn from this, so the canvas and the strips always show the same.
     pub shown: Mutex<Arc<Scene>>,
+    /// Spaces showing scenes of their own: each box (`x, y, w, h`, cm) and its scene, for the
+    /// map's content image.
+    pub shown_spaces: Mutex<Vec<([f32; 4], Arc<Scene>)>>,
     /// Signals as the lights see them (eased; see [`crate::signals::Glide`]).
     pub smooth: Mutex<crate::signals::Signals>,
     pub schedule: Mutex<crate::schedule::ScheduleStatus>,
@@ -190,6 +193,7 @@ impl Shared {
             health: Mutex::new(None),
             preview: Mutex::new(Preview::default()),
             shown: Mutex::new(Arc::new(Scene::default())),
+            shown_spaces: Mutex::new(Vec::new()),
             smooth: Mutex::new(Default::default()),
             schedule: Mutex::new(Default::default()),
             signals: watch::Sender::new(Default::default()),
@@ -627,7 +631,32 @@ pub async fn run_output(shared: Arc<Shared>) {
         &glide.smooth,
     ));
     *shared.shown.lock().unwrap() = shown.clone();
+    let mut house_look = Look::stage(shown.clone());
     shared.smooth.lock().unwrap().clone_from(&glide.smooth);
+    // Spaces with scenes of their own (in the project's order), each one's level, and the
+    // house's on/off as 0..1 (it turns off spaces with their own scene too).
+    let mut space_shows: Vec<(String, Option<SpaceShow>)> = Vec::new();
+    step_spaces(
+        &mut space_shows,
+        &light_rx.borrow(),
+        &project,
+        &glide.smooth,
+        &house_look,
+        0.0,
+        Instant::now(),
+    );
+    publish_spaces(&shared, &project, &space_shows);
+    let mut space_levels: std::collections::HashMap<String, LevelRamp> = project
+        .spaces
+        .iter()
+        .map(|sp| {
+            let l = light_rx.borrow().space(&sp.id).level();
+            (sp.id.clone(), LevelRamp::new(l, Instant::now()))
+        })
+        .collect();
+    let mut power = LevelRamp::new(if light_rx.borrow().on { 1.0 } else { 0.0 }, Instant::now());
+    // Per space (and one more for strips in none): [gain following the house, own gain].
+    let mut space_gains: Vec<[f32; 2]> = vec![[1.0; 2]; project.spaces.len() + 1];
     // Brightness factor from bindings, eased so sensor jumps don't flicker.
     let mut bound_gain = 1.0f32;
     let mut fading: Option<SceneFade> = None;
@@ -655,7 +684,7 @@ pub async fn run_output(shared: Arc<Shared>) {
     let start = Instant::now();
     // 0: real time on the lights, 1: the day simulator; in between while blending.
     let mut sim_mix = 0.0f32;
-    let mut sim_last: Option<(Arc<Scene>, f32)> = None;
+    let mut sim_last: Option<Arc<crate::sim::SimLights>> = None;
 
     loop {
         ticker.tick().await;
@@ -698,11 +727,31 @@ pub async fn run_output(shared: Arc<Shared>) {
                 let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
                 let prev = std::mem::replace(&mut shown, Arc::new(next));
                 *shared.shown.lock().unwrap() = shown.clone();
+                house_look = Look::stage(shown.clone());
                 if other_scene {
-                    fading = (light.fade > 0.0)
-                        .then(|| SceneFade::start(fading.take(), prev, light.fade, now));
+                    fading = (light.fade > 0.0).then(|| {
+                        SceneFade::start(fading.take(), Look::stage(prev), light.fade, now)
+                    });
                 }
             }
+            step_spaces(
+                &mut space_shows,
+                &light,
+                &next_project,
+                &glide.smooth,
+                &house_look,
+                start.elapsed().as_secs_f32(),
+                now,
+            );
+            publish_spaces(&shared, &next_project, &space_shows);
+            for sp in &next_project.spaces {
+                let l = light.space(&sp.id);
+                space_levels
+                    .entry(sp.id.clone())
+                    .or_insert_with(|| LevelRamp::new(l.level(), now))
+                    .set(l.level(), l.fade, now);
+            }
+            power.set(if light.on { 1.0 } else { 0.0 }, light.fade, now);
             shown_id.clone_from(&light.scene_id);
             level.set(light.level(), light.fade, now);
             for z in &next_project.zones {
@@ -725,6 +774,7 @@ pub async fn run_output(shared: Arc<Shared>) {
                 }
             }
             log_warnings(&frame);
+            space_gains = vec![[1.0; 2]; project.spaces.len() + 1];
             id_mask_stale = true;
             if period_of(&project) != period {
                 period = period_of(&project);
@@ -758,6 +808,15 @@ pub async fn run_output(shared: Arc<Shared>) {
         );
         bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);
         let gain = state::brightness_curve(level.at(now)) * fade * bound_gain;
+        let own_base = power.at(now) * fade * bound_gain;
+        for (i, g) in space_gains.iter_mut().enumerate() {
+            let own = project
+                .spaces
+                .get(i)
+                .and_then(|sp| space_levels.get(&sp.id))
+                .map_or(1.0, |r| state::brightness_curve(r.at(now)));
+            *g = [gain * own, own_base * own];
+        }
         for i in 0..frame.zone_ids.len() {
             let g = zone_levels
                 .get(frame.zone_ids[i].as_str())
@@ -775,40 +834,50 @@ pub async fn run_output(shared: Arc<Shared>) {
         } else {
             (sim_mix - step).max(0.0)
         };
-        if let Some((scene, g)) = &sim {
-            sim_last = Some((scene.clone(), *g));
+        if let Some(lights) = &sim {
+            sim_last = Some(lights.clone());
         } else if sim_mix == 0.0 {
             sim_last = None;
         }
-        match (&sim_last, &fading) {
-            (Some((sim_scene, sim_gain)), _) if sim_mix >= 1.0 => {
-                fading = None;
-                frame.render(sim_scene, t, *sim_gain, identify_now);
-            }
-            (Some((sim_scene, sim_gain)), f) => {
-                let k = crate::fade::ease(sim_mix);
-                let real = f.as_ref().filter(|f| !f.done(now));
-                let (shown_ref, sg) = (&shown, *sim_gain);
+        if fading.as_ref().is_some_and(|f| f.done(now)) || sim_mix >= 1.0 {
+            fading = None;
+        }
+        let drawn = Drawn {
+            house: &house_look,
+            house_fade: fading.as_ref(),
+            shows: &space_shows,
+            gains: &space_gains,
+            now,
+        };
+        match &sim_last {
+            Some(lights) if sim_mix >= 1.0 => {
                 frame.render_with(
-                    |p, t| {
-                        let a = match real {
-                            Some(f) => f.sampler(shown_ref, now)(p, t),
-                            None => shown_ref.sample(p, t),
-                        };
-                        let b = sim_scene.sample(p, t);
-                        std::array::from_fn(|i| a[i] * gain * (1.0 - k) + b[i] * sg * k)
+                    |si, g, l, t| lights.sample(si, g, l, t),
+                    t,
+                    1.0,
+                    identify_now,
+                );
+            }
+            Some(lights) => {
+                let k = crate::fade::ease(sim_mix);
+                frame.render_with(
+                    |si, g, l, t| {
+                        let a = drawn.sample(si, g, l, t);
+                        let b = lights.sample(si, g, l, t);
+                        std::array::from_fn(|i| a[i] * (1.0 - k) + b[i] * k)
                     },
                     t,
                     1.0,
                     identify_now,
                 );
             }
-            (None, Some(f)) if !f.done(now) => {
-                frame.render_with(f.sampler(&shown, now), t, gain, identify_now);
-            }
-            (None, _) => {
-                fading = None;
-                frame.render(&shown, t, gain, identify_now);
+            None => {
+                frame.render_with(
+                    |si, g, l, t| drawn.sample(si, g, l, t),
+                    t,
+                    1.0,
+                    identify_now,
+                );
             }
         }
         frame_no = frame_no.wrapping_add(1);
@@ -831,6 +900,123 @@ pub async fn run_output(shared: Arc<Shared>) {
             errors_total += w.errors;
             publish_health(&shared, &project, &frame, w, late_total, errors_total);
         }
+    }
+}
+
+/// A space drawn with a scene of its own, or fading back to the house's.
+struct SpaceShow {
+    /// Its own look (drawn in its box), or the house's while fading back to it.
+    look: Look,
+    scene_id: Option<String>,
+    fading: Option<SceneFade>,
+}
+
+/// Bring each space's look up to date with the light state: a space that gets a scene of its
+/// own fades into it from what it showed, one that goes back to the house fades back.
+fn step_spaces(
+    shows: &mut Vec<(String, Option<SpaceShow>)>,
+    light: &LightState,
+    project: &Project,
+    signals: &crate::signals::Signals,
+    house: &Look,
+    t: f32,
+    now: Instant,
+) {
+    let unix = chrono::Utc::now().timestamp();
+    let mut old: std::collections::HashMap<String, Option<SpaceShow>> = shows.drain(..).collect();
+    for sp in &project.spaces {
+        let prev = old.remove(&sp.id).flatten();
+        let sl = light.space(&sp.id);
+        let next = space_scene_at(light, project, sp, signals, unix);
+        let show = match (next, prev) {
+            // Its own scene, changed or not.
+            (Some(mut scene), Some(mut sh)) if sh.look.local => {
+                crate::render::keep_motion(&mut scene, &sh.look.scene);
+                if scene != *sh.look.scene {
+                    crate::render::carry_motion(&mut scene, &sh.look.scene, t);
+                    let prev = std::mem::replace(&mut sh.look, Look::space(Arc::new(scene)));
+                    if sl.scene_id != sh.scene_id {
+                        sh.fading = (sl.fade > 0.0)
+                            .then(|| SceneFade::start(sh.fading.take(), prev, sl.fade, now));
+                    }
+                }
+                sh.scene_id = sl.scene_id.clone();
+                Some(sh)
+            }
+            // A scene of its own, coming from the house's.
+            (Some(mut scene), prev) => {
+                crate::render::carry_motion(&mut scene, &house.scene, t);
+                let running = prev.and_then(|p| p.fading);
+                Some(SpaceShow {
+                    look: Look::space(Arc::new(scene)),
+                    scene_id: sl.scene_id.clone(),
+                    fading: (sl.fade > 0.0)
+                        .then(|| SceneFade::start(running, house.clone(), sl.fade, now)),
+                })
+            }
+            // Back to the house's scene.
+            (None, Some(mut sh)) => {
+                let prev = std::mem::replace(&mut sh.look, house.clone());
+                if prev.local {
+                    sh.fading = (sl.fade > 0.0)
+                        .then(|| SceneFade::start(sh.fading.take(), prev, sl.fade, now));
+                }
+                sh.scene_id = None;
+                sh.fading
+                    .as_ref()
+                    .is_some_and(|f| !f.done(now))
+                    .then_some(sh)
+            }
+            (None, None) => None,
+        };
+        shows.push((sp.id.clone(), show));
+    }
+}
+
+/// Tell the map which spaces show scenes of their own.
+fn publish_spaces(shared: &Shared, project: &Project, shows: &[(String, Option<SpaceShow>)]) {
+    let own = project
+        .spaces
+        .iter()
+        .zip(shows)
+        .filter_map(|(sp, (_, sh))| {
+            let sh = sh.as_ref().filter(|sh| sh.look.local)?;
+            Some(([sp.x, sp.y, sp.w, sp.h], sh.look.scene.clone()))
+        })
+        .collect();
+    *shared.shown_spaces.lock().unwrap() = own;
+}
+
+/// What the frame loop draws this frame: the house's look (with its fade) and the spaces'.
+struct Drawn<'a> {
+    house: &'a Look,
+    house_fade: Option<&'a SceneFade>,
+    shows: &'a [(String, Option<SpaceShow>)],
+    gains: &'a [[f32; 2]],
+    now: Instant,
+}
+
+impl Drawn<'_> {
+    /// Colour of a pixel in space `si` (see `OutputFrame::pixel_places`), gains included.
+    fn sample(&self, si: usize, g: &PixelCtx, l: &PixelCtx, t: f32) -> Rgb {
+        let gains = self.gains.get(si).copied().unwrap_or([1.0; 2]);
+        let (c, k) = match self.shows.get(si).and_then(|s| s.1.as_ref()) {
+            Some(sh) => {
+                let c = match &sh.fading {
+                    Some(f) if !f.done(self.now) => f.sampler(&sh.look, self.now)(g, l, t),
+                    _ => sh.look.sample(g, l, t),
+                };
+                (c, if sh.look.local { gains[1] } else { gains[0] })
+            }
+            None => {
+                let c = match self.house_fade {
+                    Some(f) => f.sampler(self.house, self.now)(g, l, t),
+                    None => self.house.sample(g, l, t),
+                };
+                (c, gains[0])
+            }
+        };
+        [c[0] * k, c[1] * k, c[2] * k]
     }
 }
 
@@ -962,28 +1148,62 @@ pub fn shown_scene_at(
     now: i64,
 ) -> Scene {
     let base = light.resolve(project);
-    let bound = crate::signals::bound_scene(
+    look_scene(
         base,
         light.scene_id.as_deref(),
-        &project.bindings,
+        project,
         signals,
         now,
-    );
+        project.north,
+    )
+}
+
+/// A space's own scene at Unix time `now`, with signal links applied and the space's north.
+/// None: the space follows the house (or its scene is missing).
+pub fn space_scene_at(
+    light: &LightState,
+    project: &Project,
+    space: &crate::model::Space,
+    signals: &crate::signals::Signals,
+    now: i64,
+) -> Option<Scene> {
+    let id = light.spaces.get(&space.id)?.scene_id.as_deref()?;
+    let base = &project.scene(id)?.scene;
+    Some(look_scene(
+        base,
+        Some(id),
+        project,
+        signals,
+        now,
+        project.north_of(Some(space)),
+    ))
+}
+
+/// `base` as the lights show it: signal links applied, Sky and Noise turned to `north`.
+fn look_scene(
+    base: &Scene,
+    scene_id: Option<&str>,
+    project: &Project,
+    signals: &crate::signals::Signals,
+    now: i64,
+    north: f32,
+) -> Scene {
+    let bound = crate::signals::bound_scene(base, scene_id, &project.bindings, signals, now);
     let scene = bound.as_ref().unwrap_or(base);
     let mut out = crate::signals::followed_scene(scene, signals, now)
         .or(bound)
         .unwrap_or_else(|| base.clone());
-    live_sky(&mut out, project, signals, now);
+    live_sky(&mut out, north, signals, now);
     for l in &mut out.layers {
         if let crate::generators::Generator::Noise(n) = &mut l.generator {
-            n.north = project.north;
+            n.north = north;
         }
     }
     out
 }
 
 /// Sky layers follow the real sun, clouds and the plan's north.
-pub fn live_sky(scene: &mut Scene, project: &Project, signals: &crate::signals::Signals, now: i64) {
+pub fn live_sky(scene: &mut Scene, north: f32, signals: &crate::signals::Signals, now: i64) {
     use crate::generators::Generator;
     if !scene
         .layers
@@ -1000,17 +1220,18 @@ pub fn live_sky(scene: &mut Scene, project: &Project, signals: &crate::signals::
     );
     for l in &mut scene.layers {
         if let Generator::Sky(s) = &mut l.generator {
-            s.live(e, a, c, project.north);
+            s.live(e, a, c, north);
         }
     }
 }
 
 /// Scheduler: once a second (and whenever the state or project changes), end an expired manual
-/// hold and, when a mode runs, show the scene of its current slot.
+/// hold and, when a mode runs, show the scene of its current slot. Spaces with modes of their
+/// own run the same way.
 pub async fn run_scheduler(shared: Arc<Shared>) {
     let mut light_rx = shared.light.subscribe();
     let mut project_rx = shared.project.subscribe();
-    let mut applied: Option<(String, usize, chrono::NaiveDateTime)> = None;
+    let mut applied = Applied::default();
     loop {
         let tz = crate::schedule::site_tz(&shared.project.borrow());
         match tz {
@@ -1027,94 +1248,110 @@ pub async fn run_scheduler(shared: Arc<Shared>) {
     }
 }
 
-/// One scheduler step at local time `now`. `applied` remembers the slot last applied, so a slot's
-/// brightness is set once when it starts and can then be changed by hand.
+/// The slot each mode applied last (mode id, slot, start), for the house (key None) and each
+/// space with a mode of its own (key: space id). A slot's brightness is set once when it starts
+/// and can then be changed by hand.
+pub type Applied =
+    std::collections::BTreeMap<Option<String>, (String, usize, chrono::NaiveDateTime)>;
+
+/// What a mode wants to change on its light when a slot starts.
+struct SlotChange {
+    scene: String,
+    fade: f32,
+    brightness: Option<f32>,
+}
+
+/// One scheduler step at local time `now`.
 pub fn schedule_tick<Tz: chrono::TimeZone>(
     shared: &Shared,
     now: chrono::DateTime<Tz>,
-    applied: &mut Option<(String, usize, chrono::NaiveDateTime)>,
+    applied: &mut Applied,
 ) {
     let project = shared.project.borrow().clone();
     let light = shared.light.borrow().clone();
     let tz = now.timezone();
     let local = now.naive_local();
+    let signals = shared.signals.borrow().clone();
     let mut st = ScheduleStatus {
         now: local.format("%Y-%m-%d %H:%M:%S").to_string(),
-        mode: light.mode.clone(),
-        override_until: light.override_until,
         sun: project.site.map(|s| sun_today(s, local.date(), &tz)),
         ..Default::default()
     };
     let mut changed = false;
-    if let Some(until) = light.override_until {
-        if now.timestamp() >= until {
-            shared.light.send_modify(|l| l.override_until = None);
-            st.override_until = None;
-            *applied = None;
-            changed = true;
-        }
+    // The house.
+    let mut house_applied = applied.remove(&None);
+    let change = mode_step(
+        &project,
+        &light,
+        &signals,
+        &now,
+        &mut house_applied,
+        &mut st,
+    );
+    if let Some(a) = house_applied {
+        applied.insert(None, a);
     }
-    let mode = light
-        .mode
-        .as_deref()
-        .and_then(|id| project.modes.iter().find(|m| m.id == id));
-    match (light.mode.as_deref(), mode) {
-        (None, _) => *applied = None,
-        (Some(id), None) => st.problem = Some(format!("mode '{id}' is not in the project")),
-        (Some(_), Some(mode)) => {
-            let needs_site = mode
-                .slots
-                .iter()
-                .any(|s| matches!(s.start, crate::schedule::Start::Sun { .. }));
-            if needs_site && project.site.is_none() {
-                st.problem = Some("set the location to use sun times".into());
+    if light.override_until.is_some() && st.override_until.is_none() {
+        shared.light.send_modify(|l| l.override_until = None);
+        changed = true;
+    }
+    if let Some(c) = change {
+        shared.light.send_modify(|l| {
+            l.scene_id = Some(c.scene.clone());
+            l.fade = c.fade;
+            if let Some(b) = c.brightness {
+                l.brightness = b;
             }
-            match active_slot(mode, project.site, local, &tz) {
-                None => {
-                    st.problem
-                        .get_or_insert_with(|| format!("mode {} has no slots", mode.name));
+        });
+        changed = true;
+    }
+    // Spaces with modes of their own.
+    applied.retain(|k, _| {
+        k.as_ref().is_none_or(|id| {
+            light
+                .spaces
+                .get(id)
+                .is_some_and(|s| s.mode.is_some() && project.spaces.iter().any(|p| &p.id == id))
+        })
+    });
+    for sp in &project.spaces {
+        let sl = light.space(&sp.id);
+        if sl.mode.is_none() {
+            continue;
+        }
+        let as_light = sl.as_light(&light);
+        let key = Some(sp.id.clone());
+        let mut sp_applied = applied.remove(&key);
+        let mut sst = ScheduleStatus::default();
+        let change = mode_step(
+            &project,
+            &as_light,
+            &signals,
+            &now,
+            &mut sp_applied,
+            &mut sst,
+        );
+        if let Some(a) = sp_applied {
+            applied.insert(key, a);
+        }
+        let expired = sl.override_until.is_some() && sst.override_until.is_none();
+        if expired || change.is_some() {
+            shared.light.send_modify(|l| {
+                let s = l.spaces.entry(sp.id.clone()).or_default();
+                if expired {
+                    s.override_until = None;
                 }
-                Some(a) => {
-                    let slot = &mode.slots[a.slot];
-                    let (scene_now, instead) =
-                        slot.scene_now(&shared.signals.borrow(), now.timestamp());
-                    let scene_now = if project.scene(scene_now).is_some() {
-                        scene_now.to_string()
-                    } else {
-                        slot.scene.clone()
-                    };
-                    st.slot = Some(a.slot);
-                    st.scene = Some(scene_now.clone());
-                    st.instead = instead;
-                    st.since = Some(a.since.format("%Y-%m-%d %H:%M").to_string());
-                    st.next_slot = a.next.map(|(i, _)| i);
-                    st.next_at = a.next.map(|(_, t)| t.format("%Y-%m-%d %H:%M").to_string());
-                    let held = st.override_until.is_some();
-                    let key = (mode.id.clone(), a.slot, a.since);
-                    let new_slot = applied.as_ref() != Some(&key);
-                    let wrong_scene = light.scene_id.as_deref() != Some(scene_now.as_str());
-                    if !held && (new_slot || wrong_scene) && project.scene(&scene_now).is_some() {
-                        shared.light.send_modify(|l| {
-                            l.scene_id = Some(scene_now.clone());
-                            l.fade = slot.fade.clamp(0.0, 600.0);
-                            if new_slot {
-                                if let Some(b) = slot.brightness {
-                                    l.brightness = b.clamp(0.0, 1.0);
-                                }
-                            }
-                        });
-                        tracing::info!(
-                            "mode {}: slot {} shows scene {}",
-                            mode.name,
-                            a.slot + 1,
-                            slot.scene
-                        );
-                        *applied = Some(key);
-                        changed = true;
+                if let Some(c) = &change {
+                    s.scene_id = Some(c.scene.clone());
+                    s.fade = c.fade;
+                    if let Some(b) = c.brightness {
+                        s.brightness = b;
                     }
                 }
-            }
+            });
+            changed = true;
         }
+        st.spaces.insert(sp.id.clone(), sst);
     }
     if changed {
         if let Err(e) = shared.save_light() {
@@ -1122,6 +1359,86 @@ pub fn schedule_tick<Tz: chrono::TimeZone>(
         }
     }
     *shared.schedule.lock().unwrap() = st;
+}
+
+/// Run one light's mode at `now`: fill in `st` (mode, slot, hold) and say what to change when a
+/// new slot starts or the shown scene is not the slot's. `applied` is this light's last slot.
+fn mode_step<Tz: chrono::TimeZone>(
+    project: &Project,
+    light: &LightState,
+    signals: &crate::signals::Signals,
+    now: &chrono::DateTime<Tz>,
+    applied: &mut Option<(String, usize, chrono::NaiveDateTime)>,
+    st: &mut ScheduleStatus,
+) -> Option<SlotChange> {
+    let tz = now.timezone();
+    let local = now.naive_local();
+    st.mode = light.mode.clone();
+    st.override_until = light
+        .override_until
+        .filter(|until| now.timestamp() < *until);
+    if light.override_until.is_some() && st.override_until.is_none() {
+        *applied = None;
+    }
+    let mode = light
+        .mode
+        .as_deref()
+        .and_then(|id| project.modes.iter().find(|m| m.id == id));
+    let (Some(_), Some(mode)) = (light.mode.as_deref(), mode) else {
+        if let Some(id) = light.mode.as_deref() {
+            st.problem = Some(format!("mode '{id}' is not in the project"));
+        } else {
+            *applied = None;
+        }
+        return None;
+    };
+    let needs_site = mode
+        .slots
+        .iter()
+        .any(|s| matches!(s.start, crate::schedule::Start::Sun { .. }));
+    if needs_site && project.site.is_none() {
+        st.problem = Some("set the location to use sun times".into());
+    }
+    let Some(a) = active_slot(mode, project.site, local, &tz) else {
+        st.problem
+            .get_or_insert_with(|| format!("mode {} has no slots", mode.name));
+        return None;
+    };
+    let slot = &mode.slots[a.slot];
+    let (scene_now, instead) = slot.scene_now(signals, now.timestamp());
+    let scene_now = if project.scene(scene_now).is_some() {
+        scene_now.to_string()
+    } else {
+        slot.scene.clone()
+    };
+    st.slot = Some(a.slot);
+    st.scene = Some(scene_now.clone());
+    st.instead = instead;
+    st.since = Some(a.since.format("%Y-%m-%d %H:%M").to_string());
+    st.next_slot = a.next.map(|(i, _)| i);
+    st.next_at = a.next.map(|(_, t)| t.format("%Y-%m-%d %H:%M").to_string());
+    let held = st.override_until.is_some();
+    let key = (mode.id.clone(), a.slot, a.since);
+    let new_slot = applied.as_ref() != Some(&key);
+    let wrong_scene = light.scene_id.as_deref() != Some(scene_now.as_str());
+    if held || !(new_slot || wrong_scene) || project.scene(&scene_now).is_none() {
+        return None;
+    }
+    tracing::info!(
+        "mode {}: slot {} shows scene {}",
+        mode.name,
+        a.slot + 1,
+        slot.scene
+    );
+    *applied = Some(key);
+    Some(SlotChange {
+        scene: scene_now,
+        fade: slot.fade.clamp(0.0, 600.0),
+        brightness: new_slot
+            .then_some(slot.brightness)
+            .flatten()
+            .map(|b| b.clamp(0.0, 1.0)),
+    })
 }
 
 pub async fn run_discovery(shared: Arc<Shared>) {

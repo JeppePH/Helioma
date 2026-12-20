@@ -209,6 +209,9 @@ pub struct ScheduleStatus {
     pub instead: bool,
     /// Why the mode cannot run (no slots, sun slots without a location).
     pub problem: Option<String>,
+    /// Spaces with modes of their own, by space id (without `now` and `sun`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub spaces: std::collections::BTreeMap<String, ScheduleStatus>,
 }
 
 #[cfg(test)]

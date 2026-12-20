@@ -145,6 +145,26 @@ pub fn fit_light(mut light: LightState, project: &Project) -> LightState {
         light.override_until = None;
     }
     light
+        .spaces
+        .retain(|id, _| project.spaces.iter().any(|s| &s.id == id));
+    for sp in light.spaces.values_mut() {
+        if sp
+            .scene_id
+            .as_deref()
+            .is_some_and(|id| project.scene(id).is_none())
+        {
+            sp.scene_id = None;
+        }
+        if sp
+            .mode
+            .as_deref()
+            .is_some_and(|m| !project.modes.iter().any(|x| x.id == m))
+        {
+            sp.mode = None;
+            sp.override_until = None;
+        }
+    }
+    light
 }
 
 /// A short fingerprint of the session's content (project and floor plan), to tell whether it

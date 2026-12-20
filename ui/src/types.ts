@@ -52,6 +52,22 @@ export interface Zone {
   name: string;
   /** Map colour, #rrggbb. */
   color: string;
+  /** The space the zone was made in (lists only). */
+  space?: string;
+}
+
+/** A building or floor: a named box on the stage (cm, top-left corner and size). */
+export interface ProjectSpace {
+  id: string;
+  name: string;
+  /** Map colour, #rrggbb. */
+  color: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Which way north is here, degrees clockwise from up. Absent: the project's. */
+  north?: number;
 }
 
 export interface Project {
@@ -62,6 +78,8 @@ export interface Project {
   nodes: Node[];
   fixtures: Fixture[];
   zones?: Zone[];
+  /** Buildings or floors. A strip belongs to the space whose box holds its centre. */
+  spaces?: ProjectSpace[];
   scenes?: SavedScene[];
   modes?: Mode[];
   site?: Site;
@@ -154,6 +172,8 @@ export interface ScheduleStatus {
   sun: Record<SunEvent, string | null> | null;
   instead: boolean;
   problem: string | null;
+  /** Spaces with modes of their own, by space id. */
+  spaces?: Record<string, ScheduleStatus>;
 }
 
 /** Day simulator request: a local time at the site, and signal values to pretend. */
@@ -184,6 +204,8 @@ export interface SimView {
   held_now: boolean;
   off_now: boolean;
   expires_in: number;
+  /** Spaces with a scene or mode of their own, by space id. */
+  spaces?: Record<string, SimView>;
 }
 
 export interface SimBand {
@@ -394,6 +416,28 @@ export interface LightState {
   default_fade: number;
   /** Each zone's own on/off and brightness, on top of the whole house's. A zone not listed is on at full. */
   zones?: Record<string, ZoneLight>;
+  /** Each space's own light. A space not listed follows the house at full. */
+  spaces?: Record<string, SpaceLight>;
+}
+
+/** A space's light. Without its own scene it shows the house's, dimmed by the house brightness
+ * and its own; with one, the scene is drawn inside its box and only its own brightness counts. */
+export interface SpaceLight {
+  on: boolean;
+  brightness: number;
+  scene_id?: string | null;
+  mode?: string | null;
+  override_until?: number | null;
+  fade: number;
+}
+
+/** A change to one space (PUT /api/state `spaces`). scene_id null: follow the house again. */
+export interface SpacePatch {
+  on?: boolean;
+  brightness?: number;
+  scene_id?: string | null;
+  mode?: string | null;
+  resume?: boolean;
 }
 
 export interface ZoneLight {

@@ -661,13 +661,14 @@ fn default_cols() -> u32 {
 /// renders (signal links applied), so the canvas never differs from the strips.
 async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
     let scene = crate::sim::content_scene(&s);
+    let own = crate::sim::content_spaces(&s);
     let stage = {
         let p = s.project.borrow();
         (p.stage.width, p.stage.height)
     };
     let t = s.started.elapsed().as_secs_f32();
     let body = tokio::task::spawn_blocking(move || {
-        crate::render::content_image(&scene, stage, req.cols, t)
+        crate::render::content_image_spaces(&scene, &own, stage, req.cols, t)
     })
     .await
     .unwrap_or_default();

@@ -33,6 +33,101 @@ pub struct LightState {
     /// A zone not listed is on at full.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub zones: BTreeMap<String, ZoneLight>,
+    /// Each space's own light (id in the project's spaces). A space not listed follows the
+    /// whole house at full.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub spaces: BTreeMap<String, SpaceLight>,
+}
+
+/// One space's light. Without its own scene the space shows the whole house's scene (drawn
+/// across all spaces as one canvas), dimmed by the house brightness and then its own. With its
+/// own scene (picked by hand or by its own mode) the scene is drawn inside the space's box and
+/// only its own brightness counts; the house's on/off still turns it off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpaceLight {
+    pub on: bool,
+    /// Perceived brightness, 0..1.
+    pub brightness: f32,
+    /// The space's own saved scene. None: it follows the house.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_id: Option<String>,
+    /// The space's own mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// A manual scene change holds the space's mode off until this time (Unix seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub override_until: Option<i64>,
+    /// Fade time of the space's last change, in seconds.
+    pub fade: f32,
+}
+
+impl Default for SpaceLight {
+    fn default() -> Self {
+        Self {
+            on: true,
+            brightness: 1.0,
+            scene_id: None,
+            mode: None,
+            override_until: None,
+            fade: 1.0,
+        }
+    }
+}
+
+impl SpaceLight {
+    /// Perceived level, 0..1: the brightness, or 0 when off.
+    pub fn level(&self) -> f32 {
+        if self.on {
+            self.brightness.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Shows a scene of its own instead of following the house.
+    pub fn own(&self) -> bool {
+        self.scene_id.is_some() || self.mode.is_some()
+    }
+
+    /// Nothing set: the same as not being listed.
+    fn is_default(&self) -> bool {
+        self.on && self.brightness >= 1.0 && !self.own() && self.override_until.is_none()
+    }
+
+    /// The space as a light state of its own (for the scheduler and the day simulator, which
+    /// work on a `LightState`).
+    pub fn as_light(&self, house: &LightState) -> LightState {
+        LightState {
+            on: self.on,
+            brightness: self.brightness,
+            scene: crate::render::Scene::default(),
+            scene_id: self.scene_id.clone(),
+            mode: self.mode.clone(),
+            override_until: self.override_until,
+            fade: self.fade,
+            default_fade: house.default_fade,
+            zones: BTreeMap::new(),
+            spaces: BTreeMap::new(),
+        }
+    }
+}
+
+/// A change to one space: only the fields that are set change.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SpacePatch {
+    pub on: Option<bool>,
+    pub brightness: Option<f32>,
+    /// Present and null: follow the house again (and drop the space's mode). A scene id: show
+    /// it in this space.
+    #[serde(default, with = "double_option")]
+    pub scene_id: Option<Option<String>>,
+    /// Present and null: no mode of its own.
+    #[serde(default, with = "double_option")]
+    pub mode: Option<Option<String>>,
+    /// Give control back to the space's mode now.
+    #[serde(default)]
+    pub resume: bool,
 }
 
 /// One zone's own on/off and brightness.
@@ -83,6 +178,7 @@ impl Default for LightState {
             fade: 1.0,
             default_fade: 1.0,
             zones: BTreeMap::new(),
+            spaces: BTreeMap::new(),
         }
     }
 }
@@ -121,6 +217,14 @@ impl LightState {
         self.zones.get(id).copied().unwrap_or_default()
     }
 
+    /// A space's own light (follows the house at full when not set, with the house's last fade).
+    pub fn space(&self, id: &str) -> SpaceLight {
+        self.spaces.get(id).cloned().unwrap_or(SpaceLight {
+            fade: self.fade,
+            ..SpaceLight::default()
+        })
+    }
+
     pub fn gain(&self) -> f32 {
         if self.on {
             brightness_curve(self.brightness)
@@ -152,6 +256,9 @@ pub struct LightStatePatch {
     /// Zones to change, by zone id.
     #[serde(default)]
     pub zones: BTreeMap<String, ZonePatch>,
+    /// Spaces to change, by space id.
+    #[serde(default)]
+    pub spaces: BTreeMap<String, SpacePatch>,
 }
 
 pub(crate) mod double_option {
@@ -183,6 +290,21 @@ impl LightStatePatch {
                 return Err(format!("zone '{id}' is not in the project"));
             }
         }
+        for (id, sp) in &self.spaces {
+            if !project.spaces.iter().any(|s| &s.id == id) {
+                return Err(format!("space '{id}' is not in the project"));
+            }
+            if let Some(Some(sc)) = &sp.scene_id {
+                if project.scene(sc).is_none() {
+                    return Err(format!("scene '{sc}' is not in the library"));
+                }
+            }
+            if let Some(Some(m)) = &sp.mode {
+                if !project.modes.iter().any(|x| &x.id == m) {
+                    return Err(format!("mode '{m}' is not in the project"));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -196,13 +318,53 @@ impl LightStatePatch {
             || self.brightness.is_some()
             || self.scene.is_some()
             || self.scene_id.is_some()
-            || !self.zones.is_empty();
+            || !self.zones.is_empty()
+            || !self.spaces.is_empty();
+        let fade = self
+            .fade
+            .filter(|f| f.is_finite())
+            .unwrap_or(s.default_fade)
+            .clamp(0.0, MAX_FADE);
         if visible {
-            s.fade = self
-                .fade
-                .filter(|f| f.is_finite())
-                .unwrap_or(s.default_fade)
-                .clamp(0.0, MAX_FADE);
+            s.fade = fade;
+        }
+        for (id, p) in self.spaces {
+            let mut cur = s.space(&id);
+            cur.fade = fade;
+            if let Some(on) = p.on {
+                cur.on = on;
+            }
+            if let Some(b) = p.brightness.filter(|b| b.is_finite()) {
+                cur.brightness = b.clamp(0.0, 1.0);
+            }
+            let manual = matches!(p.scene_id, Some(Some(_)));
+            match p.scene_id {
+                Some(Some(sc)) => cur.scene_id = Some(sc),
+                // Follow the house again: the space's own mode goes too.
+                Some(None) => {
+                    cur.scene_id = None;
+                    cur.mode = None;
+                    cur.override_until = None;
+                }
+                None => {}
+            }
+            if let Some(mode) = p.mode {
+                cur.mode = mode;
+                cur.override_until = None;
+            } else if p.resume {
+                cur.override_until = None;
+            } else if manual && cur.mode.is_some() {
+                cur.override_until = Some(if override_minutes == 0 {
+                    i64::MAX
+                } else {
+                    now_unix + override_minutes as i64 * 60
+                });
+            }
+            if cur.is_default() {
+                s.spaces.remove(&id);
+            } else {
+                s.spaces.insert(id, cur);
+            }
         }
         if let Some(on) = self.on {
             s.on = on;
@@ -401,6 +563,62 @@ pub fn backup(file: &Path, dir: &Path, keep: usize) -> std::io::Result<Option<Pa
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_space_scene_holds_its_mode_and_null_follows_the_house() {
+        use super::*;
+        let mut s = LightState::default();
+        let patch = |p: SpacePatch| LightStatePatch {
+            spaces: [("garage".to_string(), p)].into(),
+            ..Default::default()
+        };
+        patch(SpacePatch {
+            mode: Some(Some("evening".into())),
+            ..Default::default()
+        })
+        .apply(&mut s, 1000, 60);
+        assert!(s.space("garage").own());
+        patch(SpacePatch {
+            scene_id: Some(Some("work".into())),
+            ..Default::default()
+        })
+        .apply(&mut s, 1000, 60);
+        let g = s.space("garage");
+        assert_eq!(g.override_until, Some(1000 + 3600));
+        assert_eq!(s.override_until, None, "the house is not held");
+        patch(SpacePatch {
+            resume: true,
+            ..Default::default()
+        })
+        .apply(&mut s, 1000, 60);
+        assert_eq!(s.space("garage").override_until, None);
+        // Following the house again drops the scene and the mode, and nothing is stored.
+        patch(SpacePatch {
+            scene_id: Some(None),
+            ..Default::default()
+        })
+        .apply(&mut s, 1000, 60);
+        assert!(s.spaces.is_empty());
+        // Ids are checked against the project.
+        let mut p = crate::model::Project::empty();
+        assert!(patch(SpacePatch::default()).check(&p).is_err());
+        p.spaces.push(crate::model::Space {
+            id: "garage".into(),
+            name: "Garage".into(),
+            color: "#fff".into(),
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 10.0,
+            north: None,
+        });
+        assert!(patch(SpacePatch::default()).check(&p).is_ok());
+        let missing = patch(SpacePatch {
+            scene_id: Some(Some("nope".into())),
+            ..Default::default()
+        });
+        assert!(missing.check(&p).is_err());
+    }
+
+    #[test]
     fn backups_keep_the_newest() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("project.json");
@@ -444,6 +662,16 @@ mod tests {
                 },
             )]
             .into(),
+            spaces: [(
+                "garage".to_string(),
+                SpaceLight {
+                    brightness: 0.6,
+                    scene_id: Some("work".into()),
+                    mode: Some("garage".into()),
+                    ..SpaceLight::default()
+                },
+            )]
+            .into(),
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_or_default::<LightState>(&path), s);
@@ -457,6 +685,7 @@ mod tests {
             id: "z1".into(),
             name: "Kitchen".into(),
             color: "#fff".into(),
+            space: None,
         }];
         let mut s = LightState::default();
         let mut patch = LightStatePatch::default();

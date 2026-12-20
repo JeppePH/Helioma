@@ -84,6 +84,52 @@ impl Area {
     }
 }
 
+/// A scene and where it is drawn: across the whole stage, or inside the box of the space each
+/// pixel is in (so one scene from the library fits any building or floor).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    pub scene: std::sync::Arc<Scene>,
+    /// Drawn in the pixel's space (its local coordinates) rather than across the stage.
+    pub local: bool,
+}
+
+impl Look {
+    pub fn stage(scene: std::sync::Arc<Scene>) -> Self {
+        Self {
+            scene,
+            local: false,
+        }
+    }
+
+    pub fn space(scene: std::sync::Arc<Scene>) -> Self {
+        Self { scene, local: true }
+    }
+
+    /// Colour of a pixel that is at `g` on the stage and at `l` in its space.
+    #[inline]
+    pub fn sample(&self, g: &PixelCtx, l: &PixelCtx, t: f32) -> Rgb {
+        self.scene.sample(if self.local { l } else { g }, t)
+    }
+}
+
+/// A pixel's place in a space's box: the same pixel as `p` (stage), with its coordinates taken
+/// from the box (top-left `x, y`, size `w, h`, in cm).
+pub fn in_box(p: &PixelCtx, x: f32, y: f32, w: f32, h: f32) -> PixelCtx {
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    let longest = w.max(h);
+    let (cx, cy) = (p.cx - x, p.cy - y);
+    PixelCtx {
+        x: cx / w,
+        y: cy / h,
+        sx: cx / longest,
+        sy: cy / longest,
+        cx,
+        cy,
+        aspect: w / h,
+        ..*p
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Scene {
     pub layers: Vec<Layer>,
@@ -241,6 +287,18 @@ pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
 /// An image of the stage content (spatial layers only, sRGB-encoded for the screen) for the map: `u16 cols, u16 rows` (little
 /// endian), then RGB bytes row by row. Each image pixel is sampled at its centre.
 pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f32) -> Vec<u8> {
+    content_image_spaces(scene, &[], stage, cols, t)
+}
+
+/// [`content_image`] with spaces that show scenes of their own: inside each box (`x, y, w, h`
+/// in cm) its scene is drawn in the box's own coordinates.
+pub fn content_image_spaces(
+    scene: &Scene,
+    own: &[([f32; 4], std::sync::Arc<Scene>)],
+    stage: (f32, f32),
+    cols: u32,
+    t: f32,
+) -> Vec<u8> {
     let (sw, sh) = (stage.0.max(1.0), stage.1.max(1.0));
     let cols = cols.clamp(1, 400);
     let rows = ((cols as f32 * sh / sw).round() as u32).clamp(1, 400);
@@ -263,7 +321,14 @@ pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f32) -> Vec
                 seed: r * cols + c,
                 ..Default::default()
             };
-            let rgb = scene.sample_where(&p, t, |l| l.generator.is_spatial());
+            let spatial = |l: &Layer| l.generator.is_spatial();
+            let rgb = match own
+                .iter()
+                .find(|(b, _)| cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3])
+            {
+                Some((b, s)) => s.sample_where(&in_box(&p, b[0], b[1], b[2], b[3]), t, spatial),
+                None => scene.sample_where(&p, t, spatial),
+            };
             // Screens expect sRGB: encode so warm white looks like warm white, not orange.
             out.extend(rgb.iter().map(|v| to_u8(v.max(0.0).powf(1.0 / 2.2))));
         }

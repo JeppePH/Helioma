@@ -256,7 +256,7 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
     shared.light.send_modify(|l| l.mode = Some("home".into()));
 
     let tz = FixedOffset::east_opt(3600).unwrap();
-    let mut applied = None;
+    let mut applied = app::Applied::default();
     let noon = tz.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap();
     app::schedule_tick(&shared, noon, &mut applied);
     {
@@ -474,4 +474,150 @@ async fn new_session_starts_empty_or_keeps_the_map() {
     // The old session is still on disk and opens again.
     shared.open_session(file).unwrap();
     assert_eq!(shared.project.borrow().name, "Living room");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spaces_show_their_own_scenes_and_modes() {
+    use chrono::{FixedOffset, TimeZone};
+    use helioma_engine::generators::Generator;
+    use helioma_engine::model::Space;
+    use helioma_engine::render::{Layer, Scene};
+    use helioma_engine::schedule::{Mode, SavedScene, Slot, Start};
+    use helioma_engine::state::{LightStatePatch, SpacePatch};
+
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let solid = |id: &str, color: [f32; 3]| SavedScene {
+        id: id.into(),
+        name: id.into(),
+        scene: Scene {
+            layers: vec![Layer {
+                generator: Generator::Solid { color },
+                ..Layer::default()
+            }],
+        },
+    };
+    let space = |id: &str, y: f32| Space {
+        id: id.into(),
+        name: id.into(),
+        color: "#fff".into(),
+        x: 0.0,
+        y,
+        w: 200.0,
+        h: 20.0,
+        north: None,
+    };
+    let mut garage_strip = strip("s2", "a", 2, 50);
+    garage_strip.points = vec![[0.0, 40.0], [200.0, 40.0]];
+    let mut project = Project {
+        stage: Stage {
+            width: 200.0,
+            height: 60.0,
+        },
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, a.local.port(), false)],
+        fixtures: vec![strip("s1", "a", 1, 50), garage_strip],
+        ..Project::empty()
+    };
+    project.spaces = vec![space("house", 0.0), space("garage", 30.0)];
+    project.power.dither = false;
+    project.scenes = vec![
+        solid("red", [1.0, 0.0, 0.0]),
+        solid("blue", [0.0, 0.0, 1.0]),
+    ];
+    project.modes = vec![Mode {
+        id: "garage".into(),
+        name: "Garage".into(),
+        slots: vec![Slot {
+            start: Start::Clock { minute: 0 },
+            scene: "blue".into(),
+            brightness: Some(1.0),
+            fade: 0.0,
+            instead: None,
+            days: vec![],
+        }],
+    }];
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    // [red, blue] of each strip's first pixel in the preview.
+    let shown = || {
+        let pv = shared.preview.lock().unwrap();
+        let px = |i: usize| (pv.rgb[i * 3], pv.rgb[i * 3 + 2]);
+        (px(0), px(50))
+    };
+    let change = |patch: LightStatePatch| shared.change_light(patch).unwrap();
+    change(LightStatePatch {
+        scene_id: Some("red".into()),
+        brightness: Some(1.0),
+        fade: Some(0.0),
+        ..Default::default()
+    });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let ((r1, _), (r2, _)) = shown();
+    assert!(
+        r1 > 200 && r2 > 200,
+        "both spaces follow the house: {:?}",
+        shown()
+    );
+
+    // The garage gets a scene of its own; the house keeps red.
+    let garage = |p: SpacePatch| LightStatePatch {
+        spaces: [("garage".to_string(), p)].into(),
+        fade: Some(0.0),
+        ..Default::default()
+    };
+    change(garage(SpacePatch {
+        scene_id: Some(Some("blue".into())),
+        ..Default::default()
+    }));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let ((r1, b1), (r2, b2)) = shown();
+    assert!(r1 > 200 && b1 == 0, "house stays red: {:?}", shown());
+    assert!(b2 > 200 && r2 == 0, "garage shows blue: {:?}", shown());
+    assert_eq!(shared.shown_spaces.lock().unwrap().len(), 1);
+
+    // Turning the garage off leaves the house lit.
+    change(garage(SpacePatch {
+        on: Some(false),
+        ..Default::default()
+    }));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let ((r1, _), (r2, b2)) = shown();
+    assert!(r1 > 200 && r2 == 0 && b2 == 0, "{:?}", shown());
+
+    // Back to the house's scene: the garage is red again.
+    change(garage(SpacePatch {
+        on: Some(true),
+        scene_id: Some(None),
+        ..Default::default()
+    }));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_, (r2, b2)) = shown();
+    assert!(r2 > 200 && b2 == 0, "{:?}", shown());
+    assert!(
+        shared.light.borrow().spaces.is_empty(),
+        "nothing left to store"
+    );
+
+    // The garage's own mode picks its scene; the house has no mode and keeps red.
+    change(garage(SpacePatch {
+        mode: Some(Some("garage".into())),
+        ..Default::default()
+    }));
+    let tz = FixedOffset::east_opt(3600).unwrap();
+    let mut applied = app::Applied::default();
+    app::schedule_tick(
+        &shared,
+        tz.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap(),
+        &mut applied,
+    );
+    {
+        let l = shared.light.borrow();
+        assert_eq!(l.scene_id.as_deref(), Some("red"));
+        assert_eq!(l.space("garage").scene_id.as_deref(), Some("blue"));
+    }
+    let st = shared.schedule.lock().unwrap().clone();
+    assert_eq!(st.mode, None);
+    assert_eq!(st.spaces["garage"].scene.as_deref(), Some("blue"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let ((r1, _), (_, b2)) = shown();
+    assert!(r1 > 200 && b2 > 200, "{:?}", shown());
 }

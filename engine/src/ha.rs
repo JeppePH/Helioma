@@ -626,11 +626,13 @@ mod tests {
                 id: "Living room".into(),
                 name: "Living room".into(),
                 color: "#fff".into(),
+                space: None,
             },
             crate::model::Zone {
                 id: "z2".into(),
                 name: "Kitchen".into(),
                 color: "#fff".into(),
+                space: None,
             },
         ];
         p
