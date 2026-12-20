@@ -130,6 +130,7 @@ pub fn project() -> Project {
             sync: false,
             port: FAKE_PORT,
             max_amps: Some(40.0),
+            volts: 5.0,
         });
         for s in 0..STRIPS_PER_NODE {
             let row = (n as u32 * STRIPS_PER_NODE + s) as f32;

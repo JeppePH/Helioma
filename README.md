@@ -248,9 +248,10 @@ Signals steer the light in three places:
 - A mode slot can show **another scene while a signal is above or below a value** ("if cloud cover is above 80 %, show
   Cozy").
 
-**Power and output** (Settings): LED current per colour (WS2812B about 20 mA), and dithering. Each node can have a power
-supply limit in amps (Map, on the node); a frame that would draw more is dimmed on that node only, and health shows the
-current per node. Brightness is perceptual (50 % looks half as bright, about a fifth of the light), and dithering gives
+**Power and output** (Settings): LED current per colour (WS2812B about 20 mA), idle current per LED (about 1 mA, drawn
+even when dark), and dithering. Each node can have a power supply in watts at its strip voltage (Map, on the node); a
+frame that would draw more, idle current included, is dimmed on that node only, and health shows amps and watts per
+node. Brightness is perceptual (50 % looks half as bright, about a fifth of the light), and dithering gives
 levels between the 256 steps by lighting a fixed share of neighbouring LEDs one step higher. The pattern doesn't change
 between frames, so dim scenes don't flicker.
 

@@ -1135,6 +1135,24 @@ function NodeInspector({
   const [newName, setNewName] = useState("");
   const [locating, setLocating] = useState(false);
   const set = (c: Partial<Node>, key?: string) => setDraft((p) => updateNode(p, node.id, c), key);
+  const volts = node.volts ?? 5;
+  /** Supply in watts at a voltage; stored as amps. 0 W: no limit. */
+  const setSupply = (watts: number, v: number, key: string) =>
+    setDraft(
+      (p) => ({
+        ...p,
+        nodes: p.nodes.map((n) => {
+          if (n.id !== node.id) return n;
+          const next: Node = { ...n };
+          if (watts > 0) next.max_amps = watts / v;
+          else delete next.max_amps;
+          if (v === 5) delete next.volts;
+          else next.volts = v;
+          return next;
+        }),
+      }),
+      key,
+    );
   const call = (p: Promise<unknown>) => p.then(() => onError(null)).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
   const fixtures = draft.fixtures.filter((f) => f.patch.node === node.id).length;
   const online = found?.online ?? health?.online ?? null;
@@ -1199,36 +1217,35 @@ function NodeInspector({
             <input type="checkbox" checked={node.sync} onChange={(e) => set({ sync: e.target.checked })} />
             {node.sync ? "On (node in Sync mode)" : "Off (node in timed mode)"}
           </label>
-          <label title="What the node's power supply gives its strips. Frames that would draw more are dimmed on this node only.">Power supply</label>
+          <label title="What the node's power supply gives its strips, and their voltage. Frames that would draw more are dimmed on this node only.">
+            Power supply
+          </label>
           <div className="row" style={{ gap: 4 }}>
             <NumberInput
-              value={node.max_amps ?? 0}
+              value={Math.round((node.max_amps ?? 0) * volts * 10) / 10}
               min={0}
-              step={1}
+              step={10}
               width={64}
-              onChange={(v) => {
-                const amps = Math.max(0, v);
-                setDraft(
-                  (p) => ({
-                    ...p,
-                    nodes: p.nodes.map((n) => {
-                      if (n.id !== node.id) return n;
-                      const next = { ...n };
-                      if (amps > 0) next.max_amps = amps;
-                      else delete next.max_amps;
-                      return next;
-                    }),
-                  }),
-                  `namps-${node.id}`,
-                );
-              }}
+              onChange={(v) => setSupply(Math.max(0, v), volts, `nwatts-${node.id}`)}
             />
-            <span className="small">A {node.max_amps ? "" : "(no limit)"}</span>
+            <span className="small">W at</span>
+            <NumberInput
+              value={volts}
+              min={1}
+              max={48}
+              step={1}
+              width={48}
+              onChange={(v) => setSupply((node.max_amps ?? 0) * volts, Math.max(1, v), `nvolts-${node.id}`)}
+            />
+            <span className="small">V {node.max_amps ? `(${node.max_amps.toFixed(1)} A)` : "(no limit)"}</span>
           </div>
         </div>
         <div className="small muted" style={{ marginTop: 6 }}>
-          Full white on all its strips: about {fullWhiteAmps(draft, node.id).toFixed(1)} A.
-          {health ? ` Drawing now: ${health.amps.toFixed(1)} A${health.power_limited ? ", dimmed to stay under the limit" : ""}.` : ""}
+          Full white on all its strips: about {fullWhiteAmps(draft, node.id).toFixed(1)} A ({(fullWhiteAmps(draft, node.id) * volts).toFixed(0)} W), dark LEDs
+          included.
+          {health
+            ? ` Drawing now: ${health.amps.toFixed(1)} A (${health.watts.toFixed(0)} W)${health.power_limited ? ", dimmed to stay under the limit" : ""}.`
+            : ""}
         </div>
       </div>
       <div className="section">
@@ -1293,11 +1310,12 @@ function NodeInspector({
   );
 }
 
-/** Estimated current of a node's strips at full white (all three channels at full). */
+/** Estimated current of a node's strips at full white (all three channels at full, plus idle current). */
 function fullWhiteAmps(p: Project, node: string): number {
   const ma = p.power?.ma_per_channel ?? 20;
+  const idle = p.power?.idle_ma_per_led ?? 1;
   const px = p.fixtures.filter((f) => f.patch.node === node).reduce((a, f) => a + f.pixel_count, 0);
-  return (px * 3 * ma) / 1000;
+  return (px * (3 * ma + idle)) / 1000;
 }
 
 function Help({ draft }: { draft: Project }) {

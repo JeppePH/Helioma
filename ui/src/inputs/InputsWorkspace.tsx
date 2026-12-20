@@ -326,6 +326,7 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
   const power = project.power ?? { ma_per_channel: 20, dither: true };
   const set = (c: Partial<typeof power>, key?: string) => setProject((p) => ({ ...p, power: { ...power, ...c } }), key);
   const total = (health?.nodes ?? []).reduce((a, n) => a + n.amps, 0);
+  const watts = (health?.nodes ?? []).reduce((a, n) => a + n.watts, 0);
   return (
     <section>
       <h3>Power and output</h3>
@@ -333,6 +334,20 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
         <label title="Current of one colour channel of one LED at full. WS2812B: about 20 mA (60 mA for full white).">LED current per colour</label>
         <div className="row">
           <NumberInput value={power.ma_per_channel} min={1} max={100} step={1} width={64} onChange={(v) => set({ ma_per_channel: v }, "ma")} /> mA
+        </div>
+        <label title="Current every LED's driver chip draws even when the LED is dark. WS2812B: about 0.5 to 1 mA. Counted in each node's power limit.">
+          Idle current per LED
+        </label>
+        <div className="row">
+          <NumberInput
+            value={power.idle_ma_per_led ?? 1}
+            min={0}
+            max={10}
+            step={0.1}
+            width={64}
+            onChange={(v) => set({ idle_ma_per_led: Math.max(0, v) }, "idle")}
+          />{" "}
+          mA
         </div>
         <label>Fine dim levels</label>
         <label
@@ -346,8 +361,8 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
         <BalanceInput value={power.white_balance ?? [1, 1, 1]} onChange={(v) => set({ white_balance: v }, "balance")} />
       </div>
       <div className="small muted" style={{ marginTop: 6 }}>
-        Set each node's power supply (amps) in Mapping, on the node. Helioma dims a node's frame when its strips would draw more. Drawing now: about{" "}
-        {total.toFixed(1)} A in all.
+        Set each node's power supply (watts and volts) in Mapping, on the node. Helioma dims a node's frame when its strips would draw more. Drawing
+        now: about {total.toFixed(1)} A ({watts.toFixed(0)} W) in all.
       </div>
     </section>
   );
