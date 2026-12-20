@@ -45,6 +45,10 @@ export interface Fixture {
   white_balance?: Rgb;
   /** Zone id; a fixture is in at most one zone. */
   zone?: string;
+  /** Switched off in the wiring: dark in every scene and left out of the power count. */
+  off?: boolean;
+  /** The most this strip gives, 0..1. Absent: full. */
+  max_brightness?: number;
 }
 
 export interface Zone {
@@ -126,6 +130,20 @@ export interface SavedScene {
   id: string;
   name: string;
   layers: Layer[];
+  /** Per-strip opacity, mute and solo in this scene; only strips that differ are listed. */
+  strips?: StripLook[];
+}
+
+/** A scene's own setting for one strip. */
+export interface StripLook {
+  /** Fixture id. */
+  id: string;
+  /** 0..1. Absent: 1. */
+  opacity?: number;
+  /** Dark in this scene. */
+  mute?: boolean;
+  /** When any strip is solo, only solo strips light. */
+  solo?: boolean;
 }
 
 export interface Site {
@@ -401,6 +419,7 @@ export interface Area {
 
 export interface Scene {
   layers: Layer[];
+  strips?: StripLook[];
 }
 
 export interface LightState {

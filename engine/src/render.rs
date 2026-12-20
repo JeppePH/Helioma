@@ -34,6 +34,9 @@ pub struct PixelCtx {
     /// The fixture's zone as `zone_hash(id)`; `ZONE_NONE` without one; 0 (default): any zone,
     /// used for the content picture where every layer shows.
     pub zone: u32,
+    /// The fixture as `strip_hash(id)`, for a scene's per-strip settings; 0 (default): no strip,
+    /// which every strip setting leaves alone (the content picture).
+    pub strip: u32,
 }
 
 /// `PixelCtx::zone` of a pixel on a fixture without a zone.
@@ -46,6 +49,80 @@ pub fn zone_hash(id: &str) -> u32 {
         h = (h ^ b as u32).wrapping_mul(0x01000193);
     }
     h.max(2)
+}
+
+/// A fixture id as a number for `PixelCtx::strip` (never 0).
+pub fn strip_hash(id: &str) -> u32 {
+    zone_hash(id)
+}
+
+/// A scene's own setting for one strip: how strongly it shows the scene, muted, or solo.
+/// Only strips that differ from the default are listed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StripLookFile")]
+pub struct StripLook {
+    /// Fixture id.
+    pub id: String,
+    /// 0..1: how much of the scene this strip shows.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub opacity: f32,
+    /// Dark in this scene.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mute: bool,
+    /// When any strip in the scene is solo, only solo strips light.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub solo: bool,
+    /// `strip_hash(id)`, worked out once when the scene is read.
+    #[serde(skip)]
+    pub(crate) hash: u32,
+}
+
+impl StripLook {
+    pub fn new(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            opacity: 1.0,
+            mute: false,
+            solo: false,
+            hash: strip_hash(id),
+        }
+    }
+}
+
+/// `StripLook` as stored, before its hash is worked out.
+#[derive(Deserialize)]
+struct StripLookFile {
+    id: String,
+    #[serde(default = "one")]
+    opacity: f32,
+    #[serde(default)]
+    mute: bool,
+    #[serde(default)]
+    solo: bool,
+}
+
+impl From<StripLookFile> for StripLook {
+    fn from(f: StripLookFile) -> Self {
+        Self {
+            hash: strip_hash(&f.id),
+            id: f.id,
+            opacity: f.opacity,
+            mute: f.mute,
+            solo: f.solo,
+        }
+    }
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A rectangle on the stage that a layer's content is drawn into: centre, size (cm) and rotation
@@ -133,6 +210,9 @@ pub fn in_box(p: &PixelCtx, x: f32, y: f32, w: f32, h: f32) -> PixelCtx {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Scene {
     pub layers: Vec<Layer>,
+    /// Per-strip opacity, mute and solo in this scene.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strips: Vec<StripLook>,
 }
 
 impl Scene {
@@ -144,6 +224,7 @@ impl Scene {
                 generator: Generator::Kelvin { kelvin: 2700.0 },
                 ..Layer::default()
             }],
+            strips: vec![],
         }
     }
 
@@ -172,7 +253,33 @@ impl Scene {
     }
 
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
-        self.sample_where(p, t, |_| true)
+        let g = self.strip_gain(p.strip);
+        if g <= 0.0 {
+            return [0.0; 3];
+        }
+        let c = self.sample_where(p, t, |_| true);
+        if g >= 1.0 {
+            c
+        } else {
+            c.map(|v| v * g)
+        }
+    }
+
+    /// How much of the scene the strip `strip` (`PixelCtx::strip`) shows, 0..1, from the
+    /// scene's per-strip opacity, mute and solo. 1 for no strip (0).
+    pub fn strip_gain(&self, strip: u32) -> f32 {
+        if self.strips.is_empty() || strip == 0 {
+            return 1.0;
+        }
+        let own = self.strips.iter().find(|s| s.hash == strip);
+        let solo = self.strips.iter().any(|s| s.solo);
+        match own {
+            Some(s) if s.mute || (solo && !s.solo) => 0.0,
+            Some(s) if s.opacity.is_nan() => 1.0,
+            Some(s) => s.opacity.clamp(0.0, 1.0),
+            None if solo => 0.0,
+            None => 1.0,
+        }
     }
 }
 
@@ -410,6 +517,7 @@ mod tests {
             ..Layer::default()
         };
         let scene = Scene {
+            strips: vec![],
             layers: vec![
                 solid([1.0, 0.0, 0.0]),
                 Layer {
@@ -452,6 +560,7 @@ mod tests {
             ..Layer::default()
         };
         let scene = Scene {
+            strips: vec![],
             layers: vec![layer.clone()],
         };
         let at = |cx: f32, cy: f32| PixelCtx {
@@ -468,6 +577,7 @@ mod tests {
         let mut rotated = layer;
         rotated.area.as_mut().unwrap().rotation = 90.0;
         let scene = Scene {
+            strips: vec![],
             layers: vec![rotated],
         };
         assert!(scene.sample(&at(100.0, 1.0), 0.0)[0] < 0.05);
@@ -495,6 +605,7 @@ mod tests {
     fn carried_motion_turns_without_a_jump() {
         use crate::generators::Noise;
         let noise = |angle: f32| Scene {
+            strips: vec![],
             layers: vec![Layer {
                 generator: Generator::Noise(Noise {
                     drift_angle: angle,
