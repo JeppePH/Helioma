@@ -23,11 +23,12 @@ import {
   updateShape,
 } from "../edit";
 import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
-import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Scene, Shape } from "../types";
+import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, ProjectSpace, Scene, Shape } from "../types";
 import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
 import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
+import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
 
 interface Props {
@@ -42,6 +43,11 @@ interface Props {
   /** The scene the lights show, for the content picture under the LEDs. */
   contentScene?: Scene;
   onError: (e: string | null) => void;
+  /** The picked space (building or floor); null: all spaces. */
+  space: string | null;
+  setSpace: (id: string | null) => void;
+  /** Bumped to start drawing a new space. */
+  newSpaceAsk: number;
 }
 
 type Target = { node: string; output: number };
@@ -59,12 +65,28 @@ type Selection = { kind: "fixture"; id: string } | { kind: "node"; id: string } 
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pending, health, onError, contentScene }: Props) {
+export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pending, health, onError, contentScene, space, setSpace, newSpaceAsk }: Props) {
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selNode, setSelNode] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [fit, setFit] = useState(0);
+  // The picked space's settings in the right-hand panel.
+  const [spacePanel, setSpacePanel] = useState(false);
+  const curSpace = spaceById(draft, space);
+  useEffect(() => {
+    if (newSpaceAsk > 0) setTool("space");
+  }, [newSpaceAsk]);
+  // Show the picked space (or everything) when the pick changes.
+  const firstPick = useRef(true);
+  useEffect(() => {
+    if (firstPick.current) {
+      firstPick.current = false;
+      return;
+    }
+    setFit((n) => n + 1);
+    if (!space) setSpacePanel(false);
+  }, [space]);
   const [view, setView] = useState<"map" | "patch">(() => (localStorage.getItem("mapView") === "patch" ? "patch" : "map"));
   useEffect(() => localStorage.setItem("mapView", view), [view]);
   // Left tabs in setup order: Wiring, then Zones (the default view, used most day to day).
@@ -269,6 +291,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       else if (e.key === "s") setTool("strip");
       else if (e.key === "m") setTool("matrix");
       else if (e.key === "c") setTool("ring");
+      else if (e.key === "b") setTool("space");
       else if (e.key === "p") setView(view === "map" ? "patch" : "map");
       else if (e.key === "f") setFit((n) => n + 1);
       else if (e.key === "r" && live.length > 0) setDraft((p) => reverseMany(p, live));
@@ -293,7 +316,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             Wiring
           </button>
           <button className={leftTab === "zones" ? "on" : ""} onClick={() => setLeftTab("zones")}>
-            Zones ({zonesOf(draft).length})
+            Zones ({zonesIn(draft, space).length})
           </button>
         </div>
         {leftTab === "outputs" ? (
@@ -326,6 +349,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
           <ZonesPanel
             draft={draft}
             setDraft={setDraft}
+            space={space}
+            onSpace={setSpace}
             selIds={live}
             onSelect={selectFixtures}
             hidden={hiddenZones}
@@ -353,6 +378,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               <ToolButton tool="strip" cur={tool} set={setTool} label="Strip" k="S" icon="strip" />
               <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" icon="grid" />
               <ToolButton tool="ring" cur={tool} set={setTool} label="Circle" k="C" icon="circle" />
+              <ToolButton tool="space" cur={tool} set={setTool} label="Space" k="B" icon="building" />
             </>
           )}
           <button className="ghost" onClick={() => setDialog({ kind: "rows" })} title="Add many strips at once, patched for you">
@@ -457,6 +483,29 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               contentScene={contentScene}
               floorplan={planSrc && draft.floorplan ? { ...draft.floorplan, img: planSrc } : null}
               help={{ title: "Mapping", storageKey: "showMapHelp", defaultOpen: true, content: <Help draft={draft} /> }}
+              fitBox={curSpace ? spaceBounds(curSpace) : null}
+              spaces={{
+                list: spacesOf(draft),
+                current: space,
+                onPick: (id) => {
+                  setSpace(id);
+                  selectFixtures([]);
+                  setSelNode(null);
+                  setShowPlan(false);
+                  setSpacePanel(true);
+                },
+                onMove: (id, dx, dy, key) => setDraft((p) => moveSpace(p, id, dx, dy), key),
+                onDraw: (a, b) => {
+                  const n = spacesOf(draft).length;
+                  const r = addSpace(draft, boxFrom(a, b), n === 0 ? "Ground floor" : undefined);
+                  setDraft(r.project);
+                  setSpace(r.id);
+                  setTool("select");
+                  selectFixtures([]);
+                  setShowPlan(false);
+                  setSpacePanel(true);
+                },
+              }}
               onMeasure={(a, b) => {
                 setMeasured({ a, b });
                 setTool("select");
@@ -487,7 +536,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
         )}
       </div>
 
-      {(showPlan || selectedMany.length > 1 || selectedFixture || selectedNode) && (
+      {(showPlan || selectedMany.length > 1 || selectedFixture || selectedNode || (spacePanel && curSpace)) && (
         <aside className="side right">
           {showPlan ? (
             <FloorplanPanel
@@ -526,6 +575,18 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               onRemoved={() => setSelNode(null)}
               onRenamed={found.reload}
               onError={onError}
+            />
+          ) : curSpace ? (
+            <SpaceInspector
+              key={curSpace.id}
+              s={curSpace}
+              draft={draft}
+              setDraft={setDraft}
+              onClose={() => setSpacePanel(false)}
+              onRemoved={() => {
+                setSpace(null);
+                setSpacePanel(false);
+              }}
             />
           ) : null}
         </aside>
@@ -797,6 +858,79 @@ function AddNode({ draft, onAdd }: { draft: Project; onAdd: (n: Omit<Node, "id">
       </button>
       {ip && !ok && <span className="small warn">{taken ? "Already added" : "Enter an IPv4 address"}</span>}
     </div>
+  );
+}
+
+function SpaceInspector({
+  s,
+  draft,
+  setDraft,
+  onClose,
+  onRemoved,
+}: {
+  s: ProjectSpace;
+  draft: Project;
+  setDraft: Props["setDraft"];
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
+  const set = (c: Partial<ProjectSpace>, key?: string) => setDraft((p) => updateSpace(p, s.id, c), key);
+  const strips = fixturesIn(draft, s.id);
+  const px = strips.reduce((n, f) => n + f.pixel_count, 0);
+  return (
+    <>
+      <div className="section">
+        <div className="row">
+          <input type="color" className="zone-color" value={s.color} onChange={(e) => set({ color: e.target.value }, `sc-${s.id}`)} title="Colour on the map" />
+          <input className="grow" value={s.name} onChange={(e) => set({ name: e.target.value }, `sn-${s.id}`)} style={{ fontWeight: 600 }} />
+          <button className="ghost" onClick={onClose} title="Close">
+            ✕
+          </button>
+        </div>
+        <div className="small muted" style={{ marginTop: 6 }}>
+          Space · {strips.length} strips · {px.toLocaleString()} px · {zonesIn(draft, s.id).length} zones
+        </div>
+      </div>
+      <div className="section">
+        <div className="grid2">
+          <label>Left, top</label>
+          <div className="row">
+            <NumberInput value={s.x} width={64} onChange={(v) => setDraft((p) => moveSpace(p, s.id, v - s.x, 0), `sx-${s.id}`)} />
+            <NumberInput value={s.y} width={64} onChange={(v) => setDraft((p) => moveSpace(p, s.id, 0, v - s.y), `sy-${s.id}`)} />
+            <span className="small muted">cm</span>
+          </div>
+          <label>Size</label>
+          <div className="row">
+            <NumberInput value={s.w} min={10} width={64} onChange={(v) => set({ w: Math.round(v) }, `sw-${s.id}`)} />
+            <span className="small muted">×</span>
+            <NumberInput value={s.h} min={10} width={64} onChange={(v) => set({ h: Math.round(v) }, `sh-${s.id}`)} />
+            <span className="small muted">cm</span>
+          </div>
+          <label>North</label>
+          <div className="row">
+            <NumberInput
+              value={s.north ?? draft.north ?? 0}
+              min={-360}
+              max={360}
+              width={64}
+              onChange={(v) => set({ north: (((Math.round(v) % 360) + 360) % 360) }, `snorth-${s.id}`)}
+            />
+            <span className="small muted">°{s.north === undefined ? " (the project's)" : ""}</span>
+          </div>
+        </div>
+        <div className="small muted" style={{ marginTop: 8 }}>
+          Moving the space (here, or by dragging its name on the map) takes its strips along. Strips whose centre is inside the box belong to the space.
+        </div>
+      </div>
+      <div className="section">
+        <button className="ghost" onClick={() => {
+          setDraft((p) => removeSpace(p, s.id));
+          onRemoved();
+        }} title="Remove the box. Its strips and zones stay; Ctrl+Z brings it back.">
+          <Icon name="trash" size={14} /> Delete space
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -1337,6 +1471,10 @@ function Help({ draft }: { draft: Project }) {
           <b>Walk the strips</b>: each strip lights white on the real LEDs in turn; draw where you see it on the plan.
         </li>
         <li>
+          <b>Spaces</b> (several buildings or floors): pick <b>Space</b> and click two corners to draw a box per building or floor. Strips inside a box belong
+          to it. The picker next to the logo switches between spaces; drag a space's name to move it with its strips.
+        </li>
+        <li>
           <b>Zones</b> (left): group the strips into zones, for example one per room, so a scene layer can light one zone on its own.
         </li>
         <li>
@@ -1349,7 +1487,7 @@ function Help({ draft }: { draft: Project }) {
       </div>
       <div className="small muted" style={{ marginTop: 8, lineHeight: 1.8 }}>
         <span className="kbd">V</span> select · <span className="kbd">S</span> strip · <span className="kbd">M</span> matrix · <span className="kbd">C</span>{" "}
-        circle · <span className="kbd">P</span> patch · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">A</span>{" "}
+        circle · <span className="kbd">B</span> space · <span className="kbd">P</span> patch · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">A</span>{" "}
         all · <span className="kbd">Ctrl</span>+<span className="kbd">D</span> duplicate · <span className="kbd">R</span> reverse ·{" "}
         <span className="kbd">Del</span> delete · right-drag or <span className="kbd">Space</span>-drag pans
       </div>

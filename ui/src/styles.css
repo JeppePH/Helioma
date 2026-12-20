@@ -547,3 +547,11 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .canvas-help ol, .canvas-help ul { padding-left: 18px; margin: 0 0 10px; line-height: 1.6; }
 /* Keep the centred toolbar clear of the ? in the corner. */
 .center .toolbar { left: calc(var(--s3) + 44px); right: calc(var(--s3) + 44px); }
+
+/* Space picker (buildings and floors) and space boxes. */
+.space-picker .space-btn { display: flex; align-items: center; gap: 7px; max-width: 240px; }
+.space-picker .space-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.space-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+.menu button.on { background: var(--panel-3); }
+.accent-text { color: var(--accent) !important; }
+.space-group { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; display: flex; align-items: center; gap: 6px; }
