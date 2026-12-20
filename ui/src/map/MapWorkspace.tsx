@@ -445,7 +445,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
           <button
             className={`icon-btn ${identifyOnSelect ? "on" : ""}`}
             onClick={() => setIdentifyOnSelect(!identifyOnSelect)}
-            title={`Identify: light the selected fixtures white on the real LEDs (${identifyOnSelect ? "on" : "off"})`}
+            title={`Identify: light the selected fixtures white on the real LEDs while the rest keeps playing (${identifyOnSelect ? "on" : "off"})`}
           >
             <Icon name="identify" />
           </button>
