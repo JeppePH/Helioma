@@ -183,6 +183,7 @@ mod tests {
             sync: false,
             port: 6454,
             max_amps: None,
+            volts: 5.0,
         });
         assert_eq!(d.list(&p, now)[0].universes_match, Some(true));
         p.nodes[0].universes_per_output = 1;

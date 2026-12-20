@@ -152,8 +152,11 @@ sensor and **Problem reason** in an automation to get a notification when a node
 
 Under **System > Power and output**:
 
-- **LED current per colour**: about 20 mA for WS2812B. With a power supply limit set on a node (Mapping, on the
-  node), Helioma dims that node's frame when its strips would draw more. Health shows the amps per node.
+- **LED current per colour**: about 20 mA for WS2812B. With a power supply set on a node (Mapping, on the node: watts
+  at the strips' voltage, e.g. 100 W at 5 V), Helioma dims that node's frame when its strips would draw more. Health
+  shows amps and watts per node.
+- **Idle current per LED**: what each LED's chip draws even when dark, about 0.5 to 1 mA for WS2812B (default 1).
+  It counts in each node's draw and limit: 1,400 dark LEDs already take about 1.4 A.
 - **Fine dim levels**: shows levels between the 256 steps by lighting a fixed share of neighbouring LEDs one step
   brighter (a quarter step: every fourth LED). Slow fades don't jump and very dim scenes still glow. The pattern never
   changes between frames, so it doesn't flicker. Turn it off if you'd rather every LED shows exactly the same level.

@@ -88,8 +88,11 @@ pub struct OutputFrame {
     pub node_amps: Vec<f32>,
     /// Per node: the last frame was dimmed to stay under its power limit.
     pub node_limited: Vec<bool>,
-    /// Per node: the most channel-units (sum of 0..1 channel values) its power supply allows.
+    /// Per node: the most channel-units (sum of 0..1 channel values) its power supply allows,
+    /// after the idle current of its LEDs.
     node_budget: Vec<Option<f32>>,
+    /// Per node: what its LEDs draw when dark (driver chips), in amps.
+    node_idle_amps: Vec<f32>,
     /// Amps per channel unit (a channel at full).
     amps_per_unit: f32,
     /// Spatial dithering: levels between the 8-bit steps, spread over neighbouring pixels.
@@ -272,19 +275,26 @@ impl OutputFrame {
             })
             .collect();
         let amps_per_unit = project.power.ma_per_channel.max(0.0) / 1000.0;
+        let idle_amps = project.power.idle_ma_per_led.max(0.0) / 1000.0;
+        let mut node_idle_amps = vec![0.0f32; project.nodes.len()];
+        for p in &pixels {
+            node_idle_amps[p.node as usize] += idle_amps;
+        }
         let node_budget = project
             .nodes
             .iter()
-            .map(|n| {
+            .zip(&node_idle_amps)
+            .map(|(n, idle)| {
                 n.max_amps
                     .filter(|a| *a > 0.0 && amps_per_unit > 0.0)
-                    .map(|a| a / amps_per_unit)
+                    .map(|a| (a - idle).max(0.0) / amps_per_unit)
             })
             .collect();
         Self {
             node_amps: vec![0.0; nodes.len()],
             node_limited: vec![false; nodes.len()],
             node_budget,
+            node_idle_amps,
             amps_per_unit,
             dither: project.power.dither,
             lin: vec![[0.0; 3]; pixels.len()],
@@ -432,7 +442,7 @@ impl OutputFrame {
                 _ => 1.0,
             };
             self.node_limited[n] = scale[n] < 1.0;
-            self.node_amps[n] = l * scale[n] * self.amps_per_unit;
+            self.node_amps[n] = self.node_idle_amps[n] + l * scale[n] * self.amps_per_unit;
         }
         // The lit output's universes in plain white (same on every colour order); wired pixels
         // are written over below with their identify colour.
@@ -638,6 +648,7 @@ mod tests {
             sync,
             port: 6454,
             max_amps: None,
+            volts: 5.0,
         }
     }
 
@@ -766,6 +777,7 @@ mod tests {
     fn white_balance_counts_in_the_power_estimate_and_is_clamped() {
         let mut p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 1)]);
         p.power.white_balance = [2.0, f32::NAN, -1.0];
+        p.power.idle_ma_per_led = 0.0;
         let mut f = OutputFrame::new(&p);
         f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
         assert_eq!(&f.slots[0].data[0..3], &[255, 255, 0]);
@@ -832,8 +844,33 @@ mod tests {
         f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
         assert!(f.node_limited[0] && !f.node_limited[1]);
         assert!((f.node_amps[0] - 1.2).abs() < 0.01, "{}", f.node_amps[0]);
-        assert!((f.node_amps[1] - 6.0).abs() < 0.01);
+        // 100 LEDs at full white (6 A) plus 1 mA idle each.
+        assert!((f.node_amps[1] - 6.1).abs() < 0.01);
         assert!(f.slots[0].data[0] < 60 && f.slots[1].data[0] == 255);
+    }
+
+    #[test]
+    fn idle_current_counts_in_the_draw_and_the_limit() {
+        let mut a = node("a", 1, 0, false);
+        // 100 LEDs at 1 mA idle: 0.1 A of a 0.7 A supply, 0.6 A (30 channel-units) left for light.
+        a.max_amps = Some(0.7);
+        let p = project(vec![a], vec![strip("s", "a", 1, 0, 100)]);
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([0.0; 3]), 0.0, 1.0, None);
+        assert!((f.node_amps[0] - 0.1).abs() < 1e-4, "{}", f.node_amps[0]);
+        assert!(!f.node_limited[0]);
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert!(f.node_limited[0]);
+        assert!((f.node_amps[0] - 0.7).abs() < 0.01, "{}", f.node_amps[0]);
+        // 30 of 100 units: red at 0.3.
+        let red = *f.slots[0].data[0..3].iter().max().unwrap();
+        assert!((76..=77).contains(&red), "{red}");
+        // A supply smaller than the idle draw leaves the LEDs dark.
+        let mut q = p.clone();
+        q.nodes[0].max_amps = Some(0.05);
+        let mut g = OutputFrame::new(&q);
+        g.render(&solid([1.0; 3]), 0.0, 1.0, None);
+        assert!(g.slots[0].data.iter().all(|&v| v == 0));
     }
 
     #[test]

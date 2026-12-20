@@ -92,6 +92,10 @@ pub struct Power {
     /// Current of one LED colour channel at full, in milliamps (WS2812B: about 20).
     #[serde(default = "default_ma")]
     pub ma_per_channel: f32,
+    /// Current every LED draws even when dark (its driver chip), in milliamps (WS2812B: about
+    /// 0.5 to 1). Counted in each node's draw and power limit.
+    #[serde(default = "default_idle_ma")]
+    pub idle_ma_per_led: f32,
     /// Dithering: levels between the 8-bit steps, shown by lighting a fixed share of
     /// neighbouring pixels one step higher. Never changes between frames, so it can't flicker.
     #[serde(default = "yes")]
@@ -106,6 +110,7 @@ impl Default for Power {
     fn default() -> Self {
         Self {
             ma_per_channel: default_ma(),
+            idle_ma_per_led: default_idle_ma(),
             dither: true,
             white_balance: full_balance(),
         }
@@ -127,6 +132,10 @@ pub fn clamp_balance(b: [f32; 3]) -> [f32; 3] {
 
 fn default_ma() -> f32 {
     20.0
+}
+
+fn default_idle_ma() -> f32 {
+    1.0
 }
 
 fn default_override_minutes() -> u32 {
@@ -397,6 +406,17 @@ pub struct Node {
     /// dimmed for this node. None: no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_amps: Option<f32>,
+    /// Voltage of the node's strips and power supply, to show the limit and the draw in watts.
+    #[serde(default = "default_volts", skip_serializing_if = "is_default_volts")]
+    pub volts: f32,
+}
+
+fn default_volts() -> f32 {
+    5.0
+}
+
+fn is_default_volts(v: &f32) -> bool {
+    *v == default_volts()
 }
 
 fn default_upo() -> u16 {
@@ -761,6 +781,7 @@ mod tests {
             sync: false,
             port: 6454,
             max_amps: None,
+            volts: 5.0,
         };
         let strip = |id: &str, node: &str, output: u16| Fixture {
             id: id.into(),

@@ -111,6 +111,8 @@ pub struct NodeHealth {
     pub seconds_since_reply: Option<f32>,
     /// Estimated current the node's strips draw now, in amps.
     pub amps: f32,
+    /// The same in watts, at the node's voltage.
+    pub watts: f32,
     /// Dimmed this frame to stay under the node's power limit.
     pub power_limited: bool,
 }

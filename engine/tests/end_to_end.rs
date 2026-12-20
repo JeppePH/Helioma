@@ -20,6 +20,7 @@ fn node(id: &str, ip: Ipv4Addr, port: u16, sync: bool) -> Node {
         sync,
         port,
         max_amps: None,
+        volts: 5.0,
     }
 }
 

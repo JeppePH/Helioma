@@ -903,6 +903,7 @@ fn publish_health(
                     online: seen.map(|s| s < crate::discovery::ONLINE_TIMEOUT),
                     seconds_since_reply: seen.map(|s| s.as_secs_f32()),
                     amps: frame.node_amps.get(i).copied().unwrap_or(0.0),
+                    watts: frame.node_amps.get(i).copied().unwrap_or(0.0) * n.volts.max(0.0),
                     power_limited: frame.node_limited.get(i).copied().unwrap_or(false),
                 }
             })
@@ -911,8 +912,8 @@ fn publish_health(
     let mut warnings = frame.warnings.clone();
     for n in nodes.iter().filter(|n| n.power_limited) {
         warnings.push(format!(
-            "{}: dimmed to stay under its power limit ({:.1} A)",
-            n.name, n.amps
+            "{}: dimmed to stay under its power limit ({:.1} A, {:.0} W)",
+            n.name, n.amps, n.watts
         ));
     }
     if let Some(w) = &net.warning {

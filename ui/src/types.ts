@@ -10,6 +10,8 @@ export interface Node {
   port?: number;
   /** What the node's power supply gives its strips (A); frames that would draw more are dimmed. */
   max_amps?: number;
+  /** Voltage of the node's strips and supply, for watts. Absent: 5. */
+  volts?: number;
 }
 
 export type Corner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
@@ -80,6 +82,8 @@ export interface Project {
 export interface Power {
   /** mA of one colour channel at full (WS2812B about 20). */
   ma_per_channel: number;
+  /** mA every LED draws even when dark (WS2812B about 0.5 to 1). Absent: 1. */
+  idle_ma_per_led?: number;
   dither: boolean;
   /** Most each LED channel (R, G, B) may give, 0..1, so white looks white. Absent: [1, 1, 1]. */
   white_balance?: Rgb;
@@ -410,6 +414,8 @@ export interface NodeHealth {
   online: boolean | null;
   seconds_since_reply: number | null;
   amps: number;
+  /** The same in watts, at the node's voltage. */
+  watts: number;
   power_limited: boolean;
 }
 

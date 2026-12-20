@@ -797,6 +797,7 @@ mod tests {
             online,
             seconds_since_reply: since,
             amps: 1.0,
+            watts: 5.0,
             power_limited: false,
         }
     }

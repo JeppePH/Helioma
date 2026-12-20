@@ -69,6 +69,7 @@ fn project() -> Project {
             sync: false,
             port: 9,
             max_amps: None,
+            volts: 5.0,
         }],
         fixtures: vec![Fixture {
             id: "s1".into(),
