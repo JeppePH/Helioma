@@ -192,7 +192,9 @@ lights while editing** to only see it on the map); like any scene picked by hand
 
 Scenes are saved in the project. **+ Scene** starts one empty, from what the lights show now, or from a ready look
 (warm white, daylight, candle, clouds, fire, rainbow, sunset, night light). Pick a scene to edit its layers;
-**Show on lights** puts it on the lights now. A scene used by a mode can't be deleted.
+**Show on lights** puts it on the lights now. A scene used by a mode can't be deleted. **Strips** sets each strip's
+opacity, mute and solo in that scene. In Map, a strip can be switched off (dark in every scene, out of the power
+count) or given a max brightness.
 
 ### Modes: scenes through the day
 
