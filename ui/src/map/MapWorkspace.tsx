@@ -28,7 +28,7 @@ import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput, Slider 
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
 import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
-import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
+import { addSpace, boxFrom, fitStageToSpaces, fixturesIn, moveSpace, outsideStage, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
 
 interface Props {
@@ -940,6 +940,17 @@ function SpaceInspector({
           Moving the space (here, or by dragging its name on the map) takes its strips along. Strips whose centre is inside the box belong to the space.
         </div>
       </div>
+      {outsideStage(draft, s) && (
+        <div className="section">
+          <div className="small muted" style={{ marginBottom: 8 }}>
+            This space reaches past the stage. When it follows the house, the house scene carries on past the stage edge here. Growing the stage
+            stretches the house scene over every space instead.
+          </div>
+          <button className="ghost" onClick={() => setDraft((p) => fitStageToSpaces(p))} title="Grow the stage so it holds every space. The house scene stretches to fill it.">
+            Grow stage to fit all spaces
+          </button>
+        </div>
+      )}
       <div className="section">
         <button className="ghost" onClick={() => {
           setDraft((p) => removeSpace(p, s.id));
