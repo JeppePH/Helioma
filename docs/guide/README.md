@@ -72,6 +72,10 @@ Select a strip to move it, turn it or change its length. The panel on the right 
 start pixel), colour order, LED type, white balance and shape. **Pixel 0 at the other end** (R) flips its
 direction. While a strip is selected it lights on the real LEDs: pixel 0 green, fading to white.
 
+**Light** in the strip panel (or the ON/OFF pill on its row under Wiring) switches a strip off: it stays dark in
+every scene and is left out of the power count, for a strip that is broken or not finished. Identify still lights
+it. **Max brightness** caps one strip in every scene, to match a strip that is brighter than the others.
+
 For many strips at once: **+ Strips** adds a row of parallel strips and patches them; drag a box or Ctrl-click to
 select several and align, spread or **Auto-patch** them. **Walk the strips** lights each strip in turn and you
 click where it really is. **Patch** (P) lists every output with its pixel ranges and universes, and the problems:
@@ -83,6 +87,10 @@ A scene is a stack of layers. Each layer is a generator (solid colour, colour te
 chase, sparkle, sky) with a blend mode and opacity, and can cover only some zones. The scene open in **Scenes**
 is always on the lights, so you see the real result as you edit. **+ Scene** starts empty, from what the lights
 show now, or from a ready look.
+
+**Strips** (under the layers) gives each strip its own opacity in this scene, plus **M** (mute: dark in this scene)
+and **S** (solo: when any strip is solo, only solo strips light). They are saved with the scene, so one scene can
+darken a strip that another uses fully.
 
 Most settings have a small **signal button**. Grey means set by hand. Click it to link the setting to a signal
 (sun height, time of day, weather, a sensor); it turns blue and the setting follows the signal. Click the blue
