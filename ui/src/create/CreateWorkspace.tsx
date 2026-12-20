@@ -76,9 +76,20 @@ export function CreateWorkspace(props: Props) {
           >
             <b>What the lights show now</b> <span className="small muted">copy it</span>
           </button>
+          <div className="small muted" style={{ marginTop: 6 }}>
+            Or start from a premade scene
+          </div>
           {LOOKS.map((l) => (
-            <button key={l.name} style={{ textAlign: "left" }} onClick={() => create(l.name, l.scene)}>
-              {l.name}
+            <button
+              key={l.name}
+              style={{ display: "block", textAlign: "left", lineHeight: 1.35 }}
+              onClick={() => create(l.name, l.scene)}
+            >
+              <div>
+                <b>{l.name}</b>{" "}
+                <span className="small muted">· {l.kind === "layered" ? `${l.scene.layers.length} layers with signals` : "simple"}</span>
+              </div>
+              <div className="small muted">{l.about}</div>
             </button>
           ))}
         </div>
