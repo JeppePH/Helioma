@@ -78,6 +78,9 @@ export function followableParams(g: Generator): Param[] {
         { key: "width", label: "Length", min: 0.01, max: 1, ...PCT },
         { key: "softness", label: "Tail", min: 0, max: 1, ...PCT },
         { key: "speed", label: "Speed", min: -2, max: 2, unit: "/s" },
+        ...(g.space === "stage" && (g.shape ?? "linear") === "linear"
+          ? [{ key: "angle", label: "Direction", min: 0, max: 360, unit: "°" }]
+          : []),
       ];
     case "sparkle":
       return [

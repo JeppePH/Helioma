@@ -59,6 +59,10 @@ export const CHASE: ChaseParams = {
   count: 1,
   softness: 1,
   reverse: false,
+  space: "strip",
+  shape: "linear",
+  angle: 0,
+  center: [0.5, 0.5],
 };
 export const SPARKLE: SparkleParams = {
   color: [1, 0.9, 0.7],
@@ -113,7 +117,7 @@ export const GENERATORS: {
   {
     kind: "chase",
     label: "Chase",
-    help: "Segments running along every strip",
+    help: "Segments running along every strip, or across the whole map",
     make: () => ({ kind: "chase", ...CHASE }),
   },
   {
@@ -410,6 +414,30 @@ export const PRESETS: {
       width: 0.05,
       softness: 0,
       speed: 0.1,
+    }),
+  },
+  {
+    group: "Chase",
+    label: "Sweep across",
+    make: () => ({
+      kind: "chase",
+      ...CHASE,
+      space: "stage",
+      width: 0.25,
+      speed: 0.15,
+    }),
+  },
+  {
+    group: "Chase",
+    label: "Rings outward",
+    make: () => ({
+      kind: "chase",
+      ...CHASE,
+      space: "stage",
+      shape: "radial",
+      count: 3,
+      width: 0.3,
+      speed: 0.2,
     }),
   },
   {

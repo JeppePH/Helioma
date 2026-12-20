@@ -531,7 +531,10 @@ export function GeneratorEditor({
           )}
         </div>
       );
-    case "chase":
+    case "chase": {
+      const chaseSpace: Space = g.space ?? "strip";
+      const chaseShape = g.shape ?? "linear";
+      const chaseCenter = g.center ?? [0.5, 0.5];
       return (
         <div className="grid2">
           <Group title="Colours">
@@ -547,6 +550,57 @@ export function GeneratorEditor({
                 onChange={(c) => set({ background: c }, "bg")}
               />
             </Row>
+          </Group>
+          <Group title="Where">
+            <Row label="Runs">
+              <Choice<Space>
+                value={chaseSpace}
+                options={[
+                  ["strip", "along each strip"],
+                  ["stage", "across the map"],
+                ]}
+                onChange={(v) => set({ space: v }, "space")}
+              />
+            </Row>
+            {chaseSpace === "stage" && (
+              <Row label="Shape">
+                <Choice<"linear" | "radial">
+                  value={chaseShape}
+                  options={[
+                    ["linear", "straight"],
+                    ["radial", "rings"],
+                  ]}
+                  onChange={(v) => set({ shape: v }, "shape")}
+                />
+              </Row>
+            )}
+            {chaseSpace === "stage" && chaseShape === "linear" && (
+              <Row param="angle" label="Direction" hint="The way it runs over the map (0°: left to right, 90°: top to bottom)">
+                <DirectionInput value={g.angle ?? 0} onChange={(v) => set({ angle: v }, "angle")} />
+              </Row>
+            )}
+            {chaseSpace === "stage" && chaseShape === "radial" && (
+              <>
+                <Row label="Centre X">
+                  <Slider
+                    value={chaseCenter[0]}
+                    min={0}
+                    max={1}
+                    onChange={(v) => set({ center: [v, chaseCenter[1]] }, "cx")}
+                    format={pct}
+                  />
+                </Row>
+                <Row label="Centre Y">
+                  <Slider
+                    value={chaseCenter[1]}
+                    min={0}
+                    max={1}
+                    onChange={(v) => set({ center: [chaseCenter[0], v] }, "cy")}
+                    format={pct}
+                  />
+                </Row>
+              </>
+            )}
           </Group>
           <Group title="Segments">
             <Row param="count" label="Count">
@@ -589,19 +643,34 @@ export function GeneratorEditor({
                 format={(v) => `${v.toFixed(2)}/s`}
               />
             </Row>
-            <Row label="Direction">
-              <Choice<"f" | "r">
-                value={g.reverse ? "r" : "f"}
-                options={[
-                  ["f", "from data in"],
-                  ["r", "toward data in"],
-                ]}
-                onChange={(v) => set({ reverse: v === "r" }, "rev")}
-              />
-            </Row>
+            {chaseSpace === "strip" && (
+              <Row label="Direction">
+                <Choice<"f" | "r">
+                  value={g.reverse ? "r" : "f"}
+                  options={[
+                    ["f", "from data in"],
+                    ["r", "toward data in"],
+                  ]}
+                  onChange={(v) => set({ reverse: v === "r" }, "rev")}
+                />
+              </Row>
+            )}
+            {chaseSpace === "stage" && chaseShape === "radial" && (
+              <Row label="Direction">
+                <Choice<"f" | "r">
+                  value={g.reverse ? "r" : "f"}
+                  options={[
+                    ["f", "outward"],
+                    ["r", "inward"],
+                  ]}
+                  onChange={(v) => set({ reverse: v === "r" }, "rev")}
+                />
+              </Row>
+            )}
           </Group>
         </div>
       );
+    }
     case "sky":
       return (
         <div className="grid2">

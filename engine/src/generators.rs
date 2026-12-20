@@ -228,12 +228,21 @@ pub struct Chase {
     pub speed: f32,
     /// Length of each segment as a fraction of the gap between segments' starts.
     pub width: f32,
-    /// Segments per fixture.
+    /// Segments per fixture (along each strip) or across the area (across the map).
     pub count: f32,
     /// 0: hard segment; 1: fading tail.
     pub softness: f32,
-    /// Run from the last pixel to the first.
+    /// Along each strip: run from the last pixel to the first. Across the map in rings: run
+    /// inward. (A straight run across the map turns with `angle` instead.)
     pub reverse: bool,
+    /// Along each strip (default, as before) or across the map as one wave.
+    pub space: Space,
+    /// Across the map: straight bands (linear) or rings from `center` (radial).
+    pub shape: GradientShape,
+    /// Across the map, straight: the way it runs in degrees (0 = left to right, 90 = top to bottom).
+    pub angle: f32,
+    /// Across the map, rings: where they start, 0..1 across the area.
+    pub center: [f32; 2],
     #[serde(skip)]
     pub motion: Motion,
 }
@@ -248,6 +257,10 @@ impl Default for Chase {
             count: 1.0,
             softness: 1.0,
             reverse: false,
+            space: Space::Strip,
+            shape: GradientShape::Linear,
+            angle: 0.0,
+            center: [0.5, 0.5],
             motion: Motion::default(),
         }
     }
@@ -608,7 +621,7 @@ impl Generator {
     /// can be drawn as an image of the stage.
     pub fn is_spatial(&self) -> bool {
         match self {
-            Generator::Chase(_) => false,
+            Generator::Chase(c) => c.space == Space::Stage,
             Generator::Gradient(g) => g.space == Space::Stage,
             Generator::Noise(n) => n.space == Space::Stage,
             _ => true,
@@ -814,7 +827,26 @@ impl Chase {
     pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
         let count = self.count.max(1.0);
         let head = self.motion.phase(self.rates(), t)[0].rem_euclid(1.0);
-        let u = if self.reverse { 1.0 - p.u } else { p.u };
+        let u = match (self.space, self.shape) {
+            (Space::Strip, _) => {
+                if self.reverse {
+                    1.0 - p.u
+                } else {
+                    p.u
+                }
+            }
+            (Space::Stage, GradientShape::Radial) => {
+                let (dx, dy) = centred(p, self.center);
+                // 0 at the centre, 1 at the middle of the nearest side: rings run outward.
+                let r = (dx * dx + dy * dy).sqrt() * 2.0;
+                if self.reverse {
+                    -r
+                } else {
+                    r
+                }
+            }
+            (Space::Stage, _) => along(p, self.angle, Space::Stage),
+        };
         let d = ((head - u) * count).rem_euclid(1.0); // distance behind the nearest head
         let w = (self.width * count).clamp(0.001, 1.0);
         if d < w {
@@ -1172,14 +1204,65 @@ mod tests {
             ..c.clone()
         };
         assert!(rev.sample(&px(0.0, 0.0, 1.0), 0.0)[0] > 0.9);
-        let hard = Chase { softness: 0.0, ..c };
+        let hard = Chase {
+            softness: 0.0,
+            ..c.clone()
+        };
         assert_eq!(hard.sample(&px(0.0, 0.0, 0.95), 0.0), [1.0; 3]);
+        assert!(!Generator::Chase(c.clone()).is_spatial());
         let s = Sparkle {
             density: 0.0,
             background: [0.1; 3],
             ..Sparkle::default()
         };
         assert_eq!(s.sample(&px(0.0, 0.0, 0.0), 3.0), [0.1; 3]);
+    }
+
+    #[test]
+    fn chase_across_the_map() {
+        // Across the map, the head sits where the stage position says, whatever the strip order.
+        let c = Chase {
+            speed: 0.0,
+            softness: 0.0,
+            space: Space::Stage,
+            ..Chase::default()
+        };
+        assert!(Generator::Chase(c.clone()).is_spatial());
+        // Left to right, head at the start: the right edge (just behind it, wrapped) is lit on
+        // every strip, whatever its u.
+        assert_eq!(c.sample(&px(0.95, 0.3, 0.1), 0.0), [1.0; 3]);
+        assert_eq!(c.sample(&px(0.5, 0.3, 0.0), 0.0), [0.0; 3]);
+        // Top to bottom: the bottom is lit, the right edge higher up is not.
+        let down = Chase {
+            angle: 90.0,
+            ..c.clone()
+        };
+        assert_eq!(down.sample(&px(0.3, 0.95, 0.5), 0.0), [1.0; 3]);
+        assert_eq!(down.sample(&px(0.95, 0.5, 0.95), 0.0), [0.0; 3]);
+        // Moving, the head reaches the middle after half a lap.
+        let moving = Chase {
+            speed: 0.5,
+            ..c.clone()
+        };
+        assert_eq!(moving.sample(&px(0.48, 0.3, 0.0), 1.0), [1.0; 3]);
+        // Rings: the centre is lit, then the ring grows outward (inward when reversed).
+        let ring = Chase {
+            shape: GradientShape::Radial,
+            speed: 0.25,
+            ..c.clone()
+        };
+        assert_eq!(ring.sample(&px(0.5, 0.5, 0.0), 0.0), [1.0; 3]);
+        assert_eq!(ring.sample(&px(0.5, 0.25, 0.0), 0.0), [0.0; 3]);
+        assert_eq!(ring.sample(&px(0.5, 0.26, 0.0), 2.0), [1.0; 3]);
+        let inward = Chase {
+            reverse: true,
+            ..ring.clone()
+        };
+        assert_eq!(inward.sample(&px(0.5, 0.26, 0.0), 2.0), [0.0; 3]);
+        assert_eq!(inward.sample(&px(0.5, 0.26, 0.0), 2.2), [1.0; 3]);
+        // Older chases have no space and keep running along each strip.
+        let old: Chase = serde_json::from_str(r#"{"speed": 0.3}"#).unwrap();
+        assert_eq!(old.space, Space::Strip);
     }
 
     #[test]
