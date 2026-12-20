@@ -62,14 +62,26 @@ export function zonesIn(p: Project, space: string | null): Zone[] {
 }
 
 /**
- * Grow the stage so it holds every space. The house scene is drawn across the stage, so this
- * stretches it: only done when asked, never as a side effect of drawing or moving a space.
+ * The stage that just holds every space (and any strip in no space), from 0, 0. The house scene
+ * is drawn across the stage, so changing it stretches that scene: only done when asked, never as
+ * a side effect of drawing or moving a space.
  */
-export function fitStageToSpaces(p: Project): Project {
+export function fittedStage(p: Project): { width: number; height: number } {
   const spaces = spacesOf(p);
-  const w = Math.max(p.stage.width, ...spaces.map((s) => Math.ceil(s.x + s.w)));
-  const h = Math.max(p.stage.height, ...spaces.map((s) => Math.ceil(s.y + s.h)));
-  return w === p.stage.width && h === p.stage.height ? p : { ...p, stage: { width: w, height: h } };
+  if (spaces.length === 0) return p.stage;
+  let [w, h] = [1, 1];
+  for (const s of spaces) [w, h] = [Math.max(w, s.x + s.w), Math.max(h, s.y + s.h)];
+  for (const f of p.fixtures) {
+    if (spaceOf(p, f) !== null) continue;
+    for (const [x, y] of pixelPositions(f).length > 0 ? pixelPositions(f) : f.points) [w, h] = [Math.max(w, x), Math.max(h, y)];
+  }
+  return { width: Math.ceil(w), height: Math.ceil(h) };
+}
+
+/** Grow or shrink the stage to just hold every space (see `fittedStage`). */
+export function fitStageToSpaces(p: Project): Project {
+  const st = fittedStage(p);
+  return st.width === p.stage.width && st.height === p.stage.height ? p : { ...p, stage: st };
 }
 
 /** Does the space reach past the stage (where the house scene is drawn)? */

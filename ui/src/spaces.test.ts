@@ -40,6 +40,9 @@ describe("spaces", () => {
     expect(outsideStage(p, p.spaces![1])).toBe(true);
     expect(outsideStage(p, p.spaces![0])).toBe(false);
     expect(fitStageToSpaces(p).stage).toEqual({ width: 400, height: 100 });
+    // A stage grown too big (by older versions) shrinks back to the spaces.
+    const big = { ...p, stage: { width: 400, height: 900 } };
+    expect(fitStageToSpaces(big).stage).toEqual({ width: 400, height: 100 });
     expect(fixturesIn(p, "space1").map((f) => f.id)).toEqual(["a"]);
     expect(fixturesIn(p, "space2").map((f) => f.id)).toEqual(["b"]);
     expect(spaceOf(p, p.fixtures[2])).toBe(null);
