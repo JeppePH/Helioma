@@ -8,17 +8,21 @@ import type { Simulation } from "./sim/useSimulation";
 import type { Health, LightState, Project, SavedScene, Scene, ScheduleStatus, SignalsView, ZoneLight } from "./types";
 import { Dot, EditableValue, NumberInput } from "./ui";
 import { LIVE_HELP } from "./pageHelp";
+import { ownLook, spaceBounds, spaceById, spaceLight, spaceSchedule, spacesOf, toSpacePatch, zonesIn, type LightPatch } from "./spaces";
 
 interface Props {
   project: Project;
   light: LightState;
   /** The scene the lights show, for the content picture under the LEDs. */
   contentScene?: Scene;
-  onLight: (patch: Partial<LightState> & { resume?: boolean }) => void;
+  onLight: (patch: LightPatch) => void;
   health: Health | null;
   schedule: ScheduleStatus | null;
   sim: Simulation;
   signals: SignalsView | null;
+  /** The picked space: the cards control its light. Null: the whole house. */
+  space?: string | null;
+  setSpace?: (id: string | null) => void;
 }
 
 /** A scene as a strip of its colours: its enabled layers' swatches, top layer first. */
@@ -30,10 +34,17 @@ function sceneThumb(s: SavedScene): string {
 }
 
 /** Everyday control: on/off, brightness, mode and scenes. Applies at once, like a wall switch. */
-export function LiveWorkspace({ project, contentScene, light, onLight, health, schedule, sim, signals }: Props) {
+export function LiveWorkspace({ project, contentScene, light: house, onLight: onHouse, health, schedule: houseSchedule, sim, signals, space = null, setSpace }: Props) {
   const plan = usePlanUnderlay(project);
   const scenes = project.scenes ?? [];
   const modes = project.modes ?? [];
+  // With a space picked, the cards below show and change its light, shaped like the house's.
+  const sp = spaceById(project, space);
+  const light = sp ? spaceLight(house, sp.id) : house;
+  const onLight = (p: LightPatch) => onHouse(sp ? toSpacePatch(sp.id, p) : p);
+  const schedule = sp ? spaceSchedule(houseSchedule, sp.id) : houseSchedule;
+  const own = sp ? ownLook(house, sp.id) : true;
+  const zones = zonesIn(project, space);
   return (
     <div className="workspace">
       <aside className="side live-side">
@@ -47,7 +58,12 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
               <Icon name="power" size={24} />
             </button>
             <div className="grow">
-              <div className="small muted">{light.on ? "Lights on" : "Lights off"}</div>
+              <div className="small muted">
+                {sp && <span className="space-swatch" style={{ background: sp.color, marginRight: 6 }} />}
+                {sp ? `${sp.name} · ` : ""}
+                {light.on ? "Lights on" : "Lights off"}
+                {sp && !house.on && " (the house is off)"}
+              </div>
               {light.on ? (
                 <EditableValue
                   className="big-value"
@@ -86,14 +102,21 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
           </label>
         </div>
 
-        {(project.zones ?? []).length > 0 && <ZonesCard project={project} light={light} onLight={onLight} />}
+        {!sp && spacesOf(project).length > 0 && <SpacesCard project={project} light={house} onLight={onHouse} onPick={setSpace} />}
 
-        <RunningCard light={light} schedule={schedule} project={project} onLight={onLight} />
+        {zones.length > 0 && <ZonesCard project={{ ...project, zones }} light={house} onLight={onHouse} />}
+
+        <RunningCard light={light} schedule={schedule} project={project} onLight={onLight} spaceName={sp?.name ?? null} />
 
         <div className="live-card">
           <div className="section-title">Mode</div>
           <div className="mode-list">
-            <button className={light.mode ? "" : "on"} onClick={() => onLight({ mode: null })}>
+            {sp && (
+              <button className={own ? "" : "on"} onClick={() => onLight({ scene_id: null })} title="Show the house's scene and follow its mode">
+                <Icon name="live" size={15} /> Follow the house
+              </button>
+            )}
+            <button className={light.mode || !own ? "" : "on"} onClick={() => onLight({ mode: null })}>
               <Icon name="identify" size={15} /> By hand
             </button>
             {modes.map((m) => (
@@ -142,16 +165,72 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
         )}
       </aside>
       <div className="center">
-        <SimStage sim={sim} project={project} light={light} signals={signals}>
-          <MapCanvas help={LIVE_HELP} project={project} selected={null} look="show" floorplan={plan} contentScene={contentScene} />
+        <SimStage sim={sim} project={project} light={house} signals={signals}>
+          <MapCanvas
+            help={LIVE_HELP}
+            project={project}
+            selected={null}
+            look="show"
+            floorplan={plan}
+            contentScene={contentScene}
+            spaces={{ list: spacesOf(project), current: space, onPick: setSpace }}
+            fitBox={sp ? spaceBounds(sp) : null}
+          />
         </SimStage>
       </div>
     </div>
   );
 }
 
+/** Each space (building or floor): on/off, brightness, and what it shows. Its name picks it. */
+function SpacesCard({ project, light, onLight, onPick }: { project: Project; light: LightState; onLight: (p: LightPatch) => void; onPick?: (id: string) => void }) {
+  const sceneName = (id: string | null | undefined) => (project.scenes ?? []).find((s) => s.id === id)?.name ?? id ?? "";
+  const modeName = (id: string | null | undefined) => (project.modes ?? []).find((m) => m.id === id)?.name ?? id ?? "";
+  return (
+    <div className="live-card">
+      <div className="section-title">Spaces</div>
+      {spacesOf(project).map((sp) => {
+        const s = spaceLight(light, sp.id);
+        const set = (p: LightPatch) => onLight(toSpacePatch(sp.id, p));
+        const what = !ownLook(light, sp.id)
+          ? "follows the house"
+          : [s.scene_id ? sceneName(s.scene_id) : null, s.mode ? `mode ${modeName(s.mode)}` : null].filter(Boolean).join(" · ");
+        return (
+          <div key={sp.id} style={{ marginTop: 8 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <button className={`small ${s.on ? "on" : ""}`} onClick={() => set({ on: !s.on })} title={s.on ? `Turn ${sp.name} off` : `Turn ${sp.name} on`} aria-pressed={s.on}>
+                <Icon name="power" size={13} />
+              </button>
+              <span className="space-swatch" style={{ background: sp.color }} />
+              <button className="ghost" style={{ padding: "0 4px", fontWeight: 600 }} onClick={() => onPick?.(sp.id)} title={`Show ${sp.name}: its scene, mode and zones`}>
+                {sp.name}
+              </button>
+              <span className="grow" />
+              <span className="small muted">{s.on ? `${Math.round(s.brightness * 100)}%` : "Off"}</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={s.brightness}
+              disabled={!s.on}
+              onChange={(e) => set({ brightness: Number(e.target.value), on: true, fade: 0.15 })}
+              onDoubleClick={() => set({ brightness: 1, on: true, fade: 0.15 })}
+              title="Double-click for full brightness"
+              aria-label={`${sp.name} brightness`}
+              style={{ width: "100%" }}
+            />
+            <div className="small muted">{what}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Each zone on its own: on/off and brightness, on top of the whole house (also a light in Home Assistant). */
-function ZonesCard({ project, light, onLight }: Pick<Props, "project" | "light" | "onLight">) {
+function ZonesCard({ project, light, onLight }: { project: Project; light: LightState; onLight: (p: LightPatch) => void }) {
   const zoneOf = (id: string): ZoneLight => light.zones?.[id] ?? { on: true, brightness: 1 };
   const set = (id: string, z: Partial<ZoneLight>, fade?: number) =>
     onLight({ zones: { ...(light.zones ?? {}), [id]: { ...zoneOf(id), ...z } }, ...(fade !== undefined ? { fade } : {}) });

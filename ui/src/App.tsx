@@ -10,7 +10,7 @@ import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
 import { SpacePicker } from "./SpacePicker";
-import { spaceById } from "./spaces";
+import { mergeLight, spaceById, spaceLight, spaceSchedule, toSpacePatch, type LightPatch } from "./spaces";
 import { useSimulation } from "./sim/useSimulation";
 import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
@@ -134,8 +134,8 @@ export function App() {
   const sceneJson = JSON.stringify(editingScene);
   const savedHasEdit = !!editingScene && (saved?.project.scenes ?? []).some((s) => same(s, editingScene));
   useEffect(() => {
-    if (ws !== "create" || !editingScene || !savedHasEdit || light?.scene_id === editingScene.id) return;
-    setLightNow({ scene_id: editingScene.id, on: true, fade: 0.5 });
+    if (ws !== "create" || !editingScene || !savedHasEdit || scopedLight?.scene_id === editingScene.id) return;
+    setScopedLight({ scene_id: editingScene.id, on: true, fade: 0.5 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneJson, savedHasEdit, ws]);
 
@@ -153,8 +153,8 @@ export function App() {
   }, [saved, projectDirty, project.value]);
 
   /** Change the lights now (on/off, brightness, scene, mode, resume). */
-  function setLightNow(patch: Partial<LightState> & { resume?: boolean; fade?: number }) {
-    if (light) lightPoll.setData({ ...light, ...patch });
+  function setLightNow(patch: LightPatch) {
+    if (light) lightPoll.setData(mergeLight(light, patch));
     api
       .put<LightState>("/api/state", patch)
       .then((s) => {
@@ -164,6 +164,11 @@ export function App() {
       })
       .catch((e: unknown) => setError(message(e)));
   }
+
+  // Scenes, Modes and Live work on the picked space's light (or the house's), in the house's shape.
+  const scopedLight = light && space ? spaceLight(light, space) : light;
+  const scopedSchedule = space ? spaceSchedule(schedule.data, space) : schedule.data;
+  const setScopedLight = (p: LightPatch) => setLightNow(space ? toSpacePatch(space, p) : p);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -331,10 +336,11 @@ export function App() {
             setProject={project.set}
             editing={editingScene?.id ?? null}
             setEditing={setEditing}
-            light={light}
+            light={scopedLight ?? light}
             savedProject={saved.project}
             lightsScene={lightsScene}
-            onLight={setLightNow}
+            onLight={setScopedLight}
+            space={space}
             signals={signals.data}
             sim={sim}
           />
@@ -344,9 +350,10 @@ export function App() {
             project={project.value}
             setProject={project.set}
             savedProject={saved.project}
-            light={light}
-            schedule={schedule.data}
-            onLight={setLightNow}
+            light={scopedLight ?? light}
+            schedule={scopedSchedule}
+            onLight={setScopedLight}
+            space={space}
             dirty={projectDirty}
             signals={signals.data}
             onSimulate={(mode) => {
@@ -387,6 +394,8 @@ export function App() {
             schedule={schedule.data}
             sim={sim}
             signals={signals.data}
+            space={space}
+            setSpace={setSpace}
           />
         )}
         {showHealth && (

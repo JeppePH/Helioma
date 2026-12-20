@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceOf, zonesIn } from "./spaces";
-import type { Fixture, Project } from "./types";
+import { addSpace, boxFrom, fixturesIn, mergeLight, moveSpace, ownLook, removeSpace, spaceLight, spaceOf, toSpacePatch, zonesIn } from "./spaces";
+import type { Fixture, LightState, Project } from "./types";
 
 const strip = (id: string, x0: number, x1: number, zone?: string): Fixture => ({
   id,
@@ -59,5 +59,32 @@ describe("spaces", () => {
     expect(p.spaces).toBeUndefined();
     expect(p.zones?.[0].space).toBeUndefined();
     expect(p.fixtures).toHaveLength(3);
+  });
+});
+
+describe("a space's light", () => {
+  const house: LightState = {
+    on: true,
+    brightness: 0.5,
+    scene: { layers: [] },
+    scene_id: "warm",
+    mode: "day",
+    override_until: null,
+    fade: 1,
+    default_fade: 1,
+  };
+  it("looks like the house's light and changes only the space", () => {
+    const g = spaceLight(house, "garage");
+    expect([g.on, g.brightness, g.scene_id, g.mode]).toEqual([true, 1, null, null]);
+    expect(ownLook(house, "garage")).toBe(false);
+    const patch = toSpacePatch("garage", { scene_id: "blue", on: true, fade: 0.5 });
+    expect(patch).toEqual({ spaces: { garage: { scene_id: "blue", on: true } }, fade: 0.5 });
+    const after = mergeLight(house, patch);
+    expect(after.scene_id).toBe("warm");
+    expect(ownLook(after, "garage")).toBe(true);
+    expect(spaceLight(after, "garage").scene_id).toBe("blue");
+    // Following the house again drops the scene and the mode.
+    const back = mergeLight({ ...after, spaces: { garage: { ...after.spaces!.garage, mode: "night" } } }, toSpacePatch("garage", { scene_id: null }));
+    expect(ownLook(back, "garage")).toBe(false);
   });
 });
