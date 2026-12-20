@@ -162,11 +162,12 @@ button.fold-btn { margin-left: -4px; color: var(--muted); }
 .found-added { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text-2); }
 .found-added:hover { background: var(--panel-2); }
 .found-warn { flex-basis: 100%; padding-left: 16px; }
+.tree-outs { margin: 2px 0 0 15px; padding-left: 4px; border-left: 1px solid var(--line-2); }
 .tree-out { padding: 5px 8px 5px 22px; border-radius: var(--radius); cursor: pointer; }
 .tree-out:hover { background: var(--panel-2); }
 .tree-out.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .lit-tag { display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; font-size: 11px; color: #ffe9a8; }
-.tree-fix { padding: 3px 8px 3px 38px; border-radius: var(--radius); cursor: pointer; display: flex; gap: 6px; color: var(--text-2); }
+.tree-fix { padding: 3px 8px 3px 44px; border-radius: var(--radius); cursor: pointer; display: flex; gap: 6px; color: var(--text-2); }
 .tree-fix:hover { background: var(--panel-2); }
 .tree-fix.sel { background: #1c2333; color: #d7e7ff; }
 .strip-power { font-size: 10px; min-height: 0; padding: 0 5px; line-height: 15px; border-radius: 8px; color: var(--ok); border: 1px solid #2c3a30; text-transform: uppercase; }

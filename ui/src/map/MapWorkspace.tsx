@@ -744,75 +744,79 @@ function OutputsTree({
               </div>
               <span className="small muted">{n.ip}</span>
             </div>
-            {!isFolded && outs.map((o) => {
-              const list = stripsOn(draft, n.id, o);
-              const isActive = active?.node === n.id && active.output === o;
-              const isLit = lit?.node === n.id && lit.output === o;
-              if (list.length === 0 && !isActive && !showEmpty[n.id]) return null;
-              const used = nextStartPixel(draft, n.id, o);
-              const cap = outputCapacity(n);
-              return (
-                <div key={o}>
-                  <div
-                    className={`tree-out ${isActive ? "active" : ""}`}
-                    onClick={() => onActive({ node: n.id, output: o })}
-                    title="Click to draw new fixtures onto this output. With Identify on, the whole output lights white on the real LEDs for 10 s while the rest keeps playing, so you can see where it hangs."
-                  >
-                    <div className="row">
-                      <span className="grow">Out {o}</span>
-                      {isLit && (
-                        <span className="lit-tag" title="Lit white on the real LEDs">
-                          <Icon name="identify" size={13} /> lit
-                        </span>
-                      )}
-                      <span className={`small ${used > cap ? "bad" : "muted"}`}>
-                        {used}/{cap} px
-                      </span>
-                    </div>
-                    <div className="bar">
-                      <div
-                        style={{
-                          width: `${Math.min(100, (used / cap) * 100)}%`,
-                          background: used > cap ? "var(--bad)" : undefined,
-                        }}
-                      />
-                    </div>
-                  </div>
-                  {list.map((f) => (
+            {!isFolded && (
+              <div className="tree-outs">
+              {outs.map((o) => {
+                const list = stripsOn(draft, n.id, o);
+                const isActive = active?.node === n.id && active.output === o;
+                const isLit = lit?.node === n.id && lit.output === o;
+                if (list.length === 0 && !isActive && !showEmpty[n.id]) return null;
+                const used = nextStartPixel(draft, n.id, o);
+                const cap = outputCapacity(n);
+                return (
+                  <div key={o}>
                     <div
-                      key={f.id}
-                      className={`tree-fix ${selIds.includes(f.id) ? "sel" : ""}`}
-                      onClick={(e) => onSel({ kind: "fixture", id: f.id }, e.ctrlKey || e.metaKey || e.shiftKey)}
+                      className={`tree-out ${isActive ? "active" : ""}`}
+                      onClick={() => onActive({ node: n.id, output: o })}
+                      title="Click to draw new fixtures onto this output. With Identify on, the whole output lights white on the real LEDs for 10 s while the rest keeps playing, so you can see where it hangs."
                     >
-                      {f.zone && <span className="zone-dot" style={{ background: zoneColor.get(f.zone) }} />}
-                      <span className="grow" style={{ opacity: f.off ? 0.45 : 1, textDecoration: f.off ? "line-through" : undefined }}>
-                        {f.name}
-                      </span>
-                      {f.max_brightness !== undefined && !f.off && (
-                        <span className="small muted" title="Max brightness">
-                          max {Math.round(f.max_brightness * 100)}%
+                      <div className="row">
+                        <span className="grow">Out {o}</span>
+                        {isLit && (
+                          <span className="lit-tag" title="Lit white on the real LEDs">
+                            <Icon name="identify" size={13} /> lit
+                          </span>
+                        )}
+                        <span className={`small ${used > cap ? "bad" : "muted"}`}>
+                          {used}/{cap} px
                         </span>
-                      )}
-                      <span className="small muted">{f.pixel_count}</span>
-                      <button
-                        className={`ghost strip-power ${f.off ? "off" : ""}`}
-                        title={f.off ? "Off in every scene. Click to turn it on." : "Turn this strip off in every scene (and out of the power count)"}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDraft((p) => updateFixture(p, f.id, { off: f.off ? undefined : true }));
-                        }}
-                      >
-                        {f.off ? "off" : "on"}
-                      </button>
+                      </div>
+                      <div className="bar">
+                        <div
+                          style={{
+                            width: `${Math.min(100, (used / cap) * 100)}%`,
+                            background: used > cap ? "var(--bad)" : undefined,
+                          }}
+                        />
+                      </div>
                     </div>
-                  ))}
-                </div>
-              );
-            })}
-            {!isFolded && anyEmptyHidden && (
-              <button className="ghost small" style={{ marginLeft: 16 }} onClick={() => setShowEmpty({ ...showEmpty, [n.id]: !showEmpty[n.id] })}>
-                {showEmpty[n.id] ? "Hide empty outputs" : "Show all 8 outputs"}
-              </button>
+                    {list.map((f) => (
+                      <div
+                        key={f.id}
+                        className={`tree-fix ${selIds.includes(f.id) ? "sel" : ""}`}
+                        onClick={(e) => onSel({ kind: "fixture", id: f.id }, e.ctrlKey || e.metaKey || e.shiftKey)}
+                      >
+                        {f.zone && <span className="zone-dot" style={{ background: zoneColor.get(f.zone) }} />}
+                        <span className="grow" style={{ opacity: f.off ? 0.45 : 1, textDecoration: f.off ? "line-through" : undefined }}>
+                          {f.name}
+                        </span>
+                        {f.max_brightness !== undefined && !f.off && (
+                          <span className="small muted" title="Max brightness">
+                            max {Math.round(f.max_brightness * 100)}%
+                          </span>
+                        )}
+                        <span className="small muted">{f.pixel_count}</span>
+                        <button
+                          className={`ghost strip-power ${f.off ? "off" : ""}`}
+                          title={f.off ? "Off in every scene. Click to turn it on." : "Turn this strip off in every scene (and out of the power count)"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDraft((p) => updateFixture(p, f.id, { off: f.off ? undefined : true }));
+                          }}
+                        >
+                          {f.off ? "off" : "on"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+              {anyEmptyHidden && (
+                <button className="ghost small" style={{ marginLeft: 16 }} onClick={() => setShowEmpty({ ...showEmpty, [n.id]: !showEmpty[n.id] })}>
+                  {showEmpty[n.id] ? "Hide empty outputs" : "Show all 8 outputs"}
+                </button>
+              )}
+              </div>
             )}
           </div>
         );
