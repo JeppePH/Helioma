@@ -270,6 +270,14 @@ export interface ChaseParams {
   count: number;
   softness: number;
   reverse: boolean;
+  /** Along each strip (older chases have none: strip) or across the map. */
+  space?: Space;
+  /** Across the map: straight bands or rings from the centre. */
+  shape?: "linear" | "radial";
+  /** Across the map, straight: the way it runs (0 = left to right, 90 = top to bottom). */
+  angle?: number;
+  /** Across the map, rings: where they start, 0..1 across the area. */
+  center?: [number, number];
 }
 
 export interface SparkleParams {
