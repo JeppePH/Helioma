@@ -609,6 +609,7 @@ mod tests {
             w: 10.0,
             h: 10.0,
             north: None,
+            floorplan: None,
         });
         assert!(patch(SpacePatch::default()).check(&p).is_ok());
         let missing = patch(SpacePatch {

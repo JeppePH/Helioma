@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../icons";
-import { FloorplanPanel, useFloorplanImage, usePlanSource, WalkBar, walkOrder } from "./Plan";
+import { FloorplanPanel, usePlans, WalkBar, walkOrder } from "./Plan";
 import { api, usePoll } from "../api";
 import {
   addFixture,
@@ -94,8 +94,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   // The floor plan opens from the toolbar, in the right-hand panel.
   const [showPlan, setShowPlan] = useState(false);
   const [planVersion, setPlanVersion] = useState(() => Date.now());
-  const planImg = useFloorplanImage(planVersion, !!draft.floorplan);
-  const planSrc = usePlanSource(planImg, draft.floorplan);
+  const plans = usePlans(draft, planVersion);
   const [measured, setMeasured] = useState<{ a: [number, number]; b: [number, number] } | null>(null);
   // Walk the strips: the fixture ids in order and where we are.
   const [walk, setWalk] = useState<{ ids: string[]; i: number } | null>(null);
@@ -481,7 +480,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               capacityLeft={capacityLeft}
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
               contentScene={contentScene}
-              floorplan={planSrc && draft.floorplan ? { ...draft.floorplan, img: planSrc } : null}
+              floorplan={plans.underlays}
               help={{ title: "Mapping", storageKey: "showMapHelp", defaultOpen: true, content: <Help draft={draft} /> }}
               fitBox={curSpace ? spaceBounds(curSpace) : null}
               spaces={{
@@ -540,9 +539,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
         <aside className="side right">
           {showPlan ? (
             <FloorplanPanel
+              key={space ?? ""}
               draft={draft}
               setDraft={setDraft}
-              img={planImg}
+              space={curSpace}
+              img={plans.images.get(space ?? "") ?? null}
               onUploaded={() => setPlanVersion(Date.now())}
               measuring={tool === "measure"}
               setMeasuring={(on) => setTool(on ? "measure" : "select")}

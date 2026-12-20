@@ -316,24 +316,33 @@ pub struct RecentSession {
 }
 
 impl Shared {
-    fn floorplan_files(&self) -> (PathBuf, PathBuf) {
+    /// The files of the project's floor plan picture (`space` None) or a space's.
+    fn floorplan_files(&self, space: Option<&str>) -> (PathBuf, PathBuf) {
+        let stem = match space {
+            None => "floorplan".to_string(),
+            Some(id) => format!("floorplan-space-{}", crate::ha::zone_slug(id)),
+        };
         (
-            self.data_dir.join("floorplan.bin"),
-            self.data_dir.join("floorplan.type"),
+            self.data_dir.join(format!("{stem}.bin")),
+            self.data_dir.join(format!("{stem}.type")),
         )
     }
 
-    /// The floor plan picture: (MIME type, bytes).
-    pub fn floorplan(&self) -> Option<(String, Vec<u8>)> {
-        let (bin, kind) = self.floorplan_files();
+    /// The floor plan picture of the project (`space` None) or a space: (MIME type, bytes).
+    pub fn floorplan(&self, space: Option<&str>) -> Option<(String, Vec<u8>)> {
+        let (bin, kind) = self.floorplan_files(space);
         let bytes = std::fs::read(bin).ok()?;
         let kind = std::fs::read_to_string(kind).unwrap_or_default();
         Some((kind.trim().to_string(), bytes))
     }
 
-    /// Replace the floor plan picture (None: remove it).
-    pub fn set_floorplan(&self, picture: Option<(&str, &[u8])>) -> std::io::Result<()> {
-        let (bin, kind) = self.floorplan_files();
+    /// Replace the floor plan picture of the project (`space` None) or a space (None: remove it).
+    pub fn set_floorplan(
+        &self,
+        space: Option<&str>,
+        picture: Option<(&str, &[u8])>,
+    ) -> std::io::Result<()> {
+        let (bin, kind) = self.floorplan_files(space);
         match picture {
             Some((k, bytes)) => {
                 std::fs::create_dir_all(&self.data_dir)?;
@@ -356,16 +365,27 @@ impl Shared {
     /// cheap to ask often).
     fn session_digest_now(&self) -> String {
         let project = self.saved.lock().unwrap().clone();
-        let (bin, kind) = self.floorplan_files();
-        let meta = std::fs::metadata(&bin).ok().map(|m| {
-            let t = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            let k = std::fs::read_to_string(&kind).unwrap_or_default();
-            format!("{}:{}:{t}", k.trim(), m.len())
-        });
+        let meta_of = |space: Option<&str>| {
+            let (bin, kind) = self.floorplan_files(space);
+            std::fs::metadata(&bin).ok().map(|m| {
+                let t = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                let k = std::fs::read_to_string(&kind).unwrap_or_default();
+                format!("{}:{}:{t}", k.trim(), m.len())
+            })
+        };
+        let mut meta = meta_of(None);
+        // Spaces' pictures count too (only spaces with a placed plan, so an older file's
+        // fingerprint stays the same).
+        for sp in project.spaces.iter().filter(|s| s.floorplan.is_some()) {
+            if let Some(m) = meta_of(Some(&sp.id)) {
+                let all = meta.get_or_insert_with(String::new);
+                all.push_str(&format!("|{}={m}", sp.id));
+            }
+        }
         crate::session::digest(&project, meta.as_deref().map(|m| ("meta", m.as_bytes())))
     }
 
@@ -395,15 +415,26 @@ impl Shared {
     /// The whole session as a file: the saved project (not unsaved map changes), what the lights
     /// do, and the floor plan picture. No settings, so no passwords.
     pub fn session_file(&self) -> crate::session::SessionFile {
+        let project = (**self.saved.lock().unwrap()).clone();
+        let space_floorplans = project
+            .spaces
+            .iter()
+            .filter(|sp| sp.floorplan.is_some())
+            .filter_map(|sp| {
+                let (k, b) = self.floorplan(Some(&sp.id))?;
+                Some((sp.id.clone(), crate::session::Picture::new(&k, &b)))
+            })
+            .collect();
         crate::session::SessionFile {
             format: crate::session::FORMAT.into(),
             version: crate::session::VERSION,
             saved_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            project: (**self.saved.lock().unwrap()).clone(),
+            project,
             light: Some(self.light.borrow().clone()),
             floorplan_image: self
-                .floorplan()
+                .floorplan(None)
                 .map(|(k, b)| crate::session::Picture::new(&k, &b)),
+            space_floorplans,
         }
     }
 
@@ -460,6 +491,7 @@ impl Shared {
             project.nodes = old.nodes.clone();
             project.fixtures = old.fixtures.clone();
             project.zones = old.zones.clone();
+            project.spaces = old.spaces.clone();
             project.fps = old.fps;
             project.site = old.site;
             project.place = old.place.clone();
@@ -484,6 +516,7 @@ impl Shared {
             crate::session::Loaded {
                 project,
                 light: Some(light),
+                space_floorplans: floorplan.as_ref().map(|_| Default::default()),
                 floorplan,
             },
             None,
@@ -507,8 +540,18 @@ impl Shared {
             Err(ProjectError::Save(e)) => return Err(format!("not opened: {e}")),
         }
         if let Some(pic) = loaded.floorplan {
-            if let Err(e) = self.set_floorplan(pic.as_ref().map(|(k, b)| (k.as_str(), &b[..]))) {
+            if let Err(e) =
+                self.set_floorplan(None, pic.as_ref().map(|(k, b)| (k.as_str(), &b[..])))
+            {
                 tracing::warn!("session floor plan: {e}");
+            }
+        }
+        if let Some(pics) = loaded.space_floorplans {
+            for sp in &project.spaces {
+                let pic = pics.get(&sp.id).map(|(k, b)| (k.as_str(), &b[..]));
+                if let Err(e) = self.set_floorplan(Some(&sp.id), pic) {
+                    tracing::warn!("session floor plan of {}: {e}", sp.name);
+                }
             }
         }
         let current = self.light.borrow().clone();

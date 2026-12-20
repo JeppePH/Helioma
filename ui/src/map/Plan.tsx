@@ -2,7 +2,7 @@
 // and "walk the strips": each strip lights on the real LEDs in turn and you draw where it is.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import type { Fixture, Floorplan, Project } from "../types";
+import type { Fixture, Floorplan, Project, ProjectSpace } from "../types";
 import { NumberInput, Slider } from "../ui";
 
 type SetDraft = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
@@ -69,18 +69,71 @@ function linesOnly(img: HTMLImageElement, color: [number, number, number], thres
   return c;
 }
 
-/** The placed floor plan as the map canvas wants it, so every tab shows the same map. */
-export function usePlanUnderlay(project: Project): PlanUnderlay | null {
+/** The URL of the project's floor plan picture (space null) or a space's. */
+export const planUrl = (space: string | null, version: number) =>
+  space ? `/api/floorplan?space=${encodeURIComponent(space)}&v=${version}` : `/api/floorplan?v=${version}`;
+
+/** Every placed floor plan (the project's under key "", each space's under its id). */
+function placedPlans(project: Project): [string, Floorplan][] {
+  const out: [string, Floorplan][] = project.floorplan ? [["", project.floorplan]] : [];
+  for (const sp of project.spaces ?? []) if (sp.floorplan) out.push([sp.id, sp.floorplan]);
+  return out;
+}
+
+/**
+ * Every placed floor plan as the map canvas wants it (the project's, then each space's), so every
+ * tab shows the same map. `images` has the loaded pictures by key ("" for the project's).
+ */
+export function usePlans(project: Project, version: number): { underlays: PlanUnderlay[]; images: Map<string, HTMLImageElement> } {
+  const plans = placedPlans(project);
+  const keys = plans.map(([k]) => k).join("|");
+  const [images, setImages] = useState<Map<string, HTMLImageElement>>(new Map());
+  useEffect(() => {
+    let alive = true;
+    const next = new Map<string, HTMLImageElement>();
+    const want = keys === "" && !project.floorplan ? [] : keys.split("|");
+    if (want.length === 0) setImages(next);
+    for (const k of want) {
+      const i = new Image();
+      i.onload = () => {
+        if (!alive) return;
+        next.set(k, i);
+        setImages(new Map(next));
+      };
+      i.src = planUrl(k || null, version);
+    }
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys, version]);
+  // "Lines only" pictures are worked out once per picture and setting.
+  const cache = useRef(new Map<string, { img: HTMLImageElement; key: string; src: CanvasImageSource }>());
+  const underlays = plans.flatMap(([k, fp]) => {
+    const img = images.get(k);
+    if (!img || img.naturalWidth === 0) return [];
+    const ck = fp.line_color ? `${fp.line_color.join(",")}|${fp.line_threshold ?? 0.5}` : "";
+    let hit = cache.current.get(k);
+    if (!hit || hit.img !== img || hit.key !== ck) {
+      hit = { img, key: ck, src: fp.line_color ? linesOnly(img, fp.line_color, fp.line_threshold ?? 0.5) : img };
+      cache.current.set(k, hit);
+    }
+    return [{ ...fp, img: hit.src }];
+  });
+  return { underlays, images };
+}
+
+/** The placed floor plans as the map canvas wants them, so every tab shows the same map. */
+export function usePlanUnderlay(project: Project): PlanUnderlay[] {
   const [version] = useState(() => Date.now());
-  const img = useFloorplanImage(version, !!project.floorplan);
-  const src = usePlanSource(img, project.floorplan);
-  return src && project.floorplan ? { ...project.floorplan, img: src } : null;
+  return usePlans(project, version).underlays;
 }
 
 /** Floor plan: upload, opacity, place, and scale it by measuring a known distance. */
 export function FloorplanPanel({
   draft,
   setDraft,
+  space = null,
   img,
   onUploaded,
   measuring,
@@ -92,6 +145,8 @@ export function FloorplanPanel({
 }: {
   draft: Project;
   setDraft: SetDraft;
+  /** Edit this space's floor plan; null: the project's. */
+  space?: ProjectSpace | null;
   img: HTMLImageElement | null;
   onUploaded: () => void;
   measuring: boolean;
@@ -103,7 +158,27 @@ export function FloorplanPanel({
   /** Fit the map view to the content. */
   onFit?: () => void;
 }) {
-  const fp = draft.floorplan;
+  const sid = space?.id ?? null;
+  const fp = sid ? draft.spaces?.find((x) => x.id === sid)?.floorplan : draft.floorplan;
+  /** Change the plan being edited (undefined: remove it). */
+  const withPlan = (p: Project, f: (q: Floorplan | undefined) => Floorplan | undefined): Project => {
+    if (sid) {
+      return {
+        ...p,
+        spaces: (p.spaces ?? []).map((x) => {
+          if (x.id !== sid) return x;
+          const next = f(x.floorplan);
+          const { floorplan: _old, ...rest } = x;
+          void _old;
+          return next ? { ...rest, floorplan: next } : rest;
+        }),
+      };
+    }
+    const next = f(p.floorplan);
+    const { floorplan: _old, ...rest } = p;
+    void _old;
+    return next ? { ...rest, floorplan: next } : rest;
+  };
   const [real, setReal] = useState(100);
   // Plans are often dimensioned in mm; the scale accepts mm, cm or m.
   const [unit, setUnit] = useState<"mm" | "cm" | "m">(() => {
@@ -112,19 +187,20 @@ export function FloorplanPanel({
   });
   useEffect(() => localStorage.setItem("planUnit", unit), [unit]);
   const realCm = real * (unit === "mm" ? 0.1 : unit === "m" ? 100 : 1);
-  const set = (c: Partial<Floorplan>, key?: string) => setDraft((p) => (p.floorplan ? { ...p, floorplan: { ...p.floorplan, ...c } } : p), key);
+  const set = (c: Partial<Floorplan>, key?: string) => setDraft((p) => withPlan(p, (q) => (q ? { ...q, ...c } : q)), key);
 
   const upload = async (file: File) => {
     try {
-      const r = await fetch("/api/floorplan", { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+      const r = await fetch(planUrl(sid, Date.now()), { method: "PUT", headers: { "Content-Type": file.type }, body: file });
       if (!r.ok) throw new Error(await r.text());
       // Place it over the stage width, keeping its shape.
       const url = URL.createObjectURL(file);
       const probe = new Image();
       probe.onload = () => {
         const aspect = probe.naturalHeight / Math.max(1, probe.naturalWidth);
-        const w = draft.stage.width;
-        setDraft((p) => ({ ...p, floorplan: { x: 0, y: 0, w, h: Math.round(w * aspect), opacity: p.floorplan?.opacity ?? 0.5 } }));
+        // Over the space's box, or the stage.
+        const [x, y, w] = space ? [space.x, space.y, space.w] : [0, 0, draft.stage.width];
+        setDraft((p) => withPlan(p, (q) => ({ x, y, w, h: Math.round(w * aspect), opacity: q?.opacity ?? 0.5 })));
         URL.revokeObjectURL(url);
         onUploaded();
       };
@@ -140,19 +216,14 @@ export function FloorplanPanel({
     if (!fp || !measured || len < 1 || realCm <= 0) return;
     const f = realCm / len;
     const [ax, ay] = measured.a;
-    setDraft((p) => {
-      if (!p.floorplan) return p;
-      const q = p.floorplan;
-      const floorplan = { ...q, x: ax + (q.x - ax) * f, y: ay + (q.y - ay) * f, w: q.w * f, h: q.h * f };
-      return { ...p, floorplan };
-    });
+    setDraft((p) => withPlan(p, (q) => (q ? { ...q, x: ax + (q.x - ax) * f, y: ay + (q.y - ay) * f, w: q.w * f, h: q.h * f } : q)));
   };
 
   return (
     <div className="section">
       <div className="row">
         <h3 className="grow" style={{ margin: 0 }}>
-          Floor plan
+          Floor plan{space ? ` · ${space.name}` : ""}
         </h3>
         <button className="ghost small" onClick={onClose}>
           ✕
@@ -160,6 +231,11 @@ export function FloorplanPanel({
       </div>
       <div className="small muted" style={{ margin: "4px 0 8px" }}>
         A drawing or photo of the room under the map, so you place strips where they really are. PNG, JPEG, SVG or WebP.
+        {space
+          ? " Each space (building or floor) has a plan of its own; pick All spaces next to the logo for the plan under everything."
+          : (draft.spaces ?? []).length > 0
+            ? " This is the plan under all spaces; pick a space next to the logo to give it a plan of its own."
+            : ""}
       </div>
       <input
         type="file"
@@ -167,7 +243,7 @@ export function FloorplanPanel({
         accept="image/png,image/jpeg,image/svg+xml,image/webp"
         onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])}
       />
-      <NorthSetting draft={draft} setDraft={setDraft} />
+      <NorthSetting draft={draft} setDraft={setDraft} space={sid} />
       {fp && (
         <>
           <div className="grid2" style={{ marginTop: 8 }}>
@@ -235,6 +311,7 @@ export function FloorplanPanel({
             Plan is {(fp.w / 100).toFixed(2)} × {(fp.h / 100).toFixed(2)} m.
           </div>
           <div className="row" style={{ gap: 6, marginTop: 10 }}>
+            {!space && (
             <button
               className="ghost small"
               onClick={() => {
@@ -245,15 +322,10 @@ export function FloorplanPanel({
             >
               Stage to plan size
             </button>
+            )}
             <button
               className="ghost small danger"
-              onClick={() =>
-                setDraft((p) => {
-                  const next = { ...p };
-                  delete next.floorplan;
-                  return next;
-                })
-              }
+              onClick={() => setDraft((p) => withPlan(p, () => undefined))}
             >
               Remove plan
             </button>
@@ -265,10 +337,15 @@ export function FloorplanPanel({
 }
 
 /** Which way north is on the plan, for the Sky layer's sun side. Drag the dial or type degrees. */
-function NorthSetting({ draft, setDraft }: { draft: Project; setDraft: SetDraft }) {
-  const north = draft.north ?? 0;
+function NorthSetting({ draft, setDraft, space }: { draft: Project; setDraft: SetDraft; space: string | null }) {
+  const sp = space ? draft.spaces?.find((x) => x.id === space) : undefined;
+  const north = sp?.north ?? draft.north ?? 0;
   const setNorth = (v: number) => {
     const n = Math.round((((v % 360) + 360) % 360) * 10) / 10;
+    if (sp) {
+      setDraft((p) => ({ ...p, spaces: (p.spaces ?? []).map((x) => (x.id === sp.id ? { ...x, north: n } : x)) }), `north-${sp.id}`);
+      return;
+    }
     setDraft((p) => {
       const { north: _old, ...rest } = p;
       return n === 0 ? rest : { ...rest, north: n };

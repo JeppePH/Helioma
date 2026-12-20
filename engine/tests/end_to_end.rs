@@ -331,10 +331,30 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn session_saves_and_opens_the_whole_setup_without_secrets() {
+    let plan = helioma_engine::model::Floorplan {
+        x: 0.0,
+        y: 0.0,
+        w: 100.0,
+        h: 100.0,
+        opacity: 0.5,
+        line_color: None,
+        line_threshold: 0.5,
+    };
     let project = Project {
         name: "Living room".into(),
         fixtures: vec![strip("s1", "a", 1, 10)],
         nodes: vec![node("a", Ipv4Addr::LOCALHOST, 6455, false)],
+        spaces: vec![helioma_engine::model::Space {
+            id: "first".into(),
+            name: "1st floor".into(),
+            color: "#fff".into(),
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+            north: None,
+            floorplan: Some(plan),
+        }],
         ..Project::empty()
     };
     let dir = tempfile::tempdir().unwrap();
@@ -347,7 +367,10 @@ async fn session_saves_and_opens_the_whole_setup_without_secrets() {
         home_assistant: true,
     });
     shared
-        .set_floorplan(Some(("image/png", &[9, 8, 7])))
+        .set_floorplan(None, Some(("image/png", &[9, 8, 7])))
+        .unwrap();
+    shared
+        .set_floorplan(Some("first"), Some(("image/webp", &[5, 5])))
         .unwrap();
     shared
         .change_light(helioma_engine::state::LightStatePatch {
@@ -379,7 +402,8 @@ async fn session_saves_and_opens_the_whole_setup_without_secrets() {
     other.name = "Something else".into();
     other.fixtures.clear();
     shared.apply_project(other, true).unwrap();
-    shared.set_floorplan(None).unwrap();
+    shared.set_floorplan(None, None).unwrap();
+    shared.set_floorplan(Some("first"), None).unwrap();
     shared
         .change_light(helioma_engine::state::LightStatePatch {
             brightness: Some(0.9),
@@ -393,8 +417,12 @@ async fn session_saves_and_opens_the_whole_setup_without_secrets() {
     assert_eq!(shared.project.borrow().name, "Living room");
     assert_eq!(shared.saved.lock().unwrap().fixtures.len(), 1);
     assert_eq!(
-        shared.floorplan(),
+        shared.floorplan(None),
         Some(("image/png".into(), vec![9, 8, 7]))
+    );
+    assert_eq!(
+        shared.floorplan(Some("first")),
+        Some(("image/webp".into(), vec![5, 5]))
     );
     assert!((shared.light.borrow().brightness - 0.3).abs() < 1e-6);
     // The project that was replaced is in the backups.
@@ -431,7 +459,10 @@ async fn session_saves_and_opens_the_whole_setup_without_secrets() {
     .unwrap();
     again.open_session(plain).unwrap();
     assert_eq!(again.project.borrow().name, "Plain");
-    assert_eq!(again.floorplan(), Some(("image/png".into(), vec![9, 8, 7])));
+    assert_eq!(
+        again.floorplan(None),
+        Some(("image/png".into(), vec![9, 8, 7]))
+    );
     let bad = dir.path().join("bad.helioma");
     std::fs::write(&bad, "{\"format\":\"helioma-session\"}").unwrap();
     assert!(again.open_session(bad).is_err());
@@ -448,7 +479,9 @@ async fn new_session_starts_empty_or_keeps_the_map() {
     };
     let dir = tempfile::tempdir().unwrap();
     let shared = start(dir.path(), &project).await;
-    shared.set_floorplan(Some(("image/png", &[1]))).unwrap();
+    shared
+        .set_floorplan(None, Some(("image/png", &[1])))
+        .unwrap();
     let file = dir.path().join("living.helioma");
     shared.save_session(Some(file.clone())).unwrap();
 
@@ -459,14 +492,14 @@ async fn new_session_starts_empty_or_keeps_the_map() {
         (None, "Untitled", false)
     );
     assert_eq!(shared.saved.lock().unwrap().fixtures.len(), 1);
-    assert!(shared.floorplan().is_some());
+    assert!(shared.floorplan(None).is_some());
     assert_eq!(info.recent[0].path, file, "the old session stays in Recent");
 
     // Empty: nothing left, and Save needs Save as.
     let info = shared.new_session(false).unwrap();
     assert!(!info.changed);
     assert!(shared.saved.lock().unwrap().fixtures.is_empty());
-    assert!(shared.floorplan().is_none());
+    assert!(shared.floorplan(None).is_none());
     let light = shared.light.borrow().clone();
     assert!(light.scene.layers.is_empty(), "no free look left over");
     assert_eq!((light.scene_id, light.mode), (None, None));
@@ -505,6 +538,7 @@ async fn spaces_show_their_own_scenes_and_modes() {
         w: 200.0,
         h: 20.0,
         north: None,
+        floorplan: None,
     };
     let mut garage_strip = strip("s2", "a", 2, 50);
     garage_strip.points = vec![[0.0, 40.0], [200.0, 40.0]];

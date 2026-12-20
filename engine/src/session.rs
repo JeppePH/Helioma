@@ -37,6 +37,9 @@ pub struct SessionFile {
     /// The floor plan picture. None in a session file: the session has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floorplan_image: Option<Picture>,
+    /// Floor plan pictures of spaces, by space id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub space_floorplans: std::collections::BTreeMap<String, Picture>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +82,8 @@ pub struct Loaded {
     /// Some(None): a session without a floor plan (remove the current one).
     /// None: a plain project file, which says nothing about the picture (keep the current one).
     pub floorplan: Option<Option<(String, Vec<u8>)>>,
+    /// The spaces' floor plan pictures, by space id. None: a plain project file (keep them).
+    pub space_floorplans: Option<std::collections::BTreeMap<String, (String, Vec<u8>)>>,
 }
 
 /// Read a session file, or a plain project file (`project.json`, a backup, an example).
@@ -99,10 +104,15 @@ pub fn parse(text: &str) -> Result<Loaded, String> {
             Some(p) => Some((p.kind.clone(), p.bytes()?)),
             None => None,
         };
+        let mut spaces = std::collections::BTreeMap::new();
+        for (id, p) in &s.space_floorplans {
+            spaces.insert(id.clone(), (p.kind.clone(), p.bytes()?));
+        }
         Loaded {
             project: s.project,
             light: s.light,
             floorplan: Some(floorplan),
+            space_floorplans: Some(spaces),
         }
     } else if value.get("stage").is_some() && value.get("name").is_some() {
         let project: Project =
@@ -111,6 +121,7 @@ pub fn parse(text: &str) -> Result<Loaded, String> {
             project,
             light: None,
             floorplan: None,
+            space_floorplans: None,
         }
     } else {
         return Err("not a Helioma session or project file".into());
@@ -232,10 +243,15 @@ mod tests {
             project: project.clone(),
             light: Some(LightState::default()),
             floorplan_image: Some(Picture::new("image/png", &[1, 2, 3, 250])),
+            space_floorplans: [("first".to_string(), Picture::new("image/jpeg", &[7]))].into(),
         };
         let text = serde_json::to_string(&s).unwrap();
         let l = parse(&text).unwrap();
         assert_eq!(l.project.name, "Living room");
+        assert_eq!(
+            l.space_floorplans.unwrap()["first"],
+            ("image/jpeg".to_string(), vec![7])
+        );
         assert_eq!(l.light, Some(LightState::default()));
         assert_eq!(
             l.floorplan,

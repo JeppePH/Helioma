@@ -373,25 +373,32 @@ fn same_secret(a: &str, b: &str) -> bool {
             == 0
 }
 
-/// The floor plan picture (PNG, JPEG, SVG or WebP), stored in the data folder.
-async fn get_floorplan(State(s): S) -> Response {
-    let dir = &s.data_dir;
-    let kind = std::fs::read_to_string(dir.join("floorplan.type")).unwrap_or_default();
-    match std::fs::read(dir.join("floorplan.bin")) {
-        Ok(bytes) => (
+#[derive(Deserialize)]
+struct PlanQuery {
+    /// A space's floor plan (its id). Absent: the project's.
+    #[serde(default)]
+    space: Option<String>,
+}
+
+/// The floor plan picture (PNG, JPEG, SVG or WebP) of the project or a space (`?space=<id>`),
+/// stored in the data folder.
+async fn get_floorplan(State(s): S, Query(q): Query<PlanQuery>) -> Response {
+    match s.floorplan(q.space.as_deref()) {
+        Some((kind, bytes)) => (
             [
-                (axum::http::header::CONTENT_TYPE, kind.trim().to_string()),
+                (axum::http::header::CONTENT_TYPE, kind),
                 (axum::http::header::CACHE_CONTROL, "no-cache".to_string()),
             ],
             bytes,
         )
             .into_response(),
-        Err(_) => err(StatusCode::NOT_FOUND, "no floor plan".to_string()),
+        None => err(StatusCode::NOT_FOUND, "no floor plan".to_string()),
     }
 }
 
 async fn put_floorplan(
     State(s): S,
+    Query(q): Query<PlanQuery>,
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
@@ -400,17 +407,13 @@ async fn put_floorplan(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    if !["image/png", "image/jpeg", "image/svg+xml", "image/webp"].contains(&kind.as_str()) {
+    if !crate::session::PICTURE_TYPES.contains(&kind.as_str()) {
         return err(
             StatusCode::BAD_REQUEST,
             format!("{kind} is not a PNG, JPEG, SVG or WebP picture"),
         );
     }
-    let dir = &s.data_dir;
-    let res = std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::write(dir.join("floorplan.bin"), &body))
-        .and_then(|_| std::fs::write(dir.join("floorplan.type"), &kind));
-    match res {
+    match s.set_floorplan(q.space.as_deref(), Some((&kind, &body))) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }

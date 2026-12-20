@@ -68,6 +68,8 @@ export interface ProjectSpace {
   h: number;
   /** Which way north is here, degrees clockwise from up. Absent: the project's. */
   north?: number;
+  /** This space's own floor plan (picture: GET/PUT /api/floorplan?space=<id>). */
+  floorplan?: Floorplan;
 }
 
 export interface Project {
