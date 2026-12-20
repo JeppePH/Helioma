@@ -61,12 +61,20 @@ export function zonesIn(p: Project, space: string | null): Zone[] {
   return space === null ? zones : zones.filter((z) => zoneSpace(p, z) === space);
 }
 
-/** Grow the stage so it holds every space (the house scene is drawn across the stage). */
+/**
+ * Grow the stage so it holds every space. The house scene is drawn across the stage, so this
+ * stretches it: only done when asked, never as a side effect of drawing or moving a space.
+ */
 export function fitStageToSpaces(p: Project): Project {
   const spaces = spacesOf(p);
   const w = Math.max(p.stage.width, ...spaces.map((s) => Math.ceil(s.x + s.w)));
   const h = Math.max(p.stage.height, ...spaces.map((s) => Math.ceil(s.y + s.h)));
   return w === p.stage.width && h === p.stage.height ? p : { ...p, stage: { width: w, height: h } };
+}
+
+/** Does the space reach past the stage (where the house scene is drawn)? */
+export function outsideStage(p: Project, s: ProjectSpace): boolean {
+  return s.x < 0 || s.y < 0 || s.x + s.w > p.stage.width || s.y + s.h > p.stage.height;
 }
 
 /** A box from two corners, in whole centimetres. */
@@ -88,11 +96,11 @@ export function addSpace(p: Project, box: { x: number; y: number; w: number; h: 
     color: SPACE_COLORS[spaces.length % SPACE_COLORS.length],
     ...box,
   };
-  return { project: fitStageToSpaces({ ...p, spaces: [...spaces, space] }), id };
+  return { project: { ...p, spaces: [...spaces, space] }, id };
 }
 
 export function updateSpace(p: Project, id: string, change: Partial<Omit<ProjectSpace, "id">>): Project {
-  return fitStageToSpaces({ ...p, spaces: spacesOf(p).map((s) => (s.id === id ? { ...s, ...change } : s)) });
+  return { ...p, spaces: spacesOf(p).map((s) => (s.id === id ? { ...s, ...change } : s)) };
 }
 
 /** Move a space with every strip in it (and its floor plan, if it has one). */
@@ -106,7 +114,7 @@ export function moveSpace(p: Project, id: string, dx: number, dy: number): Proje
     fixtures: p.fixtures.map((f) => (inside.has(f.id) ? { ...f, points: f.points.map(([x, y]) => [r(x + dx), r(y + dy)] as Pt) } : f)),
     spaces: spacesOf(p).map((x) => (x.id === id ? { ...x, x: r(x.x + dx), y: r(x.y + dy) } : x)),
   };
-  return fitStageToSpaces(moved);
+  return moved;
 }
 
 /** Remove a space's box. Its strips stay where they are; its zones are no longer tied to it. */
