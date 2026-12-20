@@ -569,7 +569,7 @@ async fn get_backup(State(s): S, Path(name): Path<String>) -> Response {
     match std::fs::read_to_string(s.data_dir.join("backups").join(&name)) {
         Ok(text) => match serde_json::from_str::<crate::model::Project>(&text) {
             Ok(mut p) => {
-                crate::signals::migrate_layer_bindings(&mut p);
+                crate::signals::migrate_project(&mut p);
                 Json(p).into_response()
             }
             Err(e) => err(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
