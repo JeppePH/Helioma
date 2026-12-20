@@ -499,13 +499,25 @@ impl OutputFrame {
         //    neighbouring pixels one step higher, in a fixed pattern. Nothing changes from frame to
         //    frame, so a steady scene never flickers (temporal dithering did: 0/1 toggling is very
         //    visible on WS281x at 40 fps), and in a fade each pixel steps once, at its own moment.
+        //    The step is taken by the colour as a whole: the brightest channel is dithered and the
+        //    others follow it in proportion. Dithering each channel on its own gave neighbouring
+        //    pixels different colours when dim (warm white as 3,1,0 next to 4,2,1: orange next
+        //    to white), so a steady colour showed as a mix of tints.
         for (i, p) in self.pixels.iter().enumerate() {
             let s = scale[p.node as usize];
             let mut rgb = [0u8; 3];
             let mut shown = [0u8; 3];
+            let v = self.lin[i].map(|x| x * s * 255.0);
+            let peak = v[0].max(v[1]).max(v[2]);
+            // Level of the brightest channel for this pixel, and the factor to bring the colour
+            // to it (0 for black).
+            let level = (peak + DITHER[(p.ctx.index & 15) as usize])
+                .floor()
+                .clamp(0.0, 255.0);
+            let to_level = if peak > 0.0 { level / peak } else { 0.0 };
             #[allow(clippy::needless_range_loop)]
             for k in 0..3 {
-                let v = self.lin[i][k] * s * 255.0;
+                let v = v[k];
                 // The preview shows the colour meant, before white balance corrects the LEDs.
                 let b = p.balance[k];
                 shown[k] = if b > 0.0 {
@@ -514,7 +526,7 @@ impl OutputFrame {
                     0
                 };
                 rgb[k] = if self.dither {
-                    (v + DITHER[(p.ctx.index & 15) as usize]).clamp(0.0, 255.0) as u8
+                    (v * to_level + 0.5).clamp(0.0, 255.0) as u8
                 } else {
                     (v + 0.5).clamp(0.0, 255.0) as u8
                 };
@@ -950,6 +962,23 @@ mod tests {
         assert!(v.iter().all(|&x| x == 40 || x == 41));
         let avg = v.iter().map(|&x| x as f32).sum::<f32>() / 160.0;
         assert!((avg - 40.6).abs() < 0.05, "{avg}");
+        // A dim warm white shows as one tint: pixels are either colour A or a step brighter
+        // colour B, never a mix like orange next to white.
+        f.render(
+            &solid([3.6 / 255.0, 1.8 / 255.0, 0.45 / 255.0]),
+            0.0,
+            1.0,
+            None,
+        );
+        let mut tints: Vec<[u8; 3]> = (0..160)
+            .map(|i| [0, 1, 2].map(|k| f.slots[0].data[i * 3 + k]))
+            .collect();
+        tints.sort();
+        tints.dedup();
+        assert_eq!(tints.len(), 2, "{tints:?}");
+        assert!((0..3).all(|k| tints[0][k] <= tints[1][k]), "{tints:?}");
+        assert_eq!(tints[0][0], 3);
+        assert_eq!(tints[1][0], 4);
         // Full and black stay exact.
         f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
         assert_eq!(&f.slots[0].data[0..3], &[255, 0, 0]);
