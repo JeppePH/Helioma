@@ -20,6 +20,7 @@ fn project() -> Project {
         id: id.into(),
         name: id.into(),
         scene: Scene {
+            strips: vec![],
             layers: vec![Layer {
                 generator: helioma_engine::generators::Generator::Solid { color: c },
                 ..Layer::default()
@@ -31,6 +32,7 @@ fn project() -> Project {
         id: "day".into(),
         name: "Day".into(),
         scene: Scene {
+            strips: vec![],
             layers: vec![Layer {
                 follow: vec![Follow {
                     param: "kelvin".into(),

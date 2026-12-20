@@ -18,7 +18,7 @@ export function addScene(p: Project, name: string, scene: Scene): { project: Pro
     name,
     scenes.map((s) => s.id),
   );
-  return { project: { ...p, scenes: [...scenes, { id, name, layers: structuredClone(scene.layers) }] }, id };
+  return { project: { ...p, scenes: [...scenes, { id, name, layers: structuredClone(scene.layers), ...(scene.strips?.length ? { strips: structuredClone(scene.strips) } : {}) }] }, id };
 }
 
 export function updateScene(p: Project, id: string, f: (s: SavedScene) => SavedScene): Project {

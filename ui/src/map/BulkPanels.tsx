@@ -231,6 +231,12 @@ export function MultiInspector({
   const zonesIn = new Set(fs.map((f) => f.zone ?? ""));
   const outputs = new Set(fs.map((f) => `${f.patch.node}|${f.patch.output}`));
   const [gap, setGap] = useState(10);
+  const offCount = fs.filter((f) => f.off).length;
+  const setOff = (off: boolean) =>
+    setDraft((p) => ({
+      ...p,
+      fixtures: p.fixtures.map((f) => (ids.includes(f.id) ? { ...f, off: off || undefined } : f)),
+    }));
   const b = bounds(fs);
   const alignBtn = (edge: Edge, label: string, title: string) => (
     <button className="ghost small" title={title} onClick={() => setDraft((p) => align(p, ids, edge))}>
@@ -250,6 +256,18 @@ export function MultiInspector({
           {px.toLocaleString()} px on {outputs.size} output
           {outputs.size === 1 ? "" : "s"}
           {b ? ` · ${((b[2] - b[0]) / 100).toFixed(2)} × ${((b[3] - b[1]) / 100).toFixed(2)} m` : ""}
+        </div>
+      </div>
+      <div className="section">
+        <h3>Light</h3>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <button className="ghost small" onClick={() => setOff(false)} disabled={offCount === 0}>
+            Turn on
+          </button>
+          <button className="ghost small" onClick={() => setOff(true)} disabled={offCount === fs.length}>
+            Turn off
+          </button>
+          <span className="small muted">{offCount === 0 ? "All on" : offCount === fs.length ? "All off in every scene" : `${offCount} of ${fs.length} off`}</span>
         </div>
       </div>
       <div className="section">

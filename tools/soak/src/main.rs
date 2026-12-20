@@ -162,6 +162,7 @@ pub fn project() -> Project {
             id: "busy".into(),
             name: "Busy".into(),
             scene: Scene {
+                strips: vec![],
                 layers: vec![
                     layer("fire", Generator::Noise(fire(0.7, 1.0)), Blend::Normal, 1.0),
                     layer(

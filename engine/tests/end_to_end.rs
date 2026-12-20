@@ -523,6 +523,7 @@ async fn spaces_show_their_own_scenes_and_modes() {
         id: id.into(),
         name: id.into(),
         scene: Scene {
+            strips: vec![],
             layers: vec![Layer {
                 generator: Generator::Solid { color },
                 ..Layer::default()

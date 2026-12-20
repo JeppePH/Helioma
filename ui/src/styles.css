@@ -169,6 +169,8 @@ button.fold-btn { margin-left: -4px; color: var(--muted); }
 .tree-fix { padding: 3px 8px 3px 38px; border-radius: var(--radius); cursor: pointer; display: flex; gap: 6px; color: var(--text-2); }
 .tree-fix:hover { background: var(--panel-2); }
 .tree-fix.sel { background: #1c2333; color: #d7e7ff; }
+.strip-power { font-size: 10px; min-height: 0; padding: 0 5px; line-height: 15px; border-radius: 8px; color: var(--ok); border: 1px solid #2c3a30; text-transform: uppercase; }
+.strip-power.off { color: var(--muted); border-color: var(--line-2); }
 .bar { height: 3px; background: #22262c; border-radius: 2px; overflow: hidden; margin-top: 4px; }
 .bar > div { height: 100%; background: var(--ok); }
 
@@ -555,3 +557,14 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .menu button.on { background: var(--panel-3); }
 .accent-text { color: var(--accent) !important; }
 .space-group { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; display: flex; align-items: center; gap: 6px; }
+
+/* Scene: per-strip opacity, mute and solo */
+.strip-looks { display: grid; gap: 2px; margin-top: 8px; }
+.strip-look { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.strip-look .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip-look input[type="range"] { width: 80px; flex: none; }
+.strip-look .pct { width: 32px; text-align: right; flex: none; }
+.strip-look .zone-dot { flex: none; }
+.strip-look .ms { min-width: 22px; padding: 0 4px; flex: none; }
+.strip-look .ms.mute { background: #3a2a14; color: #ffc46b; border-color: #6b4a1c; }
+.strip-look .ms.solo { background: #13283a; color: #8cc8ff; border-color: #24507a; }

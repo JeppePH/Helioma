@@ -678,6 +678,7 @@ mod tests {
     #[test]
     fn layer_bindings_change_only_their_scene() {
         let scene = Scene {
+            strips: vec![],
             layers: vec![Layer {
                 id: "white".into(),
                 ..Layer::default()
@@ -712,6 +713,7 @@ mod tests {
     #[test]
     fn follows_set_any_number_of_a_layer() {
         let scene = Scene {
+            strips: vec![],
             layers: vec![Layer {
                 id: "sparkle".into(),
                 generator: Generator::Sparkle(Default::default()),
@@ -756,6 +758,7 @@ mod tests {
             id: "day".into(),
             name: "Day".into(),
             scene: Scene {
+                strips: vec![],
                 layers: vec![Layer {
                     id: "white".into(),
                     ..Layer::default()
@@ -944,6 +947,7 @@ mod tests {
     #[test]
     fn paused_follow_keeps_the_setting() {
         let scene = Scene {
+            strips: vec![],
             layers: vec![Layer {
                 follow: vec![Follow {
                     param: "opacity".into(),

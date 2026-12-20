@@ -4,7 +4,7 @@ import { MapCanvas } from "../map/MapCanvas";
 import { usePlanUnderlay } from "../map/Plan";
 import { areaAround, stageArea } from "../transform";
 import { fixturesIn, spaceBounds, spaceById, spacesOf, zonesIn } from "../spaces";
-import type { Area, Blend, Generator, Layer, LightState, Project, Scene, SignalsView } from "../types";
+import type { Area, Blend, Fixture, Generator, Layer, LightState, Project, Scene, SignalsView, StripLook } from "../types";
 import { NumberInput, Slider } from "../ui";
 import { Icon } from "../icons";
 import { signalLabel, signalNames, windFromForPlan, wrapOf } from "../signals";
@@ -418,6 +418,12 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             </div>
           ))}
         </div>
+        <StripLooks
+          fixtures={sp ? fixturesIn(project, sp.id) : project.fixtures}
+          zones={project.zones ?? []}
+          looks={scene.strips ?? []}
+          onChange={(strips, key) => setScene((s) => ({ ...s, strips: strips.length ? strips : undefined }), key)}
+        />
       </aside>
       <div className="center">
         <div className="toolbar">
@@ -546,6 +552,104 @@ function AreaEditor({
       <div className="small muted" style={{ marginTop: 4 }}>
         Or drag the box on the map: corners resize, the round handle rotates.
       </div>
+    </div>
+  );
+}
+
+/** A strip look with only what differs from the default, or null when nothing does. */
+function tidyLook(l: StripLook): StripLook | null {
+  const out: StripLook = { id: l.id };
+  if (l.opacity !== undefined && l.opacity < 0.995) out.opacity = Math.max(0, l.opacity);
+  if (l.mute) out.mute = true;
+  if (l.solo) out.solo = true;
+  return Object.keys(out).length > 1 ? out : null;
+}
+
+/** Per-strip opacity, Mute and Solo in this scene. Folded by default; the head sums it up. */
+function StripLooks({
+  fixtures,
+  zones,
+  looks,
+  onChange,
+}: {
+  fixtures: Fixture[];
+  zones: { id: string; color: string }[];
+  looks: StripLook[];
+  onChange: (looks: StripLook[], key?: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const zoneColor = new Map(zones.map((z) => [z.id, z.color]));
+  const byId = new Map(looks.map((l) => [l.id, l]));
+  const anySolo = looks.some((l) => l.solo);
+  const set = (id: string, change: Partial<StripLook>, key?: string) => {
+    const next = tidyLook({ ...(byId.get(id) ?? { id }), ...change });
+    const rest = looks.filter((l) => l.id !== id);
+    onChange(next ? [...rest, next] : rest, key);
+  };
+  const here = new Set(fixtures.map((f) => f.id));
+  const mine = looks.filter((l) => here.has(l.id));
+  const muted = mine.filter((l) => l.mute).length;
+  const solo = mine.filter((l) => l.solo).length;
+  const dimmed = mine.filter((l) => !l.mute && (l.opacity ?? 1) < 1).length;
+  const summary =
+    mine.length === 0
+      ? "Every strip shows the whole scene"
+      : [solo && `${solo} solo`, muted && `${muted} muted`, dimmed && `${dimmed} dimmed`].filter(Boolean).join(" · ");
+  const sorted = [...fixtures].sort((a, b) => (a.zone ?? "").localeCompare(b.zone ?? "") || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return (
+    <div className="section">
+      <div className="row">
+        <button className="ghost fold-btn" onClick={() => setOpen(!open)} title={open ? "Fold" : "Show every strip"}>
+          <Icon name="chevron" size={14} className={open ? "" : "folded"} />
+        </button>
+        <h3 className="grow" style={{ margin: 0, cursor: "pointer" }} onClick={() => setOpen(!open)}>
+          Strips
+        </h3>
+        {mine.length > 0 && (
+          <button className="ghost small" onClick={() => onChange(looks.filter((l) => !here.has(l.id)))} title="Every strip back to full, no mute or solo">
+            Reset
+          </button>
+        )}
+      </div>
+      <div className={`small ${anySolo ? "warn" : "muted"}`} style={{ marginTop: 4 }}>
+        {summary}
+        {anySolo && ": only solo strips light in this scene"}
+      </div>
+      {open && (
+        <div className="strip-looks">
+          {sorted.length === 0 && <div className="small muted">No strips here yet.</div>}
+          {sorted.map((f) => {
+            const l = byId.get(f.id);
+            const op = l?.opacity ?? 1;
+            const dark = f.off || l?.mute || (anySolo && !l?.solo);
+            return (
+              <div key={f.id} className="strip-look">
+                {f.zone ? <span className="zone-dot" style={{ background: zoneColor.get(f.zone) }} /> : <span className="zone-dot" />}
+                <span className="grow name" style={{ opacity: dark ? 0.45 : 1 }} title={f.off ? `${f.name}: off in the wiring (Mapping)` : f.name}>
+                  {f.name}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={op}
+                  title={`Opacity ${Math.round(op * 100)}% (double-click: 100%)`}
+                  onChange={(e) => set(f.id, { opacity: Number(e.target.value) }, `strip-op-${f.id}`)}
+                  onDoubleClick={() => set(f.id, { opacity: 1 })}
+                />
+                <span className="small muted pct">{Math.round(op * 100)}%</span>
+                <button className={`small ms ${l?.mute ? "on mute" : "ghost"}`} title="Mute: dark in this scene" onClick={() => set(f.id, { mute: !l?.mute })}>
+                  M
+                </button>
+                <button className={`small ms ${l?.solo ? "on solo" : "ghost"}`} title="Solo: when any strip is solo, only solo strips light" onClick={() => set(f.id, { solo: !l?.solo })}>
+                  S
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

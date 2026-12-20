@@ -24,7 +24,7 @@ import {
 } from "../edit";
 import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
 import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, ProjectSpace, Scene, Shape } from "../types";
-import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput } from "../ui";
+import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput, Slider } from "../ui";
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
 import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
@@ -785,8 +785,25 @@ function OutputsTree({
                       onClick={(e) => onSel({ kind: "fixture", id: f.id }, e.ctrlKey || e.metaKey || e.shiftKey)}
                     >
                       {f.zone && <span className="zone-dot" style={{ background: zoneColor.get(f.zone) }} />}
-                      <span className="grow">{f.name}</span>
+                      <span className="grow" style={{ opacity: f.off ? 0.45 : 1, textDecoration: f.off ? "line-through" : undefined }}>
+                        {f.name}
+                      </span>
+                      {f.max_brightness !== undefined && !f.off && (
+                        <span className="small muted" title="Max brightness">
+                          max {Math.round(f.max_brightness * 100)}%
+                        </span>
+                      )}
                       <span className="small muted">{f.pixel_count}</span>
+                      <button
+                        className={`ghost strip-power ${f.off ? "off" : ""}`}
+                        title={f.off ? "Off in every scene. Click to turn it on." : "Turn this strip off in every scene (and out of the power count)"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDraft((p) => updateFixture(p, f.id, { off: f.off ? undefined : true }));
+                        }}
+                      >
+                        {f.off ? "off" : "on"}
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -987,6 +1004,25 @@ function FixtureInspector({
           {pending && <span className="warn"> · not on the lights yet</span>}
         </div>
         {over && <div className="small bad">Runs past the end of this output ({unis.length * 170} px). Use another output or fewer pixels.</div>}
+      </div>
+
+      <div className="section">
+        <div className="grid2">
+          <label title="Off: this strip stays dark in every scene and is left out of the power count, e.g. while it is broken or not finished. Identify still lights it.">
+            Light
+          </label>
+          <label className="switch small">
+            <input type="checkbox" checked={!f.off} onChange={(e) => set({ off: e.target.checked ? undefined : true })} />
+            {f.off ? <span className="warn">Off in every scene</span> : "On"}
+          </label>
+          <label title="The most this strip gives in every scene, to match a strip that is brighter than the others">Max brightness</label>
+          <Slider
+            value={f.max_brightness ?? 1}
+            defaultValue={1}
+            onChange={(v) => set({ max_brightness: v >= 0.995 ? undefined : v }, `maxb-${f.id}`)}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+        </div>
       </div>
 
       <div className="section">
@@ -1445,12 +1481,15 @@ function NodeInspector({
   );
 }
 
-/** Estimated current of a node's strips at full white (all three channels at full, plus idle current). */
+/** Estimated current of a node's strips at full white (all three channels at full, plus idle current). White balance is not counted. */
 function fullWhiteAmps(p: Project, node: string): number {
   const ma = p.power?.ma_per_channel ?? 20;
   const idle = p.power?.idle_ma_per_led ?? 1;
-  const px = p.fixtures.filter((f) => f.patch.node === node).reduce((a, f) => a + f.pixel_count, 0);
-  return (px * (3 * ma + idle)) / 1000;
+  // Strips switched off are left out; max brightness lowers a strip's share.
+  const strips = p.fixtures.filter((f) => f.patch.node === node && !f.off);
+  const px = strips.reduce((a, f) => a + f.pixel_count, 0);
+  const lit = strips.reduce((a, f) => a + f.pixel_count * Math.min(1, Math.max(0, f.max_brightness ?? 1)), 0);
+  return (lit * 3 * ma + px * idle) / 1000;
 }
 
 function Help({ draft }: { draft: Project }) {

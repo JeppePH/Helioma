@@ -56,6 +56,8 @@ struct MappedPixel {
     order: [u8; 3],
     /// Most each channel may give (white balance), 0..1.
     balance: [f32; 3],
+    /// The strip's wiring light factor: 0 when switched off, else its max brightness.
+    wiring: f32,
     /// Index in `OutputFrame::zone_gain` (the last entry: no zone).
     zone: u16,
     /// Byte offset of this pixel in the preview buffer.
@@ -134,6 +136,7 @@ impl OutputFrame {
             fixture: u32,
             order: [u8; 3],
             balance: [f32; 3],
+            wiring: f32,
             zone: u16,
             preview: u32,
             space: u16,
@@ -190,6 +193,7 @@ impl OutputFrame {
                     balance: crate::model::clamp_balance(
                         f.white_balance.unwrap_or(project.power.white_balance),
                     ),
+                    wiring: f.wiring_gain(),
                     zone: zone_of(project, f),
                     preview: (preview_offsets[fi] + i as u32) * 3,
                     space,
@@ -213,6 +217,7 @@ impl OutputFrame {
                             .as_deref()
                             .map(crate::render::zone_hash)
                             .unwrap_or(crate::render::ZONE_NONE),
+                        strip: crate::render::strip_hash(&f.id),
                     },
                 });
             }
@@ -276,6 +281,7 @@ impl OutputFrame {
                 fixture: p.fixture,
                 order: p.order,
                 balance: p.balance,
+                wiring: p.wiring,
                 zone: p.zone,
                 preview: p.preview,
                 space: p.space,
@@ -289,7 +295,11 @@ impl OutputFrame {
         let amps_per_unit = project.power.ma_per_channel.max(0.0) / 1000.0;
         let idle_amps = project.power.idle_ma_per_led.max(0.0) / 1000.0;
         let mut node_idle_amps = vec![0.0f32; project.nodes.len()];
-        for p in &pixels {
+        // A strip switched off in the wiring is left out of the power count.
+        for p in pixels
+            .iter()
+            .filter(|p| !project.fixtures[p.fixture as usize].off)
+        {
             node_idle_amps[p.node as usize] += idle_amps;
         }
         let node_budget = project
@@ -437,7 +447,7 @@ impl OutputFrame {
             } else {
                 (
                     sample(p.space as usize, &p.ctx, &p.local, t),
-                    gain * self.zone_gain[p.zone as usize],
+                    gain * self.zone_gain[p.zone as usize] * p.wiring,
                 )
             };
             let b = p.balance;
@@ -695,6 +705,7 @@ mod tests {
 
     fn solid(color: [f32; 3]) -> Scene {
         Scene {
+            strips: vec![],
             layers: vec![crate::render::Layer {
                 generator: crate::render::Generator::Solid { color },
                 ..Default::default()
@@ -816,6 +827,98 @@ mod tests {
             g.node_amps[0]
         };
         assert!((f.node_amps[0] - full * 2.0 / 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_strip_switched_off_stays_dark_and_out_of_the_power_count() {
+        let mut p = project(
+            vec![node("a", 1, 0, false)],
+            vec![strip("on", "a", 1, 0, 1), strip("off", "a", 1, 1, 1)],
+        );
+        p.power.dither = false;
+        let lit = {
+            let mut f = OutputFrame::new(&p);
+            f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+            f.node_amps[0]
+        };
+        p.fixtures[1].off = true;
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..6], &[255, 255, 255, 0, 0, 0]);
+        // Half the light, and only one LED's idle current.
+        let idle = p.power.idle_ma_per_led / 1000.0;
+        assert!((f.node_amps[0] - (lit - idle) / 2.0 - idle / 2.0).abs() < 1e-4);
+        // The preview shows it dark too, but identify still finds it.
+        assert_eq!(&f.preview[3..6], &[0, 0, 0]);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, Some(&[false, true]));
+        assert!(f.slots[0].data[3..6].iter().any(|&v| v > 0));
+    }
+
+    #[test]
+    fn max_brightness_caps_one_strip() {
+        let mut p = project(
+            vec![node("a", 1, 0, false)],
+            vec![strip("a", "a", 1, 0, 1), strip("b", "a", 1, 1, 1)],
+        );
+        p.power.dither = false;
+        p.fixtures[1].max_brightness = Some(0.5);
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[0..6], &[255, 255, 255, 128, 128, 128]);
+        // Out of range values are clamped.
+        p.fixtures[1].max_brightness = Some(3.0);
+        let mut f = OutputFrame::new(&p);
+        f.render(&solid([1.0, 1.0, 1.0]), 0.0, 1.0, None);
+        assert_eq!(&f.slots[0].data[3..6], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn a_scene_mutes_solos_and_fades_strips() {
+        use crate::render::StripLook;
+        let p = project(
+            vec![node("a", 1, 0, false)],
+            vec![
+                strip("a", "a", 1, 0, 1),
+                strip("b", "a", 1, 1, 1),
+                strip("c", "a", 1, 2, 1),
+            ],
+        );
+        let mut f = OutputFrame::new(&p);
+        f.dither = false;
+        let mut scene = solid([1.0, 1.0, 1.0]);
+        let red = |f: &OutputFrame| [0, 3, 6].map(|i| f.slots[0].data[i]);
+        scene.strips = vec![
+            StripLook {
+                opacity: 0.5,
+                ..StripLook::new("a")
+            },
+            StripLook {
+                mute: true,
+                ..StripLook::new("b")
+            },
+        ];
+        f.render(&scene, 0.0, 1.0, None);
+        assert_eq!(red(&f), [128, 0, 255]);
+        // A solo strip: only solo strips light, each with its own opacity.
+        scene.strips.push(StripLook {
+            solo: true,
+            ..StripLook::new("a")
+        });
+        scene.strips.remove(0);
+        f.render(&scene, 0.0, 1.0, None);
+        assert_eq!(red(&f), [255, 0, 0]);
+        // Mute wins over solo.
+        scene.strips[0].solo = true;
+        f.render(&scene, 0.0, 1.0, None);
+        assert_eq!(red(&f), [255, 0, 0]);
+        // Read from a file: the strip is found by its id.
+        let back: Scene = serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        assert_eq!(back, scene);
+        f.render(&back, 0.0, 1.0, None);
+        assert_eq!(red(&f), [255, 0, 0]);
+        assert!(!serde_json::to_string(&solid([1.0; 3]))
+            .unwrap()
+            .contains("strips"));
     }
 
     #[test]

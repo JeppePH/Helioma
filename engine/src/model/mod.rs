@@ -545,6 +545,18 @@ pub struct Fixture {
     /// The zone the fixture belongs to (id in `Project::zones`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// Switched off in the wiring, e.g. broken or not finished: dark in every scene and left out
+    /// of the power count. Identify still lights it, so it can be found.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub off: bool,
+    /// The most this strip gives, 0..1, to match a strip that is brighter than the others.
+    /// None: full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_brightness: Option<f32>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// How the pixels of a fixture are laid out.
@@ -638,6 +650,19 @@ pub const PIXELS_PER_UNIVERSE: u32 = 170;
 pub const MAX_PIXELS_PER_FIXTURE: u32 = 4096;
 
 impl Fixture {
+    /// How much light the wiring lets this strip give, 0..1: 0 when it is off, else its max
+    /// brightness.
+    pub fn wiring_gain(&self) -> f32 {
+        if self.off {
+            return 0.0;
+        }
+        match self.max_brightness {
+            Some(v) if v.is_nan() => 1.0,
+            Some(v) => v.clamp(0.0, 1.0),
+            None => 1.0,
+        }
+    }
+
     /// Number of pixels the shape defines (a matrix has exactly cols x rows).
     pub fn shape_pixels(&self) -> u32 {
         match self.shape {
