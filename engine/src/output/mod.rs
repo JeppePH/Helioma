@@ -60,7 +60,11 @@ struct MappedPixel {
     zone: u16,
     /// Byte offset of this pixel in the preview buffer.
     preview: u32,
+    /// Index of its space in the project's spaces; `spaces.len()` (or 0 without spaces) when in none.
+    space: u16,
     ctx: PixelCtx,
+    /// The pixel's place in its space's box (the same as `ctx` when in no space).
+    local: PixelCtx,
 }
 
 /// Counters for one node since the engine started.
@@ -129,6 +133,7 @@ impl OutputFrame {
             balance: [f32; 3],
             zone: u16,
             preview: u32,
+            space: u16,
             ctx: PixelCtx,
         }
         let mut pending = Vec::new();
@@ -162,6 +167,7 @@ impl OutputFrame {
                 continue;
             }
             let upo = node.universes_per_output.clamp(1, 4);
+            let space = project.space_of(f).unwrap_or(project.spaces.len()) as u16;
             let positions = f.pixel_positions();
             let n = positions.len();
             let mut cut = false;
@@ -183,6 +189,7 @@ impl OutputFrame {
                     ),
                     zone: zone_of(project, f),
                     preview: (preview_offsets[fi] + i as u32) * 3,
+                    space,
                     ctx: PixelCtx {
                         x: p[0] / sw,
                         y: p[1] / sh,
@@ -268,6 +275,11 @@ impl OutputFrame {
                 balance: p.balance,
                 zone: p.zone,
                 preview: p.preview,
+                space: p.space,
+                local: match project.spaces.get(p.space as usize) {
+                    Some(b) => crate::render::in_box(&p.ctx, b.x, b.y, b.w, b.h),
+                    None => p.ctx,
+                },
                 ctx: p.ctx,
             })
             .collect();
@@ -376,14 +388,31 @@ impl OutputFrame {
         self.pixels.iter().map(|p| &p.ctx)
     }
 
-    pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
-        self.render_with(|p, t| scene.sample(p, t), t, gain, identify)
+    /// Every mapped pixel as (space index, place on the stage, place in its space).
+    pub fn pixel_places(
+        &self,
+    ) -> impl Iterator<Item = (usize, &crate::render::PixelCtx, &crate::render::PixelCtx)> + '_
+    {
+        self.pixels
+            .iter()
+            .map(|p| (p.space as usize, &p.ctx, &p.local))
     }
 
-    /// Like `render`, with any colour function (used for crossfades between scenes).
+    pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
+        self.render_with(|_, p, _, t| scene.sample(p, t), t, gain, identify)
+    }
+
+    /// Like `render`, with any colour function (used for crossfades between scenes and for
+    /// spaces with scenes of their own). It gets the pixel's space index (see
+    /// [`Self::pixel_places`]), its place on the stage and in its space, and the time.
     pub fn render_with(
         &mut self,
-        sample: impl Fn(&crate::render::PixelCtx, f32) -> crate::render::Rgb,
+        sample: impl Fn(
+            usize,
+            &crate::render::PixelCtx,
+            &crate::render::PixelCtx,
+            f32,
+        ) -> crate::render::Rgb,
         t: f32,
         gain: f32,
         identify: Option<&[bool]>,
@@ -397,7 +426,7 @@ impl OutputFrame {
             let c = match identify {
                 _ if marked => identify_color(p.ctx.index),
                 Some(_) if !overlay => [0.0; 3],
-                _ => sample(&p.ctx, t),
+                _ => sample(p.space as usize, &p.ctx, &p.local, t),
             };
             let gain = if identify.is_some() && !overlay || marked {
                 1.0
@@ -747,6 +776,7 @@ mod tests {
             id: "z".into(),
             name: "Z".into(),
             color: "#fff".into(),
+            space: None,
         }];
         p.fixtures[0].zone = Some("z".into());
         p.fixtures.push(strip("t", "a", 1, 1, 1));
@@ -846,6 +876,7 @@ mod tests {
             id: "ceiling".into(),
             name: "Ceiling".into(),
             color: "#fff".into(),
+            space: None,
         });
         let mut scene = solid([0.0, 0.0, 1.0]);
         scene.layers.push(crate::render::Layer {

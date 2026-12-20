@@ -185,7 +185,7 @@ async fn simulated_moment_matches_live_at_that_moment() {
 
         // Live: the scheduler at that moment, then the frame loop's scene.
         shared.signals.send_replace(signals.clone());
-        let mut applied = None;
+        let mut applied = app::Applied::default();
         app::schedule_tick(&shared, local, &mut applied);
         let live = shared.light.borrow().clone();
         let st = shared.schedule.lock().unwrap().clone();
@@ -359,6 +359,7 @@ fn day_at_a_glance_has_each_zone_through_the_day() {
         id: "living".into(),
         name: "Living".into(),
         color: "#ffaa00".into(),
+        space: None,
     }];
     let mut second = p.fixtures[0].clone();
     second.id = "s2".into();
@@ -459,4 +460,68 @@ fn sky_layers_follow_the_simulated_sun_and_north() {
     assert!(morning.elevation > 10.0 && evening.elevation < morning.elevation + 20.0);
     assert_eq!((morning.clouds, evening.clouds), (10.0, 90.0));
     assert_eq!(morning.north, 30.0);
+}
+
+#[test]
+fn a_space_with_its_own_mode_is_simulated_with_it() {
+    use helioma_engine::model::Space;
+    use helioma_engine::state::SpaceLight;
+    let mut p = project();
+    p.spaces = vec![Space {
+        id: "garage".into(),
+        name: "Garage".into(),
+        color: "#fff".into(),
+        x: 0.0,
+        y: 0.0,
+        w: 200.0,
+        h: 20.0,
+        north: None,
+    }];
+    // The garage runs a mode that shows "cloudy" all day; the house runs "home".
+    p.modes.push(Mode {
+        id: "garage".into(),
+        name: "Garage".into(),
+        slots: vec![Slot {
+            start: Start::Clock { minute: 0 },
+            scene: "cloudy".into(),
+            brightness: Some(0.5),
+            fade: 0.0,
+            instead: None,
+            days: vec![],
+        }],
+    });
+    let mut light = helioma_engine::state::LightState {
+        mode: Some("home".into()),
+        ..Default::default()
+    };
+    light.spaces.insert(
+        "garage".into(),
+        SpaceLight {
+            mode: Some("garage".into()),
+            ..SpaceLight::default()
+        },
+    );
+    let tz: chrono_tz::Tz = "Europe/Copenhagen".parse().unwrap();
+    let at = sim::parse_at("2026-12-21T23:00").unwrap();
+    let req = SimRequest {
+        at: String::new(),
+        mode: None,
+        signals: BTreeMap::new(),
+    };
+    let (view, lights) = sim::sim_lights(&p, &light, &Signals::default(), &req, at, &tz);
+    assert_eq!(view.scene.as_deref(), Some("night"));
+    assert_eq!(view.spaces["garage"].scene.as_deref(), Some("cloudy"));
+    let (own, gain) = &lights.spaces[0];
+    assert_eq!(
+        own.as_ref().unwrap().layers,
+        p.scene("cloudy").unwrap().scene.layers
+    );
+    assert!((gain - brightness_curve(0.5)).abs() < 1e-6);
+    assert_eq!(lights.boxes.len(), 1);
+    // Every pixel of the strip is in the garage, so it shows the garage's scene.
+    let frame = OutputFrame::new(&p);
+    let (si, g, l) = frame.pixel_places().next().unwrap();
+    assert_eq!(si, 0);
+    let c = lights.sample(si, g, l, 0.0);
+    assert!((c[2] - 0.3 * gain).abs() < 1e-4, "{c:?}");
 }

@@ -2,7 +2,7 @@
 //! and brightness). A change that comes while another is still fading starts from what the lights
 //! show at that moment, so quick changes from Home Assistant never jump.
 
-use crate::render::{PixelCtx, Rgb, Scene};
+use crate::render::{Look, PixelCtx, Rgb};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -24,7 +24,7 @@ fn progress(since: Instant, secs: f32, now: Instant) -> f32 {
 
 /// A crossfade into the shown scene from a mix of earlier ones (weights add up to 1).
 pub struct SceneFade {
-    from: Vec<(Arc<Scene>, f32)>,
+    from: Vec<(Look, f32)>,
     since: Instant,
     secs: f32,
 }
@@ -32,8 +32,8 @@ pub struct SceneFade {
 impl SceneFade {
     /// Fade from `prev` (what was shown) to the new scene over `secs`. `running`: a fade still
     /// going on; its mix at `now` becomes the starting point.
-    pub fn start(running: Option<SceneFade>, prev: Arc<Scene>, secs: f32, now: Instant) -> Self {
-        let mut from: Vec<(Arc<Scene>, f32)> = match running {
+    pub fn start(running: Option<SceneFade>, prev: Look, secs: f32, now: Instant) -> Self {
+        let mut from: Vec<(Look, f32)> = match running {
             Some(f) if !f.done(now) => {
                 let k = ease(progress(f.since, f.secs, now));
                 let mut m: Vec<_> = f
@@ -47,12 +47,11 @@ impl SceneFade {
             _ => vec![(prev, 1.0)],
         };
         // The same scene twice (A to B and back to A): one entry.
-        let mut merged: Vec<(Arc<Scene>, f32)> = Vec::with_capacity(from.len());
+        let mut merged: Vec<(Look, f32)> = Vec::with_capacity(from.len());
         for (s, w) in from.drain(..) {
-            match merged
-                .iter_mut()
-                .find(|(m, _)| Arc::ptr_eq(m, &s) || **m == *s)
-            {
+            match merged.iter_mut().find(|(m, _)| {
+                m.local == s.local && (Arc::ptr_eq(&m.scene, &s.scene) || *m.scene == *s.scene)
+            }) {
                 Some((_, mw)) => *mw += w,
                 None => merged.push((s, w)),
             }
@@ -77,18 +76,19 @@ impl SceneFade {
         self.from.is_empty() || progress(self.since, self.secs, now) >= 1.0
     }
 
-    /// Colour of a pixel at `now`, `to` being the scene faded into.
+    /// Colour of a pixel at `now`, `to` being the look faded into. A pixel comes with its
+    /// place on the stage and in its space (see [`Look`]).
     pub fn sampler<'a>(
         &'a self,
-        to: &'a Scene,
+        to: &'a Look,
         now: Instant,
-    ) -> impl Fn(&PixelCtx, f32) -> Rgb + 'a {
+    ) -> impl Fn(&PixelCtx, &PixelCtx, f32) -> Rgb + 'a {
         let k = ease(progress(self.since, self.secs, now));
-        move |p, t| {
-            let b = to.sample(p, t);
+        move |g, l, t| {
+            let b = to.sample(g, l, t);
             let mut c = [b[0] * k, b[1] * k, b[2] * k];
             for (s, w) in &self.from {
-                let a = s.sample(p, t);
+                let a = s.sample(g, l, t);
                 let w = w * (1.0 - k);
                 c[0] += a[0] * w;
                 c[1] += a[1] * w;
@@ -167,10 +167,11 @@ mod tests {
     #[test]
     fn overlapping_scene_fades_start_from_the_mix() {
         let t0 = Instant::now();
-        let a = Arc::new(Scene::warm_white());
+        use crate::render::Scene;
+        let a = Look::stage(Arc::new(Scene::warm_white()));
         let mut b_scene = Scene::warm_white();
         b_scene.layers.clear();
-        let b = Arc::new(b_scene);
+        let b = Look::stage(Arc::new(b_scene));
         let f = SceneFade::start(None, a.clone(), 2.0, t0);
         assert_eq!(f.from.len(), 1);
         // Half way to B, go back to A: the mix starts as half A, half B.
@@ -180,7 +181,7 @@ mod tests {
         let wa: f32 = g
             .from
             .iter()
-            .filter(|(s, _)| Arc::ptr_eq(s, &a))
+            .filter(|(s, _)| Arc::ptr_eq(&s.scene, &a.scene))
             .map(|x| x.1)
             .sum();
         assert!((wa - 0.5).abs() < 1e-6);
@@ -189,6 +190,6 @@ mod tests {
         // A finished fade is forgotten.
         let h = SceneFade::start(Some(g), a.clone(), 1.0, mid + Duration::from_secs(5));
         assert_eq!(h.from.len(), 1);
-        assert!(Arc::ptr_eq(&h.from[0].0, &a));
+        assert!(Arc::ptr_eq(&h.from[0].0.scene, &a.scene));
     }
 }
