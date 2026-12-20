@@ -9,6 +9,8 @@ import { MapWorkspace } from "./map/MapWorkspace";
 import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
+import { SpacePicker } from "./SpacePicker";
+import { spaceById } from "./spaces";
 import { useSimulation } from "./sim/useSimulation";
 import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
@@ -54,6 +56,12 @@ export function App() {
   const [generation, setGeneration] = useState(0);
 
   useEffect(() => localStorage.setItem("workspace", ws), [ws]);
+  // The space (building or floor) the pages work on; null: all spaces.
+  const [pickedSpace, setSpace] = useState<string | null>(() => localStorage.getItem("space") || null);
+  const space = spaceById(project.value, pickedSpace)?.id ?? null;
+  useEffect(() => localStorage.setItem("space", pickedSpace ?? ""), [pickedSpace]);
+  // Bumped to start drawing a new space on the Mapping canvas.
+  const [newSpaceAsk, setNewSpaceAsk] = useState(0);
   useEffect(() => localStorage.setItem("editingScene", editing ?? ""), [editing]);
 
   const loadSaved = useCallback(
@@ -193,6 +201,17 @@ export function App() {
           Helioma
         </span>
         <FileMenu session={session} mapDirty={projectDirty} onLoaded={sessionLoaded} onError={setError} />
+        {ws !== "inputs" && ws !== "system" && (
+          <SpacePicker
+            project={project.value}
+            space={space}
+            onPick={setSpace}
+            onNew={() => {
+              setWs("map");
+              setNewSpaceAsk((n) => n + 1);
+            }}
+          />
+        )}
         {(
           [
             [
@@ -301,6 +320,9 @@ export function App() {
             health={h}
             onError={setError}
             contentScene={lightsScene}
+            space={space}
+            setSpace={setSpace}
+            newSpaceAsk={newSpaceAsk}
           />
         )}
         {saved && light && ws === "create" && (

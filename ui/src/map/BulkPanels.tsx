@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { freeSpot, outputCapacity, repackOutput } from "../edit";
 import { bounds } from "../transform";
+import { fixturesIn, spacesOf, zonesIn } from "../spaces";
 import type { Fixture, Project } from "../types";
 import { ColorOrderSelect, Modal, NumberInput } from "../ui";
 import {
@@ -36,6 +37,8 @@ export const NO_ZONE = "";
 
 // ---------- Zones ----------
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 export function ZonesPanel({
   draft,
   setDraft,
@@ -45,9 +48,14 @@ export function ZonesPanel({
   locked,
   toggleHidden,
   toggleLocked,
+  space = null,
+  onSpace,
 }: {
   draft: Project;
   setDraft: SetDraft;
+  /** The picked space: only its zones are listed. Null: every zone. */
+  space?: string | null;
+  onSpace?: (id: string | null) => void;
   selIds: string[];
   onSelect: (ids: string[]) => void;
   hidden: Set<string>;
@@ -55,8 +63,11 @@ export function ZonesPanel({
   toggleHidden: (zone: string) => void;
   toggleLocked: (zone: string) => void;
 }) {
-  const zones = zonesOf(draft);
-  const members = (zone: string) => draft.fixtures.filter((f) => (f.zone ?? NO_ZONE) === zone);
+  const zones = zonesIn(draft, space);
+  const inSpace = space === null ? null : new Set(fixturesIn(draft, space).map((f) => f.id));
+  const members = (zone: string) => draft.fixtures.filter((f) => (f.zone ?? NO_ZONE) === zone && (zone !== NO_ZONE || !inSpace || inSpace.has(f.id)));
+  const curSpace = spacesOf(draft).find((s) => s.id === space);
+  const others = spacesOf(draft).filter((s) => s.id !== space);
   const row = (id: string, name: React.ReactNode, color: string | null, assign?: React.ReactNode, remove?: React.ReactNode) => {
     const fs = members(id);
     const px = fs.reduce((s, f) => s + f.pixel_count, 0);
@@ -110,12 +121,13 @@ export function ZonesPanel({
     <div className="section">
       <div className="row" style={{ marginBottom: 6 }}>
         <h3 className="grow" style={{ margin: 0 }}>
-          Zones
+          {curSpace ? `${curSpace.name} · zones` : "Zones"}
         </h3>
         <button
           onClick={() => {
             const r = addZone(draft);
-            setDraft(selIds.length > 0 ? setZone(r.project, selIds, r.id) : r.project);
+            const p = space ? updateZone(r.project, r.id, { space }) : r.project;
+            setDraft(selIds.length > 0 ? setZone(p, selIds, r.id) : p);
           }}
           title={selIds.length > 0 ? "New zone with the selected strips" : "New empty zone"}
         >
@@ -144,6 +156,23 @@ export function ZonesPanel({
         ),
       )}
       {row(NO_ZONE, <i className="muted">No zone</i>, null)}
+      {space !== null && others.length > 0 && (
+        <>
+          <div className="space-group">Other spaces</div>
+          {others.map((s) => (
+            <button key={s.id} className="ghost row" style={{ width: "100%", gap: 8, justifyContent: "flex-start" }} onClick={() => onSpace?.(s.id)}>
+              <span className="space-swatch" style={{ background: s.color }} />
+              <span className="grow" style={{ textAlign: "left" }}>
+                {s.name}
+              </span>
+              <span className="small muted">{plural(zonesIn(draft, s.id).length, "zone")}</span>
+            </button>
+          ))}
+          <button className="ghost small" onClick={() => onSpace?.(null)}>
+            Show all spaces
+          </button>
+        </>
+      )}
     </div>
   );
 }

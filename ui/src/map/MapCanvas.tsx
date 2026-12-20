@@ -15,9 +15,22 @@ import {
   stageArea,
   stripLength as fixtureLength,
 } from "../transform";
-import type { Area, Fixture, Layer, Project, Shape } from "../types";
+import type { Area, Fixture, Layer, Project, ProjectSpace, Shape } from "../types";
 
-export type Tool = "select" | "strip" | "matrix" | "ring" | "measure";
+export type Tool = "select" | "strip" | "matrix" | "ring" | "measure" | "space";
+
+/** Spaces (buildings, floors) drawn as boxes on the map. */
+export interface SpaceBoxes {
+  list: ProjectSpace[];
+  /** The picked space; the others are drawn faint. Null: all spaces. */
+  current: string | null;
+  /** A click on a space's name tab (or a double-click inside its box) picks it. */
+  onPick?: (id: string) => void;
+  /** Dragging a space's name tab moves the space and its strips. */
+  onMove?: (id: string, dx: number, dy: number, mergeKey: string) => void;
+  /** The Space tool's two clicks: a new box, from corner to corner. */
+  onDraw?: (a: Pt, b: Pt) => void;
+}
 
 export interface ToolOptions {
   ledsPerM: number;
@@ -76,6 +89,10 @@ interface Props {
   onMeasure?: (a: [number, number], b: [number, number]) => void;
   /** What the ? button in the top-right corner shows: help for this page. */
   help?: CanvasHelp;
+  /** Buildings and floors as boxes. */
+  spaces?: SpaceBoxes;
+  /** Fit shows this box (cm: x0, y0, x1, y1) instead of the whole stage, e.g. the picked space. */
+  fitBox?: [number, number, number, number] | null;
 }
 
 export interface CanvasHelp {
@@ -101,7 +118,8 @@ type Drag =
   | { kind: "point"; orig: Fixture; i: number; key: string }
   | { kind: "area-move"; id: string; orig: Area; start: Pt; key: string }
   | { kind: "area-corner"; id: string; orig: Area; i: number; key: string }
-  | { kind: "area-rotate"; id: string; orig: Area; start: Pt; key: string };
+  | { kind: "area-rotate"; id: string; orig: Area; start: Pt; key: string }
+  | { kind: "space-move"; id: string; last: Pt; key: string };
 
 type Handle = { kind: "rotate" } | { kind: "corner"; i: number } | { kind: "point"; i: number };
 
@@ -133,6 +151,8 @@ export function MapCanvas({
   onMeasure,
   look = "edit",
   help,
+  spaces,
+  fitBox,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -148,6 +168,8 @@ export function MapCanvas({
   const drag = useRef<Drag | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   const fitted = useRef(false);
+  // Where each space's name tab was drawn (screen px: x, y, w, h), for clicks.
+  const spaceTabs = useRef<{ id: string; r: [number, number, number, number] }[]>([]);
   // The canvas polls the lights itself, so a new frame redraws only the canvas, not the whole app.
   const preview = usePreview(true);
   const [showContent, setShowContent] = useShowContent();
@@ -226,6 +248,16 @@ export function MapCanvas({
     if (fitted.current && fitAsked === 0) return;
     fitted.current = true;
     let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+    if (fitBox) {
+      const [w, h] = [Math.max(fitBox[2] - fitBox[0], 50), Math.max(fitBox[3] - fitBox[1], 50)];
+      const scale = Math.min((size.w - 120) / w, (size.h - 160) / h, 40);
+      setView({
+        scale,
+        ox: size.w / 2 - ((fitBox[0] + fitBox[2]) / 2) * scale,
+        oy: size.h / 2 + 20 - ((fitBox[1] + fitBox[3]) / 2) * scale,
+      });
+      return;
+    }
     for (const { px } of positions)
       for (const q of px) {
         x0 = Math.min(x0, q[0]);
@@ -454,6 +486,31 @@ export function MapCanvas({
     ctx.strokeStyle = "rgba(255,255,255,0.4)";
     ctx.lineWidth = 1;
     ctx.strokeRect(Math.round(s0[0]) + 0.5, Math.round(s0[1]) + 0.5, Math.round(s1[0] - s0[0]), Math.round(s1[1] - s0[1]));
+
+    // Spaces: a dashed box each with its name on a tab; with one picked, the others faint.
+    spaceTabs.current = [];
+    for (const sp of spaces?.list ?? []) {
+      const faint = spaces?.current != null && spaces.current !== sp.id;
+      const [a, z] = [toPx([sp.x, sp.y]), toPx([sp.x + sp.w, sp.y + sp.h])];
+      ctx.save();
+      ctx.globalAlpha = faint ? 0.35 : 1;
+      ctx.strokeStyle = sp.color;
+      ctx.lineWidth = spaces?.current === sp.id ? 2 : 1.5;
+      ctx.setLineDash([7, 5]);
+      ctx.strokeRect(Math.round(a[0]) + 0.5, Math.round(a[1]) + 0.5, Math.round(z[0] - a[0]), Math.round(z[1] - a[1]));
+      ctx.setLineDash([]);
+      ctx.font = "600 12px system-ui";
+      const tw = ctx.measureText(sp.name).width + 16;
+      const tab: [number, number, number, number] = [Math.round(a[0]), Math.round(a[1]) - 21, tw, 21];
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.roundRect(tab[0], tab[1], tab[2], tab[3], [5, 5, 0, 0]);
+      ctx.fill();
+      ctx.fillStyle = "#111";
+      ctx.fillText(sp.name, tab[0] + 8, tab[1] + 15);
+      ctx.restore();
+      spaceTabs.current.push({ id: sp.id, r: tab });
+    }
 
     // Layer areas: all faint, the selected one bright.
     if (layerEdit) {
@@ -720,6 +777,17 @@ export function MapCanvas({
         over ? "#ff6b6b" : undefined,
       );
     }
+    // A new space: the box from the first click to the cursor, with its size.
+    if (tool === "space" && draft.length === 1 && cursor) {
+      const b = snap(cursor);
+      const [p, q] = [toPx(draft[0]), toPx(b)];
+      ctx.strokeStyle = "#f5b041";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([7, 5]);
+      ctx.strokeRect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1]));
+      ctx.setLineDash([]);
+      label(ctx, `${(Math.abs(b[0] - draft[0][0]) / 100).toFixed(2)} × ${(Math.abs(b[1] - draft[0][1]) / 100).toFixed(2)} m`, q[0] + 12, q[1] + 18);
+    }
     // Measure: a line from the first click to the cursor, with its length.
     if (tool === "measure" && draft.length === 1 && cursor) {
       const [a, b] = [toPx(draft[0]), toPx(cursor)];
@@ -789,6 +857,15 @@ export function MapCanvas({
       }
       return;
     }
+    if (tool === "space") {
+      if (draft.length === 0) setDraft([snap(p)]);
+      else {
+        const b = snap(p);
+        if (Math.abs(b[0] - draft[0][0]) >= 10 && Math.abs(b[1] - draft[0][1]) >= 10) spaces?.onDraw?.(draft[0], b);
+        setDraft([]);
+      }
+      return;
+    }
     if (tool === "measure") {
       if (draft.length === 0) setDraft([p]);
       else {
@@ -799,6 +876,15 @@ export function MapCanvas({
     }
     const [sx, sy] = screen(e);
     const handle = hitHandle(sx, sy);
+    // A space's name tab: pick the space, and drag to move it with its strips.
+    if (!layerEdit && spaces) {
+      const tab = [...spaceTabs.current].reverse().find(({ r }) => sx >= r[0] && sx <= r[0] + r[2] && sy >= r[1] && sy <= r[1] + r[3]);
+      if (tab) {
+        spaces.onPick?.(tab.id);
+        if (spaces.onMove) drag.current = { kind: "space-move", id: tab.id, last: snap(p), key: key() };
+        return;
+      }
+    }
 
     if (layerEdit) {
       if (selLayer && selArea) {
@@ -933,6 +1019,17 @@ export function MapCanvas({
         onReplace?.(f, d.key);
         return;
       }
+      case "space-move": {
+        const s = snap(p);
+        const [dx, dy] = [s[0] - d.last[0], s[1] - d.last[1]];
+        if (dx !== 0 || dy !== 0) {
+          spaces?.onMove?.(d.id, dx, dy, d.key);
+          d.last = s;
+          const sp = spaces?.list.find((x) => x.id === d.id);
+          if (sp) setDragLabel(`${sp.name} · ${Math.round(sp.x + dx)}, ${Math.round(sp.y + dy)} cm`);
+        }
+        return;
+      }
       case "area-move": {
         const [dx, dy] = [Math.round(p[0] - d.start[0]), Math.round(p[1] - d.start[1])];
         layerEdit?.onArea(d.id, { ...d.orig, x: d.orig.x + dx, y: d.orig.y + dy }, d.key);
@@ -994,7 +1091,11 @@ export function MapCanvas({
 
   const cursorStyle = tool !== "select" ? "crosshair" : drag.current?.kind === "pan" ? "grabbing" : "default";
   const hint =
-    tool === "strip"
+    tool === "space"
+      ? draft.length === 0
+        ? "Click one corner of the new space (a building or a floor)"
+        : "Click the opposite corner · Esc cancels. Strips inside the box belong to the space."
+      : tool === "strip"
       ? draft.length === 0
         ? "Click where the strip starts (data in). Snaps to 5 cm and to other strips' ends."
         : "Click where it ends · Shift keeps 45° steps · Esc cancels. Set pixels and length after."
@@ -1039,6 +1140,13 @@ export function MapCanvas({
         onMouseDown={onDown}
         onMouseMove={onMoveMouse}
         onMouseUp={endDrag}
+        onDoubleClick={(e) => {
+          if (!spaces?.onPick || tool !== "select" || layerEdit) return;
+          const p = mouseCm(e);
+          if (hit(p)) return;
+          const inside = spaces.list.filter((sp) => p[0] >= sp.x && p[0] <= sp.x + sp.w && p[1] >= sp.y && p[1] <= sp.y + sp.h);
+          if (inside.length > 0) spaces.onPick(inside[inside.length - 1].id);
+        }}
         onMouseLeave={() => {
           endDrag();
           setCursor(null);
