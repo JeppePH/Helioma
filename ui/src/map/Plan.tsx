@@ -172,7 +172,7 @@ export function FloorplanPanel({
         <>
           <div className="grid2" style={{ marginTop: 8 }}>
             <label>Show</label>
-            <Slider value={fp.opacity} onChange={(v) => set({ opacity: v }, "fp-op")} format={(v) => `${Math.round(v * 100)}%`} />
+            <Slider defaultValue={0.5} value={fp.opacity} onChange={(v) => set({ opacity: v }, "fp-op")} format={(v) => `${Math.round(v * 100)}%`} />
             <label>Lines only</label>
             <label className="row small" title="Plans are often dark lines on white: drop the white and draw the lines in a colour">
               <input type="checkbox" checked={!!fp.line_color} onChange={(e) => set({ line_color: e.target.checked ? [255, 255, 255] : undefined })} />
@@ -190,6 +190,7 @@ export function FloorplanPanel({
                 <label title="Higher keeps fainter lines; lower keeps only the darkest">Keep lines</label>
                 <Slider
                   value={fp.line_threshold ?? 0.5}
+                  defaultValue={0.5}
                   onChange={(v) => set({ line_threshold: v }, "fp-th")}
                   format={(v) => (v < 0.35 ? "darkest" : v > 0.7 ? "faint too" : "most")}
                 />

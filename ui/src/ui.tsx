@@ -262,6 +262,8 @@ export function Slider({
   max = 1,
   step = 0.01,
   format,
+  defaultValue,
+  onReset,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -269,10 +271,25 @@ export function Slider({
   max?: number;
   step?: number;
   format?: (v: number) => string;
+  /** Where a double-click on the slider puts it back to. */
+  defaultValue?: number;
+  /** A double-click calls this instead, for a slider whose default is "not set". */
+  onReset?: () => void;
 }) {
+  const reset = onReset ?? (defaultValue === undefined ? undefined : () => onChange(defaultValue));
   return (
     <div className="row">
-      <input type="range" className="grow" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <input
+        type="range"
+        className="grow"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onDoubleClick={reset}
+        title={reset ? "Double-click to reset" : undefined}
+      />
       <EditableValue value={value} onChange={onChange} min={min} max={max} step={step} format={format} style={{ width: 48, textAlign: "right" }} />
     </div>
   );

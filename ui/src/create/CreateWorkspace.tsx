@@ -325,7 +325,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                       ))}
                     </select>
                     <ParamRow label="Opacity" param="opacity">
-                      <Slider value={l.opacity} onChange={(v) => update(l.id, { opacity: v }, `op-${l.id}`)} format={(v) => `${Math.round(v * 100)}%`} />
+                      <Slider defaultValue={1} value={l.opacity} onChange={(v) => update(l.id, { opacity: v }, `op-${l.id}`)} format={(v) => `${Math.round(v * 100)}%`} />
                     </ParamRow>
                   </div>
                   <AreaEditor layer={l} project={project} onChange={(a, key) => update(l.id, { area: a }, key ? `${key}-${l.id}` : undefined)} />

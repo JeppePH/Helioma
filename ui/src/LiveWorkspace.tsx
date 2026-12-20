@@ -71,6 +71,8 @@ export function LiveWorkspace({ project, contentScene, light, onLight, health, s
             step={0.01}
             value={light.brightness}
             onChange={(e) => onLight({ brightness: Number(e.target.value), on: true, fade: 0.15 })}
+            onDoubleClick={() => onLight({ brightness: 1, on: true, fade: 0.15 })}
+            title="Double-click for full brightness"
             style={{ width: "100%", marginTop: 14 }}
             aria-label="Brightness"
           />
@@ -179,6 +181,8 @@ function ZonesCard({ project, light, onLight }: Pick<Props, "project" | "light" 
               value={z.brightness}
               disabled={!z.on}
               onChange={(e) => set(zone.id, { brightness: Number(e.target.value), on: true }, 0.15)}
+              onDoubleClick={() => set(zone.id, { brightness: 1, on: true }, 0.15)}
+              title="Double-click for full brightness"
               aria-label={`${zone.name} brightness`}
             />
             <span className="small muted" style={{ width: 34, textAlign: "right" }}>
