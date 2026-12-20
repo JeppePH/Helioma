@@ -81,8 +81,8 @@ interface Props {
   layerEdit?: LayerEdit;
   /** The scene whose generated picture can be shown under the LEDs (the eye button). The LEDs always show the real output. */
   contentScene?: unknown;
-  /** Floor plan picture under everything, placed in cm. */
-  floorplan?: PlanUnderlay | null;
+  /** Floor plan pictures under everything, placed in cm (the project's and each space's). */
+  floorplan?: PlanUnderlay | PlanUnderlay[] | null;
   /** The same canvas everywhere, showing what the lights output. "edit" (Mapping) adds wiring marks, names and zone tints on top. */
   look?: "edit" | "show";
   /** Measure tool: two clicks give a distance (cm). */
@@ -464,12 +464,12 @@ export function MapCanvas({
       }
     }
 
-    // Floor plan under everything.
-    if (floorplan) {
-      const [p0, p1] = [toPx([floorplan.x, floorplan.y]), toPx([floorplan.x + floorplan.w, floorplan.y + floorplan.h])];
+    // Floor plans under everything.
+    for (const fp of Array.isArray(floorplan) ? floorplan : floorplan ? [floorplan] : []) {
+      const [p0, p1] = [toPx([fp.x, fp.y]), toPx([fp.x + fp.w, fp.y + fp.h])];
       ctx.save();
-      ctx.globalAlpha = floorplan.opacity;
-      ctx.drawImage(floorplan.img, p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1]);
+      ctx.globalAlpha = fp.opacity;
+      ctx.drawImage(fp.img, p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1]);
       ctx.restore();
     }
 

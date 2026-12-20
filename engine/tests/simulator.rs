@@ -477,6 +477,7 @@ fn a_space_with_its_own_mode_is_simulated_with_it() {
         w: 200.0,
         h: 20.0,
         north: None,
+        floorplan: None,
     }];
     // The garage runs a mode that shows "cloudy" all day; the house runs "home".
     p.modes.push(Mode {

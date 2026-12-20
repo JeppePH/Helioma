@@ -450,6 +450,10 @@ pub struct Space {
     /// Which way north is in this space, degrees clockwise from "up". None: the project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub north: Option<f32>,
+    /// Where this space's own floor plan picture lies on the stage (the picture is stored next to
+    /// the settings, `GET/PUT /api/floorplan?space=<id>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floorplan: Option<Floorplan>,
 }
 
 impl Space {
@@ -781,6 +785,7 @@ mod tests {
             w: 100.0,
             h: 100.0,
             north: Some(90.0),
+            floorplan: None,
         };
         let mut p = Project::empty();
         let strip = |a: f32, b: f32| Fixture {
