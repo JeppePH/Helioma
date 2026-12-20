@@ -390,9 +390,6 @@ impl OutputFrame {
         self.pixels.len()
     }
 
-    /// Fill every universe from `scene` at time `t`, scaled by `gain` (0..1).
-    /// With `identify` (one flag per fixture, in project order), only the flagged fixtures light,
-    /// in white, and the rest is dark.
     /// Where every mapped pixel is (wiring order), e.g. to sample a scene without sending it.
     pub fn pixel_ctxs(&self) -> impl Iterator<Item = &crate::render::PixelCtx> + '_ {
         self.pixels.iter().map(|p| &p.ctx)
@@ -408,6 +405,9 @@ impl OutputFrame {
             .map(|p| (p.space as usize, &p.ctx, &p.local))
     }
 
+    /// Fill every universe from `scene` at time `t`, scaled by `gain` (0..1).
+    /// With `identify` (one flag per fixture, in project order), the flagged fixtures light in
+    /// white on top of the scene, which keeps playing everywhere else.
     pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
         self.render_with(|_, p, _, t| scene.sample(p, t), t, gain, identify)
     }
@@ -429,19 +429,16 @@ impl OutputFrame {
     ) {
         // 1. Colour of every pixel after brightness, and the load per node.
         let mut load = vec![0.0f32; self.nodes.len()];
-        // A lit output is marked on top of the running show; other identify targets light alone.
-        let overlay = self.lit.as_ref().is_some_and(|l| l.on);
+        // Identified pixels are marked on top of the running show; everything else keeps playing.
         for (i, p) in self.pixels.iter().enumerate() {
             let marked = identify.is_some_and(|m| m.get(p.fixture as usize) == Some(&true));
-            let c = match identify {
-                _ if marked => identify_color(p.ctx.index),
-                Some(_) if !overlay => [0.0; 3],
-                _ => sample(p.space as usize, &p.ctx, &p.local, t),
-            };
-            let gain = if identify.is_some() && !overlay || marked {
-                1.0
+            let (c, gain) = if marked {
+                (identify_color(p.ctx.index), 1.0)
             } else {
-                gain * self.zone_gain[p.zone as usize]
+                (
+                    sample(p.space as usize, &p.ctx, &p.local, t),
+                    gain * self.zone_gain[p.zone as usize],
+                )
             };
             let b = p.balance;
             let c = [
@@ -929,7 +926,7 @@ mod tests {
     }
 
     #[test]
-    fn identify_lights_one_fixture_only() {
+    fn identify_marks_one_fixture_and_the_rest_keeps_playing() {
         let mut p = project(
             vec![node("a", 1, 0, false)],
             vec![strip("s1", "a", 1, 0, 2), strip("s2", "a", 1, 2, 2)],
@@ -937,8 +934,9 @@ mod tests {
         p.power.dither = false;
         let mut f = OutputFrame::new(&p);
         f.render(&solid([1.0, 0.0, 0.0]), 0.0, 0.1, Some(&[false, true]));
+        // s1 keeps the scene at its brightness (0.1 of red);
         // s2: pixel 0 green (the data end), pixel 1 on its way to white.
-        assert_eq!(&f.slots[0].data[0..9], &[0, 0, 0, 0, 0, 0, 0, 128, 0]);
+        assert_eq!(&f.slots[0].data[0..9], &[26, 0, 0, 26, 0, 0, 0, 128, 0]);
         let p1 = &f.slots[0].data[9..12];
         assert_eq!(p1[1], 128);
         assert!(p1[0] > 0 && p1[0] < 128 && p1[0] == p1[2], "{p1:?}");
