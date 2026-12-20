@@ -132,7 +132,7 @@ may: anyone on the network, anyone with a password, or only this PC.
 
 ## Home Assistant
 
-Helioma does the lighting; Home Assistant only switches it: on/off, brightness, scene, mode and zones.
+Helioma does the lighting; Home Assistant only switches it: on/off, brightness, scene, mode, zones and spaces.
 
 1. In Home Assistant, set up the MQTT integration with a broker (for example the Mosquitto add-on).
 2. In Helioma, **Inputs > MQTT broker**: enter the same broker and tick **Home Assistant**.
@@ -140,12 +140,14 @@ Helioma does the lighting; Home Assistant only switches it: on/off, brightness, 
    - a **light** for the whole house: on/off, brightness, the saved scenes as effects, and transition as the
      fade time;
    - a **light per zone**: on/off and brightness for that zone;
+   - per space (building or floor): a **light** (on/off, brightness, its own scene as effect) and **scene** and
+     **mode** pickers, each with **Follow the house** to show what the whole house shows;
    - **Scene** and **Mode** pickers and a **Resume schedule** button;
    - a **Fade time** setting for changes that give no transition;
    - a **Running** sensor, and health: **Problem**, **Problem reason**, **Nodes online**, **Frame rate**,
      **Current**.
 
-A deleted zone disappears from Home Assistant, also when it was deleted while Helioma was off. Use the **Problem**
+A deleted zone or space disappears from Home Assistant, also when it was deleted while Helioma was off. Use the **Problem**
 sensor and **Problem reason** in an automation to get a notification when a node goes offline.
 
 ## Colour and power

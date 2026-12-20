@@ -13,6 +13,8 @@
 //! - binary sensor "Problem": a node is offline, the frame rate is low or a node is power limited
 //! - sensors "Nodes online", "Frame rate" and "Current": engine health
 //! - one light per zone: on/off, brightness, transition, on top of the whole house's light
+//! - per space (building or floor): a light (on/off, brightness, effect = its own scene) and
+//!   selects for its scene and mode, each with "Follow the house"
 
 use crate::model::Project;
 use crate::schedule::ScheduleStatus;
@@ -26,6 +28,8 @@ pub const AVAILABILITY: &str = "helioma/status";
 pub const HA_STATUS: &str = "homeassistant/status";
 pub const NO_MODE: &str = "No mode";
 pub const NO_SCENE: &str = "Custom look";
+/// A space's scene or mode select: show what the whole house shows.
+pub const FOLLOW: &str = "Follow the house";
 
 pub const LIGHT_SET: &str = "helioma/light/set";
 pub const SCENE_SET: &str = "helioma/scene/set";
@@ -37,9 +41,18 @@ pub const FADE_SET: &str = "helioma/fade/set";
 pub const COMMANDS: [&str; 6] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, FADE_SET, HA_STATUS];
 /// Zone light commands: `helioma/zone/<zone>/set`.
 pub const ZONE_SET_FILTER: &str = "helioma/zone/+/set";
-/// Our light discovery messages as the broker keeps them, read back to remove deleted zones.
+/// Space commands: `helioma/space/<space>/<light|scene|mode>/set`.
+pub const SPACE_SET_FILTER: &str = "helioma/space/+/+/set";
+/// Our light and select discovery messages as the broker keeps them, read back to remove deleted
+/// zones and spaces.
 pub const LIGHT_CONFIGS: &str = "homeassistant/light/helioma/+/config";
-const ZONE_CONFIG_PREFIX: &str = "homeassistant/light/helioma/zone_";
+pub const SELECT_CONFIGS: &str = "homeassistant/select/helioma/+/config";
+/// Config topics of entities that come and go with zones and spaces.
+const DYNAMIC_CONFIG_PREFIXES: [&str; 3] = [
+    "homeassistant/light/helioma/zone_",
+    "homeassistant/light/helioma/space_",
+    "homeassistant/select/helioma/space_",
+];
 
 /// Largest fade time offered in Home Assistant, in seconds.
 const FADE_MAX_HA: f32 = 300.0;
@@ -100,9 +113,21 @@ fn zone_topic(id: &str, what: &str) -> String {
     format!("{BASE}/zone/{}/{what}", zone_slug(id))
 }
 
+/// `helioma/space/<slug>/<entity>/<what>`, entity being light, scene or mode.
+fn space_topic(id: &str, entity: &str, what: &str) -> String {
+    format!("{BASE}/space/{}/{entity}/{what}", zone_slug(id))
+}
+
 /// A topic Home Assistant commands arrive on.
 pub fn is_command(topic: &str) -> bool {
-    COMMANDS.contains(&topic) || zone_of_topic(topic).is_some()
+    COMMANDS.contains(&topic) || zone_of_topic(topic).is_some() || space_of_topic(topic).is_some()
+}
+
+/// The space slug and entity in `helioma/space/<slug>/<entity>/set`.
+fn space_of_topic(topic: &str) -> Option<(&str, &str)> {
+    let rest = topic.strip_prefix("helioma/space/")?.strip_suffix("/set")?;
+    let (slug, entity) = rest.split_once('/')?;
+    (!slug.is_empty() && matches!(entity, "light" | "scene" | "mode")).then_some((slug, entity))
 }
 
 /// The zone slug in `helioma/zone/<slug>/set`.
@@ -113,19 +138,14 @@ fn zone_of_topic(topic: &str) -> Option<&str> {
         .filter(|s| !s.is_empty() && !s.contains('/'))
 }
 
-/// A retained zone light config the broker still holds for a zone that is gone.
-pub fn stale_zone_config(topic: &str, payload: &[u8], p: &Project) -> bool {
-    topic.starts_with(ZONE_CONFIG_PREFIX)
-        && !payload.is_empty()
-        && !p
-            .zones
-            .iter()
-            .any(|z| config_topic("light", &format!("zone_{}", zone_slug(&z.id))) == topic)
+/// A retained zone or space config the broker still holds for a zone or space that is gone.
+pub fn stale_config(topic: &str, payload: &[u8], p: &Project) -> bool {
+    is_dynamic_config(topic) && !payload.is_empty() && !discovery(p).iter().any(|(t, _)| t == topic)
 }
 
-/// A zone light config topic (to remove when the zone is gone).
-pub fn is_zone_config(topic: &str) -> bool {
-    topic.starts_with(ZONE_CONFIG_PREFIX)
+/// A zone or space config topic (to remove when the zone or space is gone).
+pub fn is_dynamic_config(topic: &str) -> bool {
+    DYNAMIC_CONFIG_PREFIXES.iter().any(|p| topic.starts_with(p))
 }
 
 fn scene_names(p: &Project) -> Vec<String> {
@@ -309,6 +329,61 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
         );
         (config_topic("light", &object), v.to_string())
     }))
+    .chain(p.spaces.iter().flat_map(|sp| {
+        let object = format!("space_{}", zone_slug(&sp.id));
+        let scenes = scene_names(p);
+        let light = merge(
+            common(&object),
+            json!({
+                "name": sp.name,
+                "schema": "json",
+                "command_topic": space_topic(&sp.id, "light", "set"),
+                "state_topic": space_topic(&sp.id, "light", "state"),
+                "brightness": true,
+                "brightness_scale": 255,
+                "supported_color_modes": ["brightness"],
+                "effect": !scenes.is_empty(),
+                "effect_list": scenes,
+                "icon": "mdi:home-floor-1",
+            }),
+        );
+        let mut scene_opts = vec![FOLLOW.to_string()];
+        scene_opts.extend(scene_names(p));
+        scene_opts.push(NO_SCENE.into());
+        let scene = merge(
+            common(&format!("{object}_scene")),
+            json!({
+                "name": format!("{} scene", sp.name),
+                "command_topic": space_topic(&sp.id, "scene", "set"),
+                "state_topic": space_topic(&sp.id, "scene", "state"),
+                "options": scene_opts,
+                "icon": "mdi:palette",
+            }),
+        );
+        let mut mode_opts = vec![FOLLOW.to_string(), NO_MODE.to_string()];
+        mode_opts.extend(p.modes.iter().map(|m| m.name.clone()));
+        let mode = merge(
+            common(&format!("{object}_mode")),
+            json!({
+                "name": format!("{} mode", sp.name),
+                "command_topic": space_topic(&sp.id, "mode", "set"),
+                "state_topic": space_topic(&sp.id, "mode", "state"),
+                "options": mode_opts,
+                "icon": "mdi:calendar-clock",
+            }),
+        );
+        [
+            (config_topic("light", &object), light.to_string()),
+            (
+                config_topic("select", &format!("{object}_scene")),
+                scene.to_string(),
+            ),
+            (
+                config_topic("select", &format!("{object}_mode")),
+                mode.to_string(),
+            ),
+        ]
+    }))
     .collect()
 }
 
@@ -318,9 +393,10 @@ pub fn removal(p: &Project) -> Vec<(String, String)> {
         .iter()
         .map(|(c, o)| config_topic(c, o))
         .chain(
-            p.zones
-                .iter()
-                .map(|z| config_topic("light", &format!("zone_{}", zone_slug(&z.id)))),
+            discovery(p)
+                .into_iter()
+                .map(|(t, _)| t)
+                .filter(|t| is_dynamic_config(t)),
         )
         .map(|t| (t, String::new()))
         .collect()
@@ -373,6 +449,41 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
         ),
     ];
     out.extend(zones);
+    for sp in &p.spaces {
+        let sl = l.space(&sp.id);
+        let own = sl
+            .scene_id
+            .as_deref()
+            .and_then(|id| p.scene(id))
+            .map(|s| s.name.clone());
+        let mut light = json!({
+            "state": if sl.on { "ON" } else { "OFF" },
+            "brightness": (sl.brightness.clamp(0.0, 1.0) * 255.0).round() as u32,
+            "color_mode": "brightness",
+        });
+        if let Some(s) = &own {
+            light["effect"] = json!(s);
+        }
+        let following = sl.scene_id.is_none() && sl.mode.is_none();
+        let scene = match own {
+            Some(s) => s,
+            None if following => FOLLOW.into(),
+            None => NO_SCENE.into(),
+        };
+        let mode = match sl.mode.as_deref() {
+            Some(id) => p
+                .modes
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| NO_MODE.into()),
+            None if following => FOLLOW.into(),
+            None => NO_MODE.into(),
+        };
+        out.push((space_topic(&sp.id, "light", "state"), light.to_string()));
+        out.push((space_topic(&sp.id, "scene", "state"), scene));
+        out.push((space_topic(&sp.id, "mode", "state"), mode));
+    }
     out
 }
 
@@ -545,6 +656,56 @@ pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePat
                 .ok_or_else(|| format!("fade time: '{text}' is not a number of seconds"))?;
             patch.default_fade = Some(secs.min(FADE_MAX_HA));
         }
+        t if space_of_topic(t).is_some() => {
+            let (slug, entity) = space_of_topic(t).unwrap_or_default();
+            let space = p
+                .spaces
+                .iter()
+                .find(|s| zone_slug(&s.id) == slug)
+                .ok_or_else(|| format!("no space '{slug}'"))?;
+            let mut sp = crate::state::SpacePatch::default();
+            match entity {
+                "light" => {
+                    let v: Value =
+                        serde_json::from_str(text).map_err(|e| format!("space command: {e}"))?;
+                    match v["state"].as_str() {
+                        Some("ON") => sp.on = Some(true),
+                        Some("OFF") => sp.on = Some(false),
+                        _ => {}
+                    }
+                    if let Some(b) = v["brightness"].as_f64() {
+                        sp.brightness = Some((b / 255.0) as f32);
+                    }
+                    if let Some(e) = v["effect"].as_str() {
+                        sp.scene_id = Some(Some(scene_by_name(e)?));
+                    }
+                    if let Some(t) = v["transition"].as_f64() {
+                        patch.fade = Some(t as f32);
+                    }
+                }
+                "scene" => {
+                    sp.scene_id = Some(match text {
+                        FOLLOW => None,
+                        NO_SCENE => return Err("'Custom look' is shown, not picked".into()),
+                        name => Some(scene_by_name(name)?),
+                    })
+                }
+                _ => match text {
+                    FOLLOW => sp.scene_id = Some(None),
+                    NO_MODE => sp.mode = Some(None),
+                    name => {
+                        sp.mode = Some(Some(
+                            p.modes
+                                .iter()
+                                .find(|m| m.name == name)
+                                .map(|m| m.id.clone())
+                                .ok_or_else(|| format!("no mode named '{name}'"))?,
+                        ))
+                    }
+                },
+            }
+            patch.spaces.insert(space.id.clone(), sp);
+        }
         t => {
             let slug = zone_of_topic(t).ok_or_else(|| format!("not a command topic: {topic}"))?;
             let zone = p
@@ -699,23 +860,105 @@ mod tests {
         assert_eq!(c.fade, Some(3.0));
         assert_eq!(c.on, None);
         assert!(command("helioma/zone/gone/set", br#"{"state":"ON"}"#, &p).is_err());
-        assert!(stale_zone_config(
+        assert!(stale_config(
             "homeassistant/light/helioma/zone_gone/config",
             b"{}",
             &p
         ));
-        assert!(!stale_zone_config(
+        assert!(!stale_config(
             "homeassistant/light/helioma/zone_z2/config",
             b"{}",
             &p
         ));
-        assert!(!stale_zone_config(
+        assert!(!stale_config(
             "homeassistant/light/helioma/zone_gone/config",
             b"",
             &p
         ));
-        assert!(!stale_zone_config(
+        assert!(!stale_config(
             "homeassistant/light/helioma/light/config",
+            b"{}",
+            &p
+        ));
+    }
+
+    #[test]
+    fn each_space_has_a_light_and_scene_and_mode_selects() {
+        let mut p = project();
+        p.spaces = vec![crate::model::Space {
+            id: "garage".into(),
+            name: "Garage".into(),
+            color: "#4c8".into(),
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+            north: None,
+            floorplan: None,
+        }];
+        let d = discovery(&p);
+        let find = |t: &str| -> Value {
+            serde_json::from_str(&d.iter().find(|(x, _)| x == t).unwrap().1).unwrap()
+        };
+        let light = find("homeassistant/light/helioma/space_garage/config");
+        assert_eq!(light["name"], "Garage");
+        assert_eq!(light["command_topic"], "helioma/space/garage/light/set");
+        assert_eq!(light["effect_list"], json!(["Sunset", "Cozy"]));
+        let scene = find("homeassistant/select/helioma/space_garage_scene/config");
+        assert_eq!(
+            scene["options"],
+            json!(["Follow the house", "Sunset", "Cozy", "Custom look"])
+        );
+        let mode = find("homeassistant/select/helioma/space_garage_mode/config");
+        assert_eq!(
+            mode["options"],
+            json!(["Follow the house", "No mode", "Everyday"])
+        );
+        assert_eq!(removal(&p).len(), 14);
+
+        // Commands.
+        assert!(is_command("helioma/space/garage/mode/set"));
+        assert!(!is_command("helioma/space/garage/other/set"));
+        let c = command("helioma/space/garage/scene/set", b"Cozy", &p).unwrap();
+        assert_eq!(c.spaces["garage"].scene_id, Some(Some("s2".into())));
+        let c = command("helioma/space/garage/mode/set", b"Follow the house", &p).unwrap();
+        assert_eq!(c.spaces["garage"].scene_id, Some(None));
+        let c = command("helioma/space/garage/mode/set", b"Everyday", &p).unwrap();
+        assert_eq!(c.spaces["garage"].mode, Some(Some("m1".into())));
+        let c = command(
+            "helioma/space/garage/light/set",
+            br#"{"state":"OFF","transition":2}"#,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(c.spaces["garage"].on, Some(false));
+        assert_eq!(c.fade, Some(2.0));
+        assert!(command("helioma/space/gone/scene/set", b"Cozy", &p).is_err());
+
+        // State: follows the house, then its own scene.
+        let sched = ScheduleStatus::default();
+        let mut l = LightState::default();
+        let get =
+            |out: &[(String, String)], t: &str| out.iter().find(|(x, _)| x == t).unwrap().1.clone();
+        let out = state(&l, &p, &sched);
+        assert_eq!(get(&out, "helioma/space/garage/scene/state"), FOLLOW);
+        assert_eq!(get(&out, "helioma/space/garage/mode/state"), FOLLOW);
+        command("helioma/space/garage/scene/set", b"Cozy", &p)
+            .unwrap()
+            .apply(&mut l, 0, 0);
+        let out = state(&l, &p, &sched);
+        assert_eq!(get(&out, "helioma/space/garage/scene/state"), "Cozy");
+        assert_eq!(get(&out, "helioma/space/garage/mode/state"), NO_MODE);
+        assert!(get(&out, "helioma/space/garage/light/state").contains("\"effect\":\"Cozy\""));
+
+        // A deleted space's entities are stale.
+        assert!(!stale_config(
+            "homeassistant/select/helioma/space_garage_mode/config",
+            b"{}",
+            &p
+        ));
+        assert!(stale_config(
+            "homeassistant/select/helioma/space_gone_mode/config",
             b"{}",
             &p
         ));

@@ -92,7 +92,7 @@ pub async fn run_mqtt(shared: Arc<Shared>) {
                             }
                         }
                         if use_ha {
-                            for t in ha::COMMANDS.into_iter().chain([ha::ZONE_SET_FILTER, ha::LIGHT_CONFIGS]) {
+                            for t in ha::COMMANDS.into_iter().chain([ha::ZONE_SET_FILTER, ha::SPACE_SET_FILTER, ha::LIGHT_CONFIGS, ha::SELECT_CONFIGS]) {
                                 if let Err(e) = client.subscribe(t, QoS::AtLeastOnce).await {
                                     tracing::warn!("MQTT subscribe {t}: {e}");
                                 }
@@ -109,9 +109,9 @@ pub async fn run_mqtt(shared: Arc<Shared>) {
                         connected = true;
                         set_status(&shared, SourceStatus { enabled: true, ok: true, error: None, updated: Some(chrono::Utc::now().timestamp()), via: None });
                     }
-                    Ok(Event::Incoming(Packet::Publish(p))) if use_ha && ha::is_zone_config(&p.topic) => {
-                        // A zone light deleted while Helioma was away: take it out of Home Assistant.
-                        if ha::stale_zone_config(&p.topic, &p.payload, &shared.project.borrow()) {
+                    Ok(Event::Incoming(Packet::Publish(p))) if use_ha && ha::is_dynamic_config(&p.topic) => {
+                        // A zone or space deleted while Helioma was away: take it out of Home Assistant.
+                        if ha::stale_config(&p.topic, &p.payload, &shared.project.borrow()) {
                             tracing::info!("Home Assistant: removing {}", p.topic);
                             publish(&client, &p.topic, "");
                         }
@@ -220,10 +220,10 @@ fn publish_ha(
         .chain(ha::state(&light, &project, &sched))
         .chain(health)
         .collect();
-    // Zones deleted since they were announced: remove their lights.
+    // Zones and spaces deleted since they were announced: remove their entities.
     let gone: Vec<String> = sent
         .keys()
-        .filter(|t| ha::is_zone_config(t) && !msgs.iter().any(|(m, _)| m == *t))
+        .filter(|t| ha::is_dynamic_config(t) && !msgs.iter().any(|(m, _)| m == *t))
         .cloned()
         .collect();
     for t in gone {
