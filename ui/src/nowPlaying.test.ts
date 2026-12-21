@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nowPlaying } from "./nowPlaying";
+import { modeStatus, nowPlaying } from "./nowPlaying";
 import type { LightState, Project } from "./types";
 
 const project = {
@@ -37,6 +37,13 @@ describe("now playing", () => {
     });
     expect(nowPlaying(project, house({ by: "home_assistant", mode: "home" }), null, null, null).parts).toEqual(["from mode Home", "set by Home Assistant"]);
     expect(nowPlaying(project, house({ on: false }), null, null, null).scene).toBe("Lights off");
+  });
+
+  it("a mode is paused, not running, while a scene picked by hand holds it", () => {
+    expect(modeStatus(house({ mode: "home" }), "home")).toBe("running");
+    expect(modeStatus(house({ mode: "home", override_until: 1_800_000_000 }), "home")).toBe("paused");
+    expect(modeStatus(house({ mode: "home" }), "away")).toBeNull();
+    expect(modeStatus(house(), "home")).toBeNull();
   });
 
   it("says when an editor has the lights and what comes back", () => {
