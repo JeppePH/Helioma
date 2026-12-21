@@ -28,7 +28,7 @@ import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput, Slider 
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
 import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
-import { addSpace, boxFrom, fitStageToSpaces, fittedStage, fixturesIn, moveSpace, outsideStage, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
+import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
 
 interface Props {
@@ -947,23 +947,6 @@ function SpaceInspector({
           Moving the space (here, or by dragging its name on the map) takes its strips along. Strips whose centre is inside the box belong to the space.
         </div>
       </div>
-      {(() => {
-        const fit = fittedStage(draft);
-        if (fit.width === draft.stage.width && fit.height === draft.stage.height) return null;
-        return (
-          <div className="section">
-            <div className="small muted" style={{ marginBottom: 8 }}>
-              {outsideStage(draft, s)
-                ? "This space reaches past the stage (the grey outline, where the house scene is drawn). Here the house scene carries on past the stage edge."
-                : "The stage (the grey outline, where the house scene is drawn) is bigger than your spaces, so the house scene is spread over empty room."}{" "}
-              Fitting the stage makes it {fit.width} × {fit.height} cm, just around every space. Layers that cover the whole stage fit it again; layers with their own box stay where they are.
-            </div>
-            <button className="ghost" onClick={() => setDraft((p) => fitStageToSpaces(p))} title="Grow or shrink the stage to just hold every space. Ctrl+Z undoes it.">
-              Fit stage to spaces
-            </button>
-          </div>
-        );
-      })()}
       <div className="section">
         <button className="ghost" onClick={() => {
           setDraft((p) => removeSpace(p, s.id));

@@ -391,32 +391,50 @@ pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
     }
 }
 
-/// An image of the stage content (spatial layers only, sRGB-encoded for the screen) for the map: `u16 cols, u16 rows` (little
-/// endian), then RGB bytes row by row. Each image pixel is sampled at its centre.
+/// An image of the content (spatial layers only, sRGB-encoded for the screen) for the map, over
+/// the box around every space (the stage when there are none): `u16 cols, u16 rows`, then the
+/// box `f32 x, y, w, h` in cm (all little endian), then RGB bytes row by row. Each image pixel is
+/// sampled at its centre.
 pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f32) -> Vec<u8> {
     content_image_spaces(scene, &[], stage, cols, t)
 }
 
-/// [`content_image`] with spaces that show scenes of their own: inside each box (`x, y, w, h`
-/// in cm) its scene is drawn in the box's own coordinates.
+/// [`content_image`] with spaces: inside each box (`x, y, w, h` in cm) its own scene, or the
+/// house's scene when it has none, is drawn in the box's own coordinates. Between the boxes the
+/// image is dark.
 pub fn content_image_spaces(
     scene: &Scene,
-    own: &[([f32; 4], std::sync::Arc<Scene>)],
+    spaces: &[([f32; 4], Option<std::sync::Arc<Scene>>)],
     stage: (f32, f32),
     cols: u32,
     t: f32,
 ) -> Vec<u8> {
     let (sw, sh) = (stage.0.max(1.0), stage.1.max(1.0));
+    let (x0, y0, w, h) = if spaces.is_empty() {
+        (0.0, 0.0, sw, sh)
+    } else {
+        let (mut a, mut b, mut c, mut d) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (bx, _) in spaces {
+            a = a.min(bx[0]);
+            b = b.min(bx[1]);
+            c = c.max(bx[0] + bx[2]);
+            d = d.max(bx[1] + bx[3]);
+        }
+        (a, b, (c - a).max(1.0), (d - b).max(1.0))
+    };
     let cols = cols.clamp(1, 400);
-    let rows = ((cols as f32 * sh / sw).round() as u32).clamp(1, 400);
+    let rows = ((cols as f32 * h / w).round() as u32).clamp(1, 400);
     let longest = sw.max(sh);
-    let mut out = Vec::with_capacity(4 + (cols * rows * 3) as usize);
+    let mut out = Vec::with_capacity(20 + (cols * rows * 3) as usize);
     out.extend_from_slice(&(cols as u16).to_le_bytes());
     out.extend_from_slice(&(rows as u16).to_le_bytes());
+    for v in [x0, y0, w, h] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
     for r in 0..rows {
         for c in 0..cols {
-            let cx = (c as f32 + 0.5) / cols as f32 * sw;
-            let cy = (r as f32 + 0.5) / rows as f32 * sh;
+            let cx = x0 + (c as f32 + 0.5) / cols as f32 * w;
+            let cy = y0 + (r as f32 + 0.5) / rows as f32 * h;
             let p = PixelCtx {
                 x: cx / sw,
                 y: cy / sh,
@@ -429,11 +447,17 @@ pub fn content_image_spaces(
                 ..Default::default()
             };
             let spatial = |l: &Layer| l.generator.is_spatial();
-            let rgb = match own
+            let rgb = match spaces
                 .iter()
                 .find(|(b, _)| cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3])
             {
-                Some((b, s)) => s.sample_where(&in_box(&p, b[0], b[1], b[2], b[3]), t, spatial),
+                Some((b, own)) => own.as_deref().unwrap_or(scene).sample_where(
+                    &in_box(&p, b[0], b[1], b[2], b[3]),
+                    t,
+                    spatial,
+                ),
+                // Between spaces nothing is drawn (strips there light, but have no room of their own).
+                None if !spaces.is_empty() => [0.0; 3],
                 None => scene.sample_where(&p, t, spatial),
             };
             // Screens expect sRGB: encode so warm white looks like warm white, not orange.
@@ -590,8 +614,36 @@ mod tests {
         let img = content_image(&Scene::warm_white(), (400.0, 200.0), 40, 0.0);
         assert_eq!(u16::from_le_bytes([img[0], img[1]]), 40);
         assert_eq!(u16::from_le_bytes([img[2], img[3]]), 20);
-        assert_eq!(img.len(), 4 + 40 * 20 * 3);
-        assert_eq!(img[4], 255);
+        assert_eq!(img.len(), 20 + 40 * 20 * 3);
+        assert_eq!(
+            f32::from_le_bytes([img[12], img[13], img[14], img[15]]),
+            400.0
+        );
+        assert_eq!(img[20], 255);
+    }
+
+    #[test]
+    fn content_image_covers_the_spaces_and_draws_the_house_scene_in_each() {
+        // The image spans the box around both spaces, not the (smaller) stage.
+        let mut scene = Scene::warm_white();
+        scene.layers[0].generator = Generator::Solid {
+            color: [1.0, 1.0, 1.0],
+        };
+        let spaces = [
+            ([100.0, 0.0, 100.0, 100.0], None),
+            ([300.0, 0.0, 100.0, 100.0], None),
+        ];
+        let img = content_image_spaces(&scene, &spaces, (50.0, 50.0), 30, 0.0);
+        assert_eq!(f32::from_le_bytes([img[4], img[5], img[6], img[7]]), 100.0);
+        assert_eq!(
+            f32::from_le_bytes([img[12], img[13], img[14], img[15]]),
+            300.0
+        );
+        assert_eq!(u16::from_le_bytes([img[2], img[3]]), 10);
+        let px = |c: usize, r: usize| img[20 + (r * 30 + c) * 3];
+        assert_eq!(px(5, 5), 255);
+        assert_eq!(px(15, 5), 0);
+        assert_eq!(px(25, 5), 255);
     }
 
     #[test]

@@ -61,34 +61,6 @@ export function zonesIn(p: Project, space: string | null): Zone[] {
   return space === null ? zones : zones.filter((z) => zoneSpace(p, z) === space);
 }
 
-/**
- * The stage that just holds every space (and any strip in no space), from 0, 0. The house scene
- * is drawn across the stage, so changing it stretches that scene: only done when asked, never as
- * a side effect of drawing or moving a space.
- */
-export function fittedStage(p: Project): { width: number; height: number } {
-  const spaces = spacesOf(p);
-  if (spaces.length === 0) return p.stage;
-  let [w, h] = [1, 1];
-  for (const s of spaces) [w, h] = [Math.max(w, s.x + s.w), Math.max(h, s.y + s.h)];
-  for (const f of p.fixtures) {
-    if (spaceOf(p, f) !== null) continue;
-    for (const [x, y] of pixelPositions(f).length > 0 ? pixelPositions(f) : f.points) [w, h] = [Math.max(w, x), Math.max(h, y)];
-  }
-  return { width: Math.ceil(w), height: Math.ceil(h) };
-}
-
-/** Grow or shrink the stage to just hold every space (see `fittedStage`). */
-export function fitStageToSpaces(p: Project): Project {
-  const st = fittedStage(p);
-  return st.width === p.stage.width && st.height === p.stage.height ? p : { ...p, stage: st };
-}
-
-/** Does the space reach past the stage (where the house scene is drawn)? */
-export function outsideStage(p: Project, s: ProjectSpace): boolean {
-  return s.x < 0 || s.y < 0 || s.x + s.w > p.stage.width || s.y + s.h > p.stage.height;
-}
-
 /** A box from two corners, in whole centimetres. */
 export function boxFrom(a: Pt, b: Pt): { x: number; y: number; w: number; h: number } {
   const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];

@@ -16,6 +16,7 @@ import {
   stripLength as fixtureLength,
 } from "../transform";
 import type { Area, Fixture, Layer, Project, ProjectSpace, Shape } from "../types";
+import { spaceBounds } from "../spaces";
 
 export type Tool = "select" | "strip" | "matrix" | "ring" | "measure" | "space";
 
@@ -265,8 +266,9 @@ export function MapCanvas({
         y0 = Math.min(y0, q[1]);
         y1 = Math.max(y1, q[1]);
       }
-    // The stage always counts, so Fit shows the whole stage (also after it is resized).
-    [x0, x1, y0, y1] = [Math.min(x0, 0), Math.max(x1, project.stage.width), Math.min(y0, 0), Math.max(y1, project.stage.height)];
+    // The spaces count (or, without spaces, the stage), so Fit shows all of them.
+    const boxes = (project.spaces ?? []).length > 0 ? (project.spaces ?? []).map(spaceBounds) : [[0, 0, project.stage.width, project.stage.height]];
+    for (const b of boxes) [x0, x1, y0, y1] = [Math.min(x0, b[0]), Math.max(x1, b[2]), Math.min(y0, b[1]), Math.max(y1, b[3])];
     const w = Math.max(x1 - x0, 50);
     const h = Math.max(y1 - y0, 50);
     const scale = Math.min((size.w - 120) / w, (size.h - 160) / h, 40);
@@ -473,19 +475,23 @@ export function MapCanvas({
       ctx.restore();
     }
 
-    const [s0, s1] = [toPx([0, 0]), toPx([project.stage.width, project.stage.height])];
-    // The generated picture, faint, under the LEDs (only when asked for with the eye button).
-    if (contentCanvas) {
+    // The generated picture, faint, under the LEDs (only when asked for with the eye button),
+    // over the box the engine drew it for (around every space).
+    if (contentCanvas && content) {
+      const [c0, c1] = [toPx([content.x, content.y]), toPx([content.x + content.w, content.y + content.h])];
       ctx.save();
       ctx.globalAlpha = 0.4;
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(contentCanvas, s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1]);
+      ctx.drawImage(contentCanvas, c0[0], c0[1], c1[0] - c0[0], c1[1] - c0[1]);
       ctx.restore();
     }
-    // The stage: a thin white line, the same on every tab.
-    ctx.strokeStyle = "rgba(255,255,255,0.4)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(s0[0]) + 0.5, Math.round(s0[1]) + 0.5, Math.round(s1[0] - s0[0]), Math.round(s1[1] - s0[1]));
+    // Without spaces, the whole canvas is one: a thin white line around it.
+    if ((project.spaces ?? []).length === 0) {
+      const [s0, s1] = [toPx([0, 0]), toPx([project.stage.width, project.stage.height])];
+      ctx.strokeStyle = "rgba(255,255,255,0.4)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(s0[0]) + 0.5, Math.round(s0[1]) + 0.5, Math.round(s1[0] - s0[0]), Math.round(s1[1] - s0[1]));
+    }
 
     // Spaces: a dashed box each with its name on a tab; with one picked, the others faint.
     spaceTabs.current = [];
@@ -715,7 +721,7 @@ export function MapCanvas({
       if (selLayer) {
         ctx.fillStyle = "#cfe2ff";
         ctx.font = "11px system-ui";
-        ctx.fillText(selLayer.name + (selLayer.area ? "" : " (whole stage)"), h.corners[3][0], h.corners[3][1] + 14);
+        ctx.fillText(selLayer.name + (selLayer.area ? "" : " (whole space)"), h.corners[3][0], h.corners[3][1] + 14);
       }
     }
     if (groupBounds) {

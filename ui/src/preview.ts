@@ -65,16 +65,22 @@ export function usePreview(enabled: boolean): PreviewMap | null {
 export interface ContentImage {
   cols: number;
   rows: number;
+  /** The box it covers, in cm. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
   rgb: Uint8Array;
 }
 
 export function parseContent(buf: ArrayBuffer): ContentImage | null {
-  if (buf.byteLength < 4) return null;
+  if (buf.byteLength < 20) return null;
   const v = new DataView(buf);
   const cols = v.getUint16(0, true);
   const rows = v.getUint16(2, true);
-  const rgb = new Uint8Array(buf, 4);
-  return rgb.length === cols * rows * 3 ? { cols, rows, rgb } : null;
+  const [x, y, w, h] = [4, 8, 12, 16].map((o) => v.getFloat32(o, true));
+  const rgb = new Uint8Array(buf, 20);
+  return rgb.length === cols * rows * 3 ? { cols, rows, x, y, w, h, rgb } : null;
 }
 
 /**
