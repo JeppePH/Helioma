@@ -13,6 +13,7 @@ import { GeneratorEditor, swatch } from "./GeneratorEditor";
 import { GENERATORS, labelOf, PRESETS } from "./generators";
 import { LOOKS } from "./looks";
 import { SimStage } from "../sim/SimulateBar";
+import { shownSignals } from "../sim/simulate";
 import type { Simulation } from "../sim/useSimulation";
 import { SCENES_HELP } from "../pageHelp";
 
@@ -40,7 +41,7 @@ export function CreateWorkspace(props: Props) {
   const { project, setProject, editing, setEditing, light, savedProject, onLight } = props;
   // The canvas with the day simulator: the scene open here, through the day and the weather.
   const stage = (canvas: ReactNode) => (
-    <SimStage sim={props.sim} project={savedProject} light={light} signals={props.signals} noMode>
+    <SimStage sim={props.sim} project={savedProject} light={light} signals={props.signals} openScene={cur} noMode>
       {canvas}
     </SimStage>
   );
@@ -195,7 +196,7 @@ export function CreateWorkspace(props: Props) {
           key,
         )
       }
-      signals={props.signals}
+      signals={shownSignals(props.signals, props.sim.view)}
       stage={stage}
       space={props.space ?? null}
     />

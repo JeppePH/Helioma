@@ -129,6 +129,31 @@ pub fn with_preview(
     out
 }
 
+/// The light state the day simulator works from: like [`with_preview`], but the open scene also
+/// stands in for the target's mode, and off stays off (the simulator shows the lights on anyway).
+pub fn for_simulation(
+    light: &LightState,
+    preview: Option<&Preview>,
+    project: &Project,
+) -> LightState {
+    let mut lit = light.clone();
+    lit.on = true;
+    let mut out = with_preview(&lit, preview, project);
+    out.on = light.on;
+    let Some(p) = preview.filter(|p| p.scene_id.is_some()) else {
+        return out;
+    };
+    match p.space.as_deref() {
+        None => out.mode = None,
+        Some(id) => {
+            if let Some(sp) = out.spaces.get_mut(id) {
+                sp.mode = None;
+            }
+        }
+    }
+    out
+}
+
 /// Does this change from Live or Home Assistant take back the lights a preview borrowed?
 /// A scene, mode or on/off choice for the same target does: Live always wins.
 pub fn overrules(patch: &crate::state::LightStatePatch, preview: &Preview) -> bool {

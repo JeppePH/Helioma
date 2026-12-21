@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { Project, Scene, SimView } from "../types";
-import { addDays, advance, frameLabel, minuteOf, minutesPerSecond, skyGradient, startSettings, toRequest, whyLinks } from "./simulate";
+import { lightsValue } from "../signals";
+import type { Project, Scene, SignalsView, SimView } from "../types";
+import { addDays, advance, frameLabel, minuteOf, minutesPerSecond, shownSignals, skyGradient, startSettings, toRequest, whyLinks } from "./simulate";
 
 describe("day simulator helpers", () => {
   it("starts at the engine's local time", () => {
     const s = startSettings("2026-12-16 18:42:10");
     expect(s.date).toBe("2026-12-16");
     expect(s.minute).toBe(18 * 60 + 42);
+  });
+
+  it("shows linked settings the simulated signals, not the eased live ones", () => {
+    const cloud = (value: number, updated: number) => ({ "weather.cloud_cover": { value, updated, source: "x" } });
+    const real = { signals: cloud(100, 1000), smooth: { ...cloud(100, 1000), "weather.cloud_cover~5000": cloud(99, 1000)["weather.cloud_cover"] }, now: 1000 } as unknown as SignalsView;
+    // Another date: the readings count as current at the simulated moment.
+    const view = { unix: 9_000_000, signals: cloud(29, 9_000_000) } as unknown as SimView;
+    expect(lightsValue(shownSignals(real, view), "weather.cloud_cover")).toBe(29);
+    expect(lightsValue(shownSignals(real, view), "weather.cloud_cover", 5)).toBe(29);
+    expect(lightsValue(shownSignals(real, null), "weather.cloud_cover")).toBe(100);
   });
 
   it("builds the request, with the mode only when picked", () => {
