@@ -11,7 +11,7 @@ import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
 import { SpacePicker } from "./SpacePicker";
 import { nowPlaying } from "./nowPlaying";
-import { NowPlayingContext } from "./NowPlaying";
+import { NowPlayingContext } from "./NowPlayingLine";
 import { mergeLight, spaceById, spaceLight, spaceSchedule, toSpacePatch, type LightPatch } from "./spaces";
 import { useSimulation } from "./sim/useSimulation";
 import type { EditorPreview, Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";

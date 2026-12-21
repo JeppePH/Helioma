@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { pixelPositions, type Pt } from "../geometry";
 import { useContent, usePreview, useShowContent } from "../preview";
-import { NowPlayingLine } from "../NowPlaying";
+import { NowPlayingLine } from "../NowPlayingLine";
 import { Icon } from "../icons";
 import type { PlanUnderlay } from "./Plan";
 import {

@@ -6,7 +6,7 @@ import { fresh, signalLabel, signalNames } from "../signals";
 import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Start, SunEvent } from "../types";
 import { NumberInput } from "../ui";
 import { LocationFinder } from "./LocationFinder";
-import { NowPlayingLine } from "../NowPlaying";
+import { NowPlayingLine } from "../NowPlayingLine";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
