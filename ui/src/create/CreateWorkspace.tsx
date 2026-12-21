@@ -9,6 +9,7 @@ import { NumberInput, Slider } from "../ui";
 import { Icon } from "../icons";
 import { signalLabel, signalNames, windFromForPlan, wrapOf } from "../signals";
 import { LayerLinksProvider, orphanFollows, ParamRow } from "./SignalLink";
+import { paletteOf } from "./colorFollow";
 import { GeneratorEditor, swatch } from "./GeneratorEditor";
 import { GENERATORS, labelOf, PRESETS } from "./generators";
 import { LOOKS } from "./looks";
@@ -358,13 +359,16 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                 <span className="grow" style={{ opacity: l.enabled ? 1 : 0.5 }}>
                   {l.name}
                 </span>
-                {(l.follow?.length ?? 0) > 0 && (
+                {(l.follow?.length ?? 0) + linkedStops(l).length > 0 && (
                   <span
                     className="sig-badge"
-                    title={`Follows signals: ${(l.follow ?? []).map((f) => `${f.param} ← ${signalLabel(f.signal)}${f.enabled === false ? " (paused)" : ""}`).join(", ")}`}
+                    title={`Follows signals: ${[
+                      ...(l.follow ?? []).map((f) => `${f.param} ← ${signalLabel(f.signal)}${f.enabled === false ? " (paused)" : ""}`),
+                      ...linkedStops(l).map((s) => `colour at ${Math.round(s.pos * 100)}% ← ${signalLabel(s.follow!.signal)}`),
+                    ].join(", ")}`}
                   >
                     <Icon name="signal" size={12} />
-                    {l.follow!.length}
+                    {(l.follow?.length ?? 0) + linkedStops(l).length}
                   </span>
                 )}
                 <span className="small muted">
@@ -855,3 +859,6 @@ function StripLooks({
     </div>
   );
 }
+
+/** The layer's palette colours that follow a signal. */
+const linkedStops = (l: Layer) => paletteOf(l.generator).filter((s) => s.follow);

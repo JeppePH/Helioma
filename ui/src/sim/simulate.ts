@@ -1,6 +1,8 @@
 // Day simulator: pure helpers for the Simulate bar (presets, times, the Why panel).
-import { compass, formatSignal, mapBinding, signalLabel } from "../signals";
+import { colorAtValue, paletteOf } from "../create/colorFollow";
+import { compass, formatSignal, mapBinding, signalLabel, wrapOf } from "../signals";
 import type { Project, Scene, SignalsView, SimRequest, SimView, SunEvent } from "../types";
+import { rgbCss } from "../ui";
 
 /** What the bar holds. Lives in the UI only; the engine keeps its own copy for 10 minutes. */
 export interface SimSettings {
@@ -239,6 +241,12 @@ export function whyLinks(project: Project, scene: Scene | null, view: SimView): 
       const v = value(f.signal);
       const result = v === undefined ? "keeps its own value" : f.param === "opacity" ? `${Math.round(mapBinding(f, v) * 100)}%` : num(mapBinding(f, v));
       out.push({ label: `${l.name}: ${f.param}`, detail: `${result} ← ${show(f.signal)}` });
+    }
+    for (const s of paletteOf(l.generator)) {
+      if (!s.follow) continue;
+      const v = value(s.follow.signal);
+      const c = v === undefined ? null : colorAtValue(s.follow.points, v, wrapOf(s.follow.signal));
+      out.push({ label: `${l.name}: colour at ${Math.round(s.pos * 100)}%`, detail: `${c ? rgbCss(c) : "keeps its own colour"} ← ${show(s.follow.signal)}` });
     }
   }
   for (const b of project.bindings ?? []) {

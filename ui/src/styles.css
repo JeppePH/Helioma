@@ -260,6 +260,14 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .palette-bar { position: relative; height: 22px; border-radius: 4px; border: 1px solid var(--line); cursor: copy; margin: 4px 7px 0; }
 .palette-stop { position: absolute; top: 14px; width: 12px; height: 12px; margin-left: -7px; border: 2px solid #ddd; border-radius: 3px; cursor: ew-resize; box-shadow: 0 1px 3px #000; touch-action: none; }
 .palette-stop.sel { border-color: var(--accent-2); outline: 2px solid var(--accent-2); }
+.palette-stop.linked { border-radius: 50%; }
+.color-now { width: 34px; height: 20px; border-radius: 4px; border: 1px solid var(--line-2); flex: none; }
+.color-follow { margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.cf-bar { position: relative; height: 14px; border-radius: 4px; border: 1px solid var(--line); }
+.cf-bar .now { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--accent-2); box-shadow: 0 0 0 1px #000; }
+.cf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 8px; }
+.cf-fade { flex: 1 0 100%; }
+.cf-scale { display: flex; justify-content: space-between; font-size: 10px; }
 .preset-menu { margin-top: 6px; max-height: 60vh; overflow: auto; }
 
 .ha-box {
@@ -461,7 +469,7 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 .sig-live { color: var(--accent-2); font-variant-numeric: tabular-nums; }
 .sig-badge { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: var(--accent-2); }
 .sig-pop { position: absolute; z-index: 30; right: 0; top: calc(100% + 4px); width: 290px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 8px; text-align: left; }
-.sig-map .sig-pop { left: 0; right: auto; }
+.sig-map .sig-pop, .palette .sig-pop { left: 0; right: auto; }
 .sig-pop > input { width: 100%; margin-bottom: 4px; }
 .sig-list { max-height: 340px; overflow: auto; }
 .sig-grp { font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 8px 4px 3px; }

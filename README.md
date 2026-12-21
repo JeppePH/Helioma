@@ -323,6 +323,8 @@ opacity. There are seven generators, each with many settings; **+ Layer** offers
 - **Noise** (was Clouds): colour palette, style (smooth / turbulent / ridged), size, detail (octaves), roughness,
   detail step, stretch, contrast, balance, variation (seed), evolve speed, drift direction and speed, and a fade
   towards one side. Fire, aurora, water, lava and candle flicker are noise presets.
+- Any colour in a gradient or noise palette can **follow a signal** (time, sun, weather, a sensor): a list of colours
+  at values of the signal, with fades between them. Without a value the colour's own setting shows.
 - **Chase**: colour, background, speed, width, count, softness, direction.
 - **Sparkle**: colour, background, density, speed, decay.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
