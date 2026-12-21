@@ -286,6 +286,15 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             <h3 className="grow" style={{ margin: 0 }}>
               Layers
             </h3>
+            {scene.layers.some((l) => l.area) && (
+              <button
+                className="ghost small"
+                onClick={() => setScene((s) => ({ ...s, layers: s.layers.map((l) => (l.area ? { ...l, area: undefined } : l)) }))}
+                title={`Make every layer cover the whole ${sp ? "space" : "stage"} again (drops their boxes). Ctrl+Z undoes it.`}
+              >
+                All {sp ? "whole space" : "whole stage"}
+              </button>
+            )}
             <button className="primary" onClick={() => setAdding(!adding)}>
               {adding ? "Close" : "+ Layer"}
             </button>
