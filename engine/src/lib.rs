@@ -3,6 +3,7 @@
 pub mod api;
 pub mod app;
 pub mod discovery;
+pub mod editor;
 pub mod fade;
 pub mod generators;
 pub mod geo;

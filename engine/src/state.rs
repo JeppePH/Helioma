@@ -37,6 +37,26 @@ pub struct LightState {
     /// whole house at full.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub spaces: BTreeMap<String, SpaceLight>,
+    /// Who last picked the scene, the mode or on/off (Live, or Home Assistant).
+    #[serde(skip_serializing_if = "SetBy::is_live")]
+    pub by: SetBy,
+}
+
+/// Who made the last choice of what plays. A mode's slot changes keep the choice of whoever
+/// started the mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetBy {
+    /// The Live page (or any other API client).
+    #[default]
+    Live,
+    HomeAssistant,
+}
+
+impl SetBy {
+    fn is_live(&self) -> bool {
+        *self == SetBy::Live
+    }
 }
 
 /// One space's light. Without its own scene the space shows the whole house's scene (drawn inside
@@ -59,6 +79,9 @@ pub struct SpaceLight {
     pub override_until: Option<i64>,
     /// Fade time of the space's last change, in seconds.
     pub fade: f32,
+    /// Who last picked the space's scene, mode or on/off.
+    #[serde(skip_serializing_if = "SetBy::is_live")]
+    pub by: SetBy,
 }
 
 impl Default for SpaceLight {
@@ -70,6 +93,7 @@ impl Default for SpaceLight {
             mode: None,
             override_until: None,
             fade: 1.0,
+            by: SetBy::Live,
         }
     }
 }
@@ -108,6 +132,7 @@ impl SpaceLight {
             default_fade: house.default_fade,
             zones: BTreeMap::new(),
             spaces: BTreeMap::new(),
+            by: self.by,
         }
     }
 }
@@ -178,6 +203,7 @@ impl Default for LightState {
             default_fade: 1.0,
             zones: BTreeMap::new(),
             spaces: BTreeMap::new(),
+            by: SetBy::Live,
         }
     }
 }
@@ -258,6 +284,9 @@ pub struct LightStatePatch {
     /// Spaces to change, by space id.
     #[serde(default)]
     pub spaces: BTreeMap<String, SpacePatch>,
+    /// Who sends the change (set by the engine, not read from the request).
+    #[serde(skip)]
+    pub by: SetBy,
 }
 
 pub(crate) mod double_option {
@@ -330,6 +359,9 @@ impl LightStatePatch {
         for (id, p) in self.spaces {
             let mut cur = s.space(&id);
             cur.fade = fade;
+            if p.on.is_some() || p.scene_id.is_some() || p.mode.is_some() || p.resume {
+                cur.by = self.by;
+            }
             if let Some(on) = p.on {
                 cur.on = on;
             }
@@ -390,6 +422,9 @@ impl LightStatePatch {
             }
         }
         let manual = self.scene.is_some() || self.scene_id.is_some();
+        if manual || self.on.is_some() || self.mode.is_some() || self.resume {
+            s.by = self.by;
+        }
         if let Some(sc) = self.scene {
             s.scene = sc;
             s.scene_id = None;
@@ -619,6 +654,36 @@ mod tests {
     }
 
     #[test]
+    fn who_picked_what_plays_is_kept() {
+        use super::*;
+        let mut s = LightState::default();
+        LightStatePatch {
+            scene_id: Some("party".into()),
+            by: SetBy::HomeAssistant,
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 60);
+        assert_eq!(s.by, SetBy::HomeAssistant);
+        // Brightness alone is not a choice of what plays.
+        LightStatePatch {
+            brightness: Some(0.2),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 60);
+        assert_eq!(s.by, SetBy::HomeAssistant);
+        LightStatePatch {
+            mode: Some(Some("home".into())),
+            ..Default::default()
+        }
+        .apply(&mut s, 0, 60);
+        assert_eq!(s.by, SetBy::Live);
+        // The request can't claim to be Home Assistant.
+        let p: LightStatePatch =
+            serde_json::from_str(r#"{"on": true, "by": "home_assistant"}"#).unwrap();
+        assert_eq!(p.by, SetBy::Live);
+    }
+
+    #[test]
     fn backups_keep_the_newest() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("project.json");
@@ -668,10 +733,12 @@ mod tests {
                     brightness: 0.6,
                     scene_id: Some("work".into()),
                     mode: Some("garage".into()),
+                    by: SetBy::HomeAssistant,
                     ..SpaceLight::default()
                 },
             )]
             .into(),
+            by: SetBy::HomeAssistant,
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_or_default::<LightState>(&path), s);

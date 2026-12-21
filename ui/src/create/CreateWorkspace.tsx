@@ -104,7 +104,7 @@ export function CreateWorkspace(props: Props) {
               key={s.id}
               className={`scene-chip ${s.id === cur?.id ? "sel" : ""}`}
               onClick={() => setEditing(s.id)}
-              title={light.scene_id === s.id ? "On the lights now" : undefined}
+              title={light.scene_id === s.id ? "Live's choice: plays when you leave Scenes" : undefined}
             >
               {light.scene_id === s.id && <span className="dot ok" />}
               {s.name}
@@ -168,6 +168,7 @@ export function CreateWorkspace(props: Props) {
               look="show"
               floorplan={plan}
               contentScene={props.lightsScene}
+              nowPlaying
               spaces={{ list: spacesOf(savedProject), current: props.space ?? null }}
               fitBox={boxOf(savedProject, props.space)}
             />,
@@ -456,14 +457,6 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
         />
       </aside>
       <div className="center">
-        {/* The note makes room for the strip column: on a narrower canvas it would run over Simulate a day. */}
-        {pickedHere.length === 0 && (
-          <div className="toolbar">
-            <span className="small muted" style={{ padding: "0 8px" }}>
-              The scene you open here is on the lights. Edits show at once and save on their own; Ctrl+Z undoes.
-            </span>
-          </div>
-        )}
         {stage(
   <MapCanvas
             help={SCENES_HELP}
@@ -473,6 +466,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             look="show"
             floorplan={plan}
             contentScene={lightsScene}
+            nowPlaying
             spaces={{ list: spacesOf(mapProject), current: space }}
             fitBox={pickedSpace ? spaceBounds(pickedSpace) : null}
             layerEdit={{

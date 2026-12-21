@@ -8,8 +8,10 @@ export const SCENES_HELP: CanvasHelp = {
     <ol>
       <li>
         Pick a scene on the left, or make one with <b>+ Scene</b>. The scene you
-        open is on the lights, so edits show at once and save on their own;{" "}
-        <span className="kbd">Ctrl</span>+<span className="kbd">Z</span> undoes.
+        open plays on the lights while you are here, so edits show at once and
+        save on their own; <span className="kbd">Ctrl</span>+
+        <span className="kbd">Z</span> undoes. When you leave Scenes, the lights
+        go back to what Live picked.
       </li>
       <li>A scene is a stack of layers, each with a generator.</li>
       <li>
@@ -48,8 +50,10 @@ export const LIVE_HELP: CanvasHelp = {
         here and to Home Assistant.
       </li>
       <li>
-        <b>Mode</b> runs scenes by time of day; <b>Scenes</b> puts one on the
-        lights now.
+        Live decides what plays: a <b>Mode</b> runs scenes by time of day, or
+        pick one of the <b>Scenes</b> to keep it on. Live and Home Assistant
+        always win; Scenes and Modes only borrow the lights while you have them
+        open. The line at the top of the canvas says what plays and who set it.
       </li>
       <li>
         <b>Zones</b> turn each zone on or off and dim it on top of the whole

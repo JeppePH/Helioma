@@ -212,6 +212,9 @@ pub struct ScheduleStatus {
     /// Spaces with modes of their own, by space id (without `now` and `sun`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub spaces: std::collections::BTreeMap<String, ScheduleStatus>,
+    /// What the Scenes or Modes page plays while it is open (on top of Live's choice).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor: Option<crate::editor::Preview>,
 }
 
 #[cfg(test)]

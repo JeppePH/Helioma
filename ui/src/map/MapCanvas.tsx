@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { pixelPositions, type Pt } from "../geometry";
 import { useContent, usePreview, useShowContent } from "../preview";
+import { NowPlayingLine } from "../NowPlayingLine";
 import { Icon } from "../icons";
 import type { PlanUnderlay } from "./Plan";
 import {
@@ -82,6 +83,8 @@ interface Props {
   layerEdit?: LayerEdit;
   /** The scene whose generated picture can be shown under the LEDs (the eye button). The LEDs always show the real output. */
   contentScene?: unknown;
+  /** Show the "Now playing" line over the canvas ("low": under a toolbar at the top). */
+  nowPlaying?: boolean | "low";
   /** Floor plan pictures under everything, placed in cm (the project's and each space's). */
   floorplan?: PlanUnderlay | PlanUnderlay[] | null;
   /** The same canvas everywhere, showing what the lights output. "edit" (Mapping) adds wiring marks, names and zone tints on top. */
@@ -149,6 +152,7 @@ export function MapCanvas({
   layerEdit,
   floorplan,
   contentScene,
+  nowPlaying = false,
   onMeasure,
   look = "edit",
   help,
@@ -1187,6 +1191,7 @@ export function MapCanvas({
           </svg>
         </div>
       )}
+      {nowPlaying && <NowPlayingLine low={nowPlaying === "low"} />}
       <div className="zoom">
         {contentScene !== undefined && (
           <button

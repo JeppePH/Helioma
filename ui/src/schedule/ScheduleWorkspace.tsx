@@ -6,6 +6,7 @@ import { fresh, signalLabel, signalNames } from "../signals";
 import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Start, SunEvent } from "../types";
 import { NumberInput } from "../ui";
 import { LocationFinder } from "./LocationFinder";
+import { NowPlayingLine } from "../NowPlayingLine";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -20,12 +21,28 @@ interface Props {
   signals: SignalsView | null;
   /** Open the day simulator on this mode (in Live, where the map is). */
   onSimulate: (mode: string) => void;
-  /** The picked space: Run this mode runs it there only. Null: the house. */
+  /** The picked space: a preview plays there only. Null: the house. */
   space?: string | null;
+  /** The mode playing on the lights while Modes is open (a preview; Live's choice comes back after). */
+  previewMode?: string | null;
+  onPreviewMode?: (id: string | null) => void;
 }
 
 /** Modes: which scene shows when, through the day. */
-export function ScheduleWorkspace({ project, setProject, savedProject, light, schedule, onLight, dirty, signals, onSimulate, space = null }: Props) {
+export function ScheduleWorkspace({
+  project,
+  setProject,
+  savedProject,
+  light,
+  schedule,
+  onLight,
+  dirty,
+  signals,
+  onSimulate,
+  space = null,
+  previewMode = null,
+  onPreviewMode,
+}: Props) {
   const spaceName = (savedProject.spaces ?? []).find((s) => s.id === space)?.name ?? null;
   const names = signalNames(
     signals,
@@ -50,6 +67,7 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
       <aside className="side" style={{ width: 300 }}>
         <div className="section">
           <h3>Running now</h3>
+          <NowPlayingLine inline />
           <RunningCard light={light} schedule={schedule} project={savedProject} onLight={onLight} spaceName={spaceName} />
         </div>
         <div className="section">
@@ -99,20 +117,19 @@ export function ScheduleWorkspace({ project, setProject, savedProject, light, sc
                 onChange={(e) => setMode((m) => ({ ...m, name: e.target.value }), `mode-name-${sel.id}`)}
                 style={{ fontWeight: 600, fontSize: 16 }}
               />
-              {light.mode === sel.id ? (
-                <button onClick={() => onLight({ mode: null })} title="Stop the mode; scenes change only by hand">
-                  Stop mode
-                </button>
-              ) : (
-                <button
-                  className="primary"
-                  disabled={!savedHasSel || dirty}
-                  title={!savedHasSel || dirty ? "Saving…" : spaceName ? `Let this mode pick the scenes in ${spaceName} from now on` : "Let this mode pick the scenes from now on"}
-                  onClick={() => onLight({ mode: sel.id })}
-                >
-                  <Icon name="play" size={13} /> {spaceName ? `Run in ${spaceName}` : "Run this mode"}
-                </button>
-              )}
+              {/* Live decides what runs; here a mode only plays while you look at it. */}
+              <button
+                className={previewMode === sel.id ? "on" : ""}
+                disabled={!savedHasSel}
+                title={
+                  previewMode === sel.id
+                    ? "Stop the preview: the lights go back to what Live picked"
+                    : `Play this mode's scene for now on the lights${spaceName ? ` in ${spaceName}` : ""} while you are on Modes. To run it for real, pick it in Live.`
+                }
+                onClick={() => onPreviewMode?.(previewMode === sel.id ? null : sel.id)}
+              >
+                <Icon name="eye" size={13} /> {previewMode === sel.id ? "Previewing" : "Preview"}
+              </button>
               <button
                 disabled={!savedHasSel || dirty}
                 title="Show this mode at any time, date and weather, on the map and the lights. Back to now ends it."

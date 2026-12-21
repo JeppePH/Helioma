@@ -483,6 +483,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               capacityLeft={capacityLeft}
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
               contentScene={contentScene}
+              nowPlaying="low"
               floorplan={plans.underlays}
               help={{ title: "Mapping", storageKey: "showMapHelp", defaultOpen: true, content: <Help draft={draft} /> }}
               fitBox={curSpace ? spaceBounds(curSpace) : null}

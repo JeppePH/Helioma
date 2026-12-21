@@ -43,6 +43,10 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/node-tools/{ip}/locate", post(node_locate))
         .route("/api/node-tools/{ip}/rename", post(node_rename))
         .route("/api/state", get(get_state).put(put_state))
+        .route(
+            "/api/editor",
+            get(get_editor).put(put_editor).delete(delete_editor),
+        )
         .route("/api/interfaces", get(interfaces))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/system/startup", get(startup).put(put_startup))
@@ -120,6 +124,26 @@ async fn put_state(State(s): S, Json(patch): Json<LightStatePatch>) -> Response 
         Ok(l) => Json(l).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+/// What the Scenes or Modes page plays now, on top of Live's choice (null: nothing).
+async fn get_editor(State(s): S) -> Response {
+    Json(s.editor.borrow().clone()).into_response()
+}
+
+/// Play a scene (or a mode) while an editor page is open. The UI renews it every few seconds;
+/// without a renewal it ends by itself (see `editor::TTL`).
+async fn put_editor(State(s): S, Json(req): Json<crate::editor::PreviewRequest>) -> Response {
+    match s.set_editor(Some(req)) {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// The editor page was left: Live's choice plays again.
+async fn delete_editor(State(s): S) -> Response {
+    let _ = s.set_editor(None);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn interfaces() -> Response {

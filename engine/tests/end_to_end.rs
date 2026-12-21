@@ -656,3 +656,112 @@ async fn spaces_show_their_own_scenes_and_modes() {
     let ((r1, _), (_, b2)) = shown();
     assert!(r1 > 200 && b2 > 200, "{:?}", shown());
 }
+
+#[tokio::test]
+async fn editors_borrow_the_lights_and_live_decides_what_plays() {
+    use chrono::{FixedOffset, TimeZone};
+    use helioma_engine::editor::PreviewRequest;
+    use helioma_engine::render::Scene;
+    use helioma_engine::schedule::{Mode, SavedScene, Slot, Start};
+    use helioma_engine::state::{LightStatePatch, SetBy};
+
+    let dir = tempfile::tempdir().unwrap();
+    let saved = |id: &str| SavedScene {
+        id: id.into(),
+        name: id.into(),
+        scene: Scene::warm_white(),
+    };
+    let slot = |minute, scene: &str| Slot {
+        start: Start::Clock { minute },
+        scene: scene.into(),
+        brightness: None,
+        fade: 10.0,
+        instead: None,
+        days: vec![],
+    };
+    let mut project = Project::empty();
+    project.scenes = vec![saved("day"), saved("night"), saved("draft")];
+    project.modes = vec![Mode {
+        id: "home".into(),
+        name: "Home".into(),
+        slots: vec![slot(8 * 60, "day"), slot(22 * 60, "night")],
+    }];
+    let shared = start(dir.path(), &project).await;
+    shared.light.send_modify(|l| l.mode = Some("home".into()));
+    let tz = FixedOffset::east_opt(3600).unwrap();
+    let mut applied = app::Applied::default();
+    let noon = tz.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap();
+    app::schedule_tick(&shared, noon, &mut applied);
+
+    // Opening a scene in Scenes plays it, but Live's choice (the mode) is untouched and not held.
+    shared
+        .set_editor(Some(PreviewRequest {
+            scene_id: Some("draft".into()),
+            ..Default::default()
+        }))
+        .unwrap();
+    app::schedule_tick(&shared, noon, &mut applied);
+    {
+        let l = shared.light.borrow();
+        assert_eq!(l.scene_id.as_deref(), Some("day"));
+        assert_eq!(l.override_until, None);
+    }
+    let st = shared.schedule.lock().unwrap().clone();
+    assert_eq!(st.editor.unwrap().scene_id.as_deref(), Some("draft"));
+    let on_disk: helioma_engine::state::LightState =
+        helioma_engine::state::load_or_default(&dir.path().join("state.json"));
+    assert_ne!(on_disk.scene_id.as_deref(), Some("draft"));
+
+    // Leaving Scenes gives the lights back.
+    shared.set_editor(None).unwrap();
+    assert!(shared.editor.borrow().is_none());
+
+    // A mode previewed in Modes plays its slot for now.
+    let p = shared
+        .set_editor(Some(PreviewRequest {
+            mode: Some("home".into()),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    assert!(p.scene_id.is_some());
+    app::schedule_tick(&shared, noon + chrono::Duration::hours(11), &mut applied);
+    assert_eq!(
+        shared.editor.borrow().as_ref().unwrap().scene_id.as_deref(),
+        Some("night")
+    );
+
+    // Home Assistant picking a scene always wins over a preview, and says who picked it.
+    shared
+        .change_light(LightStatePatch {
+            scene_id: Some("day".into()),
+            by: SetBy::HomeAssistant,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(shared.editor.borrow().is_none());
+    assert_eq!(shared.light.borrow().by, SetBy::HomeAssistant);
+    // The page's renewals don't take the lights back; only a new pick or an edit does.
+    let renewed = shared
+        .set_editor(Some(PreviewRequest {
+            mode: Some("home".into()),
+            renew: true,
+            ..Default::default()
+        }))
+        .unwrap();
+    assert!(renewed.is_none());
+    assert!(shared.editor.borrow().is_none());
+
+    // A preview the UI stops renewing ends by itself.
+    shared
+        .set_editor(Some(PreviewRequest {
+            scene_id: Some("draft".into()),
+            ..Default::default()
+        }))
+        .unwrap();
+    shared.editor.send_modify(|e| {
+        e.as_mut().unwrap().until = std::time::Instant::now();
+    });
+    app::schedule_tick(&shared, noon, &mut applied);
+    assert!(shared.editor.borrow().is_none());
+}
