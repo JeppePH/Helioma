@@ -377,7 +377,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               <ToolButton tool="strip" cur={tool} set={setTool} label="Strip" k="S" icon="strip" />
               <ToolButton tool="matrix" cur={tool} set={setTool} label="Matrix" k="M" icon="grid" />
               <ToolButton tool="ring" cur={tool} set={setTool} label="Circle" k="C" icon="circle" />
-              <ToolButton tool="space" cur={tool} set={setTool} label="Space" k="B" icon="building" />
             </>
           )}
           <button className="ghost" onClick={() => setDialog({ kind: "rows" })} title="Add many strips at once, patched for you">
@@ -385,6 +384,20 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
           </button>
           {view === "map" && (
             <>
+              <span className="sep" />
+              {/* The building or floor, and the picture under it: set up together. */}
+              <ToolButton tool="space" cur={tool} set={setTool} label="Space" k="B" icon="building" />
+              <button
+                className={showPlan ? "on" : "ghost"}
+                onClick={() => {
+                  if (!showPlan) selectFixtures([]);
+                  setShowPlan(!showPlan);
+                }}
+                title="Floor plan: a picture of the room under the map, with its real scale"
+              >
+                <Icon name="image" size={15} />
+                Floor plan
+              </button>
               <span className="sep" />
               <select
                 title="New strips drawn on the map go to this node output"
@@ -405,16 +418,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 )}
               </select>
               <span className="sep" />
-              <button
-                className={`icon-btn ${showPlan ? "on" : ""}`}
-                onClick={() => {
-                  if (!showPlan) selectFixtures([]);
-                  setShowPlan(!showPlan);
-                }}
-                title="Floor plan: a picture of the room under the map, with its real scale"
-              >
-                <Icon name="image" />
-              </button>
               <button
                 className={`icon-btn ${walk ? "on" : ""}`}
                 disabled={draft.fixtures.length === 0}
@@ -1519,7 +1522,7 @@ function Help({ draft }: { draft: Project }) {
     <div>
       <ol>
         <li>
-          <b>Floor plan</b> (picture button in the toolbar): put a drawing of the room under the map and measure a wall to give it its real scale.
+          <b>Floor plan</b> (next to Space in the toolbar): put a drawing of the room under the map and measure a wall to give it its real scale.
         </li>
         <li>
           <b>Wiring</b> (left): pick the network card, see every node that answers on it and add them; <b>+ Node by IP</b> for one that does not answer.
