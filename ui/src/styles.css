@@ -568,3 +568,18 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .strip-look .ms { min-width: 22px; padding: 0 4px; flex: none; }
 .strip-look .ms.mute { background: #3a2a14; color: #ffc46b; border-color: #6b4a1c; }
 .strip-look .ms.solo { background: #13283a; color: #8cc8ff; border-color: #24507a; }
+
+/* Number boxes: small up/down arrows on the right, shown on hover and focus (like the native spinner). */
+.number-box { position: relative; display: inline-flex; flex: none; vertical-align: middle; max-width: 100%; }
+.number-box > input.number-input { width: 100%; padding-right: 18px; }
+.number-steps {
+  position: absolute; top: 2px; bottom: 2px; right: 2px; width: 14px; display: flex; flex-direction: column;
+  opacity: 0; transition: opacity 0.12s;
+}
+.number-box:hover .number-steps, .number-box:focus-within .number-steps { opacity: 1; }
+.number-steps > button {
+  flex: 1; min-height: 0; height: auto; width: 100%; padding: 0; border: none; border-radius: 3px;
+  background: transparent; color: var(--text-2); display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.number-steps > button:hover { background: var(--panel-3); color: var(--text); }
+.number-steps > button:active { background: var(--line-2); }

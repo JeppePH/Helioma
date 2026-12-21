@@ -47,48 +47,72 @@ export function NumberInput({
     setText(null);
     if (v !== null && v !== value) onChange(v);
   };
-  const nudge = (dir: 1 | -1) => {
+  // Arrows and the up/down keys step to the next whole multiple of the step (1.37 goes up to 1.4 with 0.1),
+  // so values stay round. Shift steps ten times as far.
+  const stepSize = step ?? (Number.isInteger(value) ? 1 : 0.1);
+  const nudge = (dir: 1 | -1, big = false) => {
     const base = text !== null ? (readNumberBox(text) ?? value) : value;
-    const d = step ?? 1;
-    const v = readNumberBox(String(+(base + dir * d).toFixed(6)), min, max);
+    const d = big ? stepSize * 10 : stepSize;
+    const q = base / d;
+    const next = (dir > 0 ? Math.floor(q + 1e-9) + 1 : Math.ceil(q - 1e-9) - 1) * d;
+    const v = readNumberBox(String(+next.toFixed(6)), min, max);
     if (v === null) return;
     if (text !== null) setText(showNumber(v));
     if (v !== value) onChange(v);
   };
+  const arrow = (dir: 1 | -1) => (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={dir > 0 ? "Increase" : "Decrease"}
+      // Keep focus (and the typed text) in the box while an arrow is clicked.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => nudge(dir, e.shiftKey)}
+    >
+      <svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true">
+        <path d={dir > 0 ? "M0.5 4.5 4 1 7.5 4.5" : "M0.5 0.5 4 4 7.5 0.5"} fill="none" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+    </button>
+  );
   return (
-    <input
-      type="text"
-      inputMode="decimal"
-      className="number-input"
-      value={text ?? showNumber(value)}
-      style={{ width }}
-      onFocus={(e) => {
-        setText(showNumber(value));
-        e.target.select();
-      }}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commit();
-          e.currentTarget.blur();
-        } else if (e.key === "Escape") {
-          setText(null);
-          e.currentTarget.blur();
-        } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-          e.preventDefault();
-          nudge(e.key === "ArrowUp" ? 1 : -1);
-        }
-      }}
-      onChange={(e) => {
-        const raw = e.target.value;
-        setText(raw);
-        const v = readNumberBox(raw);
-        if (v === null) return;
-        // Apply live only when it is already in range; out-of-range values wait for blur so typing "1" on the
-        // way to "12" in a 10-99 box isn't pushed up to 10.
-        if ((min === undefined || v >= min) && (max === undefined || v <= max) && v !== value) onChange(v);
-      }}
-    />
+    <span className="number-box" style={{ width }}>
+      <input
+        type="text"
+        inputMode="decimal"
+        className="number-input"
+        value={text ?? showNumber(value)}
+        onFocus={(e) => {
+          setText(showNumber(value));
+          e.target.select();
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            commit();
+            e.currentTarget.blur();
+          } else if (e.key === "Escape") {
+            setText(null);
+            e.currentTarget.blur();
+          } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            nudge(e.key === "ArrowUp" ? 1 : -1, e.shiftKey);
+          }
+        }}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setText(raw);
+          const v = readNumberBox(raw);
+          if (v === null) return;
+          // Apply live only when it is already in range; out-of-range values wait for blur so typing "1" on the
+          // way to "12" in a 10-99 box isn't pushed up to 10.
+          if ((min === undefined || v >= min) && (max === undefined || v <= max) && v !== value) onChange(v);
+        }}
+      />
+      <span className="number-steps">
+        {arrow(1)}
+        {arrow(-1)}
+      </span>
+    </span>
   );
 }
 

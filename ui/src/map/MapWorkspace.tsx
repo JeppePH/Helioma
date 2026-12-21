@@ -1068,7 +1068,7 @@ function FixtureInspector({
                 <NumberInput
                   value={Math.round(len) / 100}
                   min={0.01}
-                  step={0.05}
+                  step={0.1}
                   width={72}
                   onChange={(v) => set({ points: setStripLength(f, v * 100).points }, `len-${f.id}`)}
                 />
