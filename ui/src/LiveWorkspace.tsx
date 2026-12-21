@@ -173,6 +173,7 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
             look="show"
             floorplan={plan}
             contentScene={contentScene}
+            nowPlaying
             spaces={{ list: spacesOf(project), current: space, onPick: setSpace }}
             fitBox={sp ? spaceBounds(sp) : null}
           />

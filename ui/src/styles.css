@@ -585,3 +585,8 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 }
 .number-steps > button:hover { background: var(--panel-3); color: var(--text); }
 .number-steps > button:active { background: var(--line-2); }
+/* What plays now and who decided it, over the canvas on every page. */
+.now-playing { position: absolute; top: var(--s3); left: 50%; transform: translateX(-50%); z-index: 2; max-width: calc(100% - 380px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; padding: 5px 12px; border-radius: 999px; background: rgba(17, 19, 22, 0.88); backdrop-filter: blur(6px); border: 1px solid var(--line-2); box-shadow: var(--shadow); }
+.now-playing.editor { border-color: var(--accent-2); background: rgba(20, 28, 40, 0.92); }
+.now-playing.inline { position: static; transform: none; max-width: none; white-space: normal; border-radius: 10px; box-shadow: none; margin-bottom: 8px; }
+.now-playing.low { top: 60px; }

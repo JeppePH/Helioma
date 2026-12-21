@@ -127,7 +127,10 @@ pub async fn run_mqtt(shared: Arc<Shared>) {
                         }
                         let project = shared.project.borrow().clone();
                         match ha::command(&p.topic, &p.payload, &project) {
-                            Ok(patch) => match shared.change_light(patch) {
+                            Ok(mut patch) => match shared.change_light({
+                                patch.by = crate::state::SetBy::HomeAssistant;
+                                patch
+                            }) {
                                 Ok(_) => tracing::info!("Home Assistant: {} {}", p.topic, String::from_utf8_lossy(&p.payload)),
                                 Err(e) => tracing::warn!("Home Assistant {}: {e}", p.topic),
                             },

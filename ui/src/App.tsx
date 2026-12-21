@@ -10,9 +10,11 @@ import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
 import { SpacePicker } from "./SpacePicker";
+import { nowPlaying } from "./nowPlaying";
+import { NowPlayingContext } from "./NowPlaying";
 import { mergeLight, spaceById, spaceLight, spaceSchedule, toSpacePatch, type LightPatch } from "./spaces";
 import { useSimulation } from "./sim/useSimulation";
-import type { Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
+import type { EditorPreview, Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
 type Workspace = "map" | "create" | "schedule" | "inputs" | "live" | "system";
@@ -128,16 +130,64 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.value, saved, projectDirty]);
 
-  // The scene open in Scenes is what the lights show: opening it or editing it puts it on the lights
-  // (once saved, a moment later). Like any scene picked by hand, a running mode pauses for the hold time.
-  // Only on open and on edits, so a mode can take over again once the hold ends, even with Scenes left open.
-  const sceneJson = JSON.stringify(editingScene);
-  const savedHasEdit = !!editingScene && (saved?.project.scenes ?? []).some((s) => same(s, editingScene));
+  // Live (or Home Assistant) decides what plays. Scenes and Modes only borrow the lights while open:
+  // the scene open in Scenes (or the mode previewed in Modes) plays, so edits show on the strips, and
+  // leaving the page gives the lights back to Live's choice. Nothing here changes Live's choice or
+  // pauses its mode. The engine ends the preview by itself when the renewals stop.
+  const [previewMode, setPreviewMode] = useState<string | null>(null);
   useEffect(() => {
-    if (ws !== "create" || !editingScene || !savedHasEdit || scopedLight?.scene_id === editingScene.id) return;
-    setScopedLight({ scene_id: editingScene.id, on: true, fade: 0.5 });
+    if (ws !== "schedule") setPreviewMode(null);
+  }, [ws]);
+  const sceneJson = JSON.stringify(editingScene);
+  const savedIds = saved?.project;
+  const editorAsk: {
+    space: string | null;
+    scene_id?: string;
+    mode?: string;
+  } | null =
+    ws === "create" && editingScene && (savedIds?.scenes ?? []).some((s) => s.id === editingScene.id)
+      ? { space, scene_id: editingScene.id }
+      : ws === "schedule" && previewMode && (savedIds?.modes ?? []).some((m) => m.id === previewMode)
+        ? { space, mode: previewMode }
+        : null;
+  const editorKey = JSON.stringify(editorAsk);
+  const editorOn = useRef(false);
+  useEffect(() => {
+    if (!editorAsk) {
+      if (editorOn.current) void api.del("/api/editor").then(schedule.reload, () => undefined);
+      editorOn.current = false;
+      return;
+    }
+    // Opening (or editing) claims the lights; the renewals only keep the same preview going, so a
+    // change from Live or Home Assistant in the meantime is not undone.
+    let renew = false;
+    const send = () =>
+      api
+        .put<EditorPreview | null>("/api/editor", { ...editorAsk, renew })
+        .then((p) => {
+          renew = true;
+          editorOn.current = p !== null;
+          if (p === null) {
+            // Live or Home Assistant took the lights back: stop asking.
+            window.clearInterval(t);
+            if (editorAsk.mode) setPreviewMode(null);
+            schedule.reload();
+          }
+        })
+        .catch(() => undefined);
+    void send().then(schedule.reload);
+    const t = window.setInterval(() => void send(), 4000);
+    return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneJson, savedHasEdit, ws]);
+  }, [editorKey, ws === "create" ? sceneJson : ""]);
+  // Closing the window gives the lights back at once (the engine also would, a few seconds later).
+  useEffect(() => {
+    const off = () => {
+      if (editorOn.current) void fetch("/api/editor", { method: "DELETE", keepalive: true });
+    };
+    window.addEventListener("pagehide", off);
+    return () => window.removeEventListener("pagehide", off);
+  }, []);
 
   /** Save now instead of after the short wait (Ctrl+S). */
   const save = useCallback(async () => {
@@ -169,6 +219,8 @@ export function App() {
   const scopedLight = light && space ? spaceLight(light, space) : light;
   const scopedSchedule = space ? spaceSchedule(schedule.data, space) : schedule.data;
   const setScopedLight = (p: LightPatch) => setLightNow(space ? toSpacePatch(space, p) : p);
+  // The line over the canvas: what plays on the picked space (or the house) and who set it.
+  const playing = saved && light && !sim.running ? nowPlaying(saved.project, light, schedule.data, space, schedule.data?.editor) : null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -312,108 +364,120 @@ export function App() {
       {check.errors.length > 0 && <div className="banner bad">Not on the lights yet: {check.errors.join(" · ")}</div>}
       {check.warnings.length > 0 && ws === "map" && <div className="banner warn">{check.warnings.join(" · ")}</div>}
 
-      <div key={generation} style={{ flex: 1, minHeight: 0, display: "flex", position: "relative" }}>
-        {saved && light && ws === "map" && (
-          <MapWorkspace
-            draft={project.value}
-            setDraft={project.set}
-            undo={project.undo}
-            redo={project.redo}
-            canUndo={project.canUndo}
-            canRedo={project.canRedo}
-            pending={pending}
-            health={h}
-            onError={setError}
-            contentScene={lightsScene}
-            space={space}
-            setSpace={setSpace}
-            newSpaceAsk={newSpaceAsk}
-          />
-        )}
-        {saved && light && ws === "create" && (
-          <CreateWorkspace
-            project={project.value}
-            setProject={project.set}
-            editing={editingScene?.id ?? null}
-            setEditing={setEditing}
-            light={scopedLight ?? light}
-            savedProject={saved.project}
-            lightsScene={lightsScene}
-            onLight={setScopedLight}
-            space={space}
-            signals={signals.data}
-            sim={sim}
-          />
-        )}
-        {saved && light && ws === "schedule" && (
-          <ScheduleWorkspace
-            project={project.value}
-            setProject={project.set}
-            savedProject={saved.project}
-            light={scopedLight ?? light}
-            schedule={scopedSchedule}
-            onLight={setScopedLight}
-            space={space}
-            dirty={projectDirty}
-            signals={signals.data}
-            onSimulate={(mode) => {
-              sim.start(mode);
-              setWs("live");
-            }}
-          />
-        )}
-        {saved && light && (ws === "inputs" || ws === "system") && (
-          <SettingsWorkspace
-            key={ws}
-            page={ws}
-            schedule={schedule.data}
-            project={project.value}
-            setProject={project.set}
-            signals={signals.data}
-            onError={setError}
-            health={h}
-            onRestore={(p) =>
-              void api
-                .put("/api/project", p)
-                .then(() => {
-                  project.reset(p);
-                  setSaved({ project: p });
-                  setError(null);
-                })
-                .catch((e: unknown) => setError(message(e)))
-            }
-          />
-        )}
-        {saved && light && ws === "live" && (
-          <LiveWorkspace
-            contentScene={lightsScene}
-            project={saved.project}
-            light={light}
-            onLight={setLightNow}
-            health={h}
-            schedule={schedule.data}
-            sim={sim}
-            signals={signals.data}
-            space={space}
-            setSpace={setSpace}
-          />
-        )}
-        {showHealth && (
-          <div className="drawer">
-            <div className="section row">
-              <h3 className="grow" style={{ margin: 0 }}>
-                Health
-              </h3>
-              <button className="ghost" onClick={() => setShowHealth(false)}>
-                ✕
-              </button>
+      <NowPlayingContext.Provider value={playing}>
+        <div
+          key={generation}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            position: "relative",
+          }}
+        >
+          {saved && light && ws === "map" && (
+            <MapWorkspace
+              draft={project.value}
+              setDraft={project.set}
+              undo={project.undo}
+              redo={project.redo}
+              canUndo={project.canUndo}
+              canRedo={project.canRedo}
+              pending={pending}
+              health={h}
+              onError={setError}
+              contentScene={lightsScene}
+              space={space}
+              setSpace={setSpace}
+              newSpaceAsk={newSpaceAsk}
+            />
+          )}
+          {saved && light && ws === "create" && (
+            <CreateWorkspace
+              project={project.value}
+              setProject={project.set}
+              editing={editingScene?.id ?? null}
+              setEditing={setEditing}
+              light={scopedLight ?? light}
+              savedProject={saved.project}
+              lightsScene={lightsScene}
+              onLight={setScopedLight}
+              space={space}
+              signals={signals.data}
+              sim={sim}
+            />
+          )}
+          {saved && light && ws === "schedule" && (
+            <ScheduleWorkspace
+              project={project.value}
+              setProject={project.set}
+              savedProject={saved.project}
+              light={scopedLight ?? light}
+              schedule={scopedSchedule}
+              onLight={setScopedLight}
+              space={space}
+              dirty={projectDirty}
+              signals={signals.data}
+              previewMode={previewMode}
+              onPreviewMode={setPreviewMode}
+              onSimulate={(mode) => {
+                sim.start(mode);
+                setWs("live");
+              }}
+            />
+          )}
+          {saved && light && (ws === "inputs" || ws === "system") && (
+            <SettingsWorkspace
+              key={ws}
+              page={ws}
+              schedule={schedule.data}
+              project={project.value}
+              setProject={project.set}
+              signals={signals.data}
+              onError={setError}
+              health={h}
+              onRestore={(p) =>
+                void api
+                  .put("/api/project", p)
+                  .then(() => {
+                    project.reset(p);
+                    setSaved({ project: p });
+                    setError(null);
+                  })
+                  .catch((e: unknown) => setError(message(e)))
+              }
+            />
+          )}
+          {saved && light && ws === "live" && (
+            <LiveWorkspace
+              contentScene={lightsScene}
+              project={saved.project}
+              light={light}
+              onLight={setLightNow}
+              health={h}
+              schedule={schedule.data}
+              sim={sim}
+              signals={signals.data}
+              space={space}
+              setSpace={setSpace}
+            />
+          )}
+          {showHealth && (
+            <div className="drawer">
+              <div className="section row">
+                <h3 className="grow" style={{ margin: 0 }}>
+                  Health
+                </h3>
+                <button className="ghost" onClick={() => setShowHealth(false)}>
+                  ✕
+                </button>
+              </div>
+              <div style={{ padding: 12 }}>
+                <HealthPanel health={h} />
+              </div>
             </div>
-            <div style={{ padding: 12 }}>
-              <HealthPanel health={h} />
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </NowPlayingContext.Provider>
     </div>
   );
 }

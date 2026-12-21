@@ -194,6 +194,8 @@ export interface ScheduleStatus {
   problem: string | null;
   /** Spaces with modes of their own, by space id. */
   spaces?: Record<string, ScheduleStatus>;
+  /** What the Scenes or Modes page plays now (absent: nothing, Live's choice plays). */
+  editor?: EditorPreview | null;
 }
 
 /** Day simulator request: a local time at the site, and signal values to pretend. */
@@ -439,6 +441,21 @@ export interface LightState {
   zones?: Record<string, ZoneLight>;
   /** Each space's own light. A space not listed follows the house at full. */
   spaces?: Record<string, SpaceLight>;
+  /** Who last picked the scene, mode or on/off. Absent: Live. */
+  by?: SetBy;
+}
+
+/** Who made the last choice of what plays. */
+export type SetBy = "live" | "home_assistant";
+
+/** What the Scenes or Modes page plays while it is open, on top of Live's choice. */
+export interface EditorPreview {
+  /** The space it plays in; null: the house. */
+  space: string | null;
+  /** The scene playing (for a mode, its slot's scene now). */
+  scene_id: string | null;
+  mode: string | null;
+  from: "scenes" | "modes";
 }
 
 /** A space's light. Without its own scene it shows the house's, dimmed by the house brightness
@@ -450,6 +467,7 @@ export interface SpaceLight {
   mode?: string | null;
   override_until?: number | null;
   fade: number;
+  by?: SetBy;
 }
 
 /** A change to one space (PUT /api/state `spaces`). scene_id null: follow the house again. */

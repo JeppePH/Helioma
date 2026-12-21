@@ -85,6 +85,9 @@ pub struct Shared {
     /// else dark; or mark one whole node output in white while everything else keeps playing.
     pub identify: watch::Sender<Option<(IdentifyTarget, Instant)>>,
     pub light: watch::Sender<LightState>,
+    /// What the Scenes or Modes page plays while it is open, on top of Live's choice (memory
+    /// only; see [`crate::editor`]).
+    pub editor: watch::Sender<Option<crate::editor::Preview>>,
     pub settings: Mutex<Settings>,
     pub net: watch::Sender<NetState>,
     pub discovery: Mutex<Discovery>,
@@ -186,6 +189,7 @@ impl Shared {
             identify: watch::Sender::new(None),
             project: watch::Sender::new(project),
             light: watch::Sender::new(light),
+            editor: watch::Sender::new(None),
             settings: Mutex::new(settings),
             net: watch::Sender::new(net),
             discovery: Mutex::new(Discovery::default()),
@@ -212,11 +216,76 @@ impl Shared {
         state::save_json(&self.data_dir.join("state.json"), &s)
     }
 
+    /// Put a scene (or a mode's scene for now) on the lights while an editor page is open, or
+    /// renew the one there. None: the page was left, so Live's choice comes back.
+    pub fn set_editor(
+        &self,
+        req: Option<crate::editor::PreviewRequest>,
+    ) -> Result<Option<crate::editor::Preview>, String> {
+        let Some(req) = req else {
+            self.editor.send_if_modified(|e| e.take().is_some());
+            return Ok(None);
+        };
+        let project = self.project.borrow().clone();
+        req.check(&project)?;
+        let scene_id = match &req.mode {
+            Some(m) => mode_scene_now(&project, &self.signals.borrow(), m),
+            None => req.scene_id.clone(),
+        };
+        let next = crate::editor::Preview {
+            space: req.space.clone(),
+            scene_id,
+            mode: req.mode.clone(),
+            from: if req.mode.is_some() {
+                "modes"
+            } else {
+                "scenes"
+            },
+            until: Instant::now() + crate::editor::TTL,
+        };
+        let mut kept = true;
+        self.editor.send_if_modified(|e| {
+            let same = e.as_ref().is_some_and(|p| {
+                p.space == next.space
+                    && p.mode == next.mode
+                    && (p.mode.is_some() || p.scene_id == next.scene_id)
+                    && p.live(Instant::now())
+            });
+            // A renewal only moves the end time: the frame loop has nothing to redo.
+            match e {
+                Some(p) if same => {
+                    p.until = next.until;
+                    false
+                }
+                _ if req.renew => {
+                    kept = false;
+                    false
+                }
+                _ => {
+                    *e = Some(next.clone());
+                    true
+                }
+            }
+        });
+        Ok(kept.then(|| self.editor.borrow().clone()).flatten())
+    }
+
     /// Change what the lights do (from the UI, Home Assistant or any API client) and save it.
     pub fn change_light(&self, patch: crate::state::LightStatePatch) -> Result<LightState, String> {
         let project = self.project.borrow().clone();
         patch.check(&project)?;
         let now = chrono::Utc::now().timestamp();
+        // Live and Home Assistant always win over what an editor page plays.
+        let ended = self.editor.send_if_modified(|e| match e {
+            Some(p) if crate::editor::overrules(&patch, p) => {
+                *e = None;
+                true
+            }
+            _ => false,
+        });
+        if ended {
+            tracing::info!("a change from Live ended the editor's preview");
+        }
         self.light
             .send_modify(|l| patch.apply(l, now, project.override_minutes));
         if let Err(e) = self.save_light() {
@@ -657,6 +726,8 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut frame_no = 0u32;
     let mut project = project_rx.borrow_and_update().clone();
     let mut light_rx = shared.light.subscribe();
+    let mut editor_rx = shared.editor.subscribe();
+    let mut editor_key: Option<(Option<String>, Option<String>)> = None;
     let mut signals_rx = shared.signals.subscribe();
     // The scene on the lights (with bindings applied), and the one it is fading from.
     // Signals as the lights see them: eased towards each new reading (weather, sensors).
@@ -745,13 +816,36 @@ pub async fn run_output(shared: Arc<Shared>) {
         } else {
             signals_changed = false;
         }
-        if project_changed || light_rx.has_changed().unwrap_or(false) || signals_changed {
+        let editor_changed = editor_rx.has_changed().unwrap_or(false);
+        if project_changed
+            || light_rx.has_changed().unwrap_or(false)
+            || signals_changed
+            || editor_changed
+        {
             let next_project = if project_changed {
                 project_rx.borrow().clone()
             } else {
                 project.clone()
             };
-            let light = light_rx.borrow_and_update();
+            // Live's choice, with what an editor page plays in its place.
+            let editor = editor_rx.borrow_and_update().clone();
+            let mut light = crate::editor::with_preview(
+                &light_rx.borrow_and_update(),
+                editor.as_ref(),
+                &next_project,
+            );
+            let key = editor.as_ref().map(|p| {
+                let (a, b) = p.key();
+                (a.map(String::from), b.map(String::from))
+            });
+            if key != editor_key {
+                // Into, between and out of previews: a short crossfade.
+                light.fade = crate::editor::FADE;
+                for sp in light.spaces.values_mut() {
+                    sp.fade = crate::editor::FADE;
+                }
+                editor_key = key;
+            }
             // Links with their own smoothing time: start new ones at the current value.
             let links = crate::signals::glide_links(&next_project, Some(&light.scene));
             let mut sorted = links.clone();
@@ -1405,7 +1499,56 @@ pub fn schedule_tick<Tz: chrono::TimeZone>(
             tracing::error!("saving state: {e}");
         }
     }
+    // An editor's preview ends when the UI stops renewing it; a mode preview follows its slots.
+    let inst = Instant::now();
+    shared.editor.send_if_modified(|e| match e {
+        Some(p) if !p.live(inst) => {
+            tracing::info!("the editor's preview ended; back to Live's choice");
+            *e = None;
+            true
+        }
+        Some(p) => match p.mode.clone() {
+            Some(m) => {
+                let sc = mode_scene_at(&project, &signals, &m, &now);
+                let moved = sc != p.scene_id;
+                p.scene_id = sc;
+                moved
+            }
+            None => false,
+        },
+        None => false,
+    });
+    st.editor = shared.editor.borrow().clone();
     *shared.schedule.lock().unwrap() = st;
+}
+
+/// The scene mode `id` shows now (its slot for the site's local time), as the scheduler would.
+pub fn mode_scene_now(
+    project: &Project,
+    signals: &crate::signals::Signals,
+    id: &str,
+) -> Option<String> {
+    match crate::schedule::site_tz(project) {
+        Some(tz) => mode_scene_at(project, signals, id, &chrono::Utc::now().with_timezone(&tz)),
+        None => mode_scene_at(project, signals, id, &chrono::Local::now()),
+    }
+}
+
+/// [`mode_scene_now`] at `now`.
+pub fn mode_scene_at<Tz: chrono::TimeZone>(
+    project: &Project,
+    signals: &crate::signals::Signals,
+    id: &str,
+    now: &chrono::DateTime<Tz>,
+) -> Option<String> {
+    let mode = project.modes.iter().find(|m| m.id == id)?;
+    let a = active_slot(mode, project.site, now.naive_local(), &now.timezone())?;
+    let slot = &mode.slots[a.slot];
+    let (scene, _) = slot.scene_now(signals, now.timestamp());
+    [scene, slot.scene.as_str()]
+        .into_iter()
+        .find(|s| project.scene(s).is_some())
+        .map(String::from)
 }
 
 /// Run one light's mode at `now`: fill in `st` (mode, slot, hold) and say what to change when a
