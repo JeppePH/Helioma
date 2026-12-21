@@ -856,12 +856,17 @@ pub async fn run_output(shared: Arc<Shared>) {
                 gliding |= glide.step(&signals_rx.borrow(), 0.0);
             }
             let mut next = shown_scene(&light, &next_project, &glide.smooth);
-            crate::render::keep_motion(&mut next, &shown);
+            // Only the same scene carries on; another one starts as it is set.
+            let same_scene = light.scene_id == shown_id;
+            if same_scene {
+                crate::render::keep_motion(&mut next, &shown);
+            }
             if next != *shown {
                 // Patterns carry on from where they are, at their new speed and direction.
-                crate::render::carry_motion(&mut next, &shown, start.elapsed().as_secs_f32());
+                let from = same_scene.then_some(&*shown);
+                crate::render::carry_motion(&mut next, from, start.elapsed().as_secs_f32());
                 // Edits of the scene on the lights apply at once; another scene crossfades in.
-                let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
+                let other_scene = !same_scene || light.scene_id.is_none();
                 let prev = std::mem::replace(&mut shown, Arc::new(next));
                 *shared.shown.lock().unwrap() = shown.clone();
                 house_look = Look::space(shown.clone());
@@ -1071,9 +1076,13 @@ fn step_spaces(
         let show = match (next, prev) {
             // Its own scene, changed or not.
             (Some(mut scene), Some(mut sh)) if sh.own => {
-                crate::render::keep_motion(&mut scene, &sh.look.scene);
+                let same_scene = sl.scene_id == sh.scene_id;
+                if same_scene {
+                    crate::render::keep_motion(&mut scene, &sh.look.scene);
+                }
                 if scene != *sh.look.scene {
-                    crate::render::carry_motion(&mut scene, &sh.look.scene, t);
+                    let from = same_scene.then_some(&*sh.look.scene);
+                    crate::render::carry_motion(&mut scene, from, t);
                     let prev = std::mem::replace(&mut sh.look, Look::space(Arc::new(scene)));
                     if sl.scene_id != sh.scene_id {
                         sh.fading = (sl.fade > 0.0)
@@ -1085,7 +1094,8 @@ fn step_spaces(
             }
             // A scene of its own, coming from the house's.
             (Some(mut scene), prev) => {
-                crate::render::carry_motion(&mut scene, &house.scene, t);
+                let from = (sl.scene_id == light.scene_id).then_some(&*house.scene);
+                crate::render::carry_motion(&mut scene, from, t);
                 let running = prev.and_then(|p| p.fading);
                 Some(SpaceShow {
                     look: Look::space(Arc::new(scene)),

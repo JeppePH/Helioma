@@ -467,11 +467,21 @@ pub fn content_image_spaces(
     out
 }
 
+/// The layer in `prev` whose motion `layer` carries on from: the same id and the same kind of
+/// pattern (phases mean something else in another kind).
+fn moving_from<'a>(layer: &Layer, prev: &'a Scene) -> Option<&'a Layer> {
+    let kind = std::mem::discriminant(&layer.generator);
+    prev.layers
+        .iter()
+        .find(|o| o.id == layer.id && std::mem::discriminant(&o.generator) == kind)
+        .filter(|_| !layer.generator.rests())
+}
+
 /// Gives each layer of `next` the motion of the layer with the same id in `prev`, unchanged, so
 /// two scenes that differ only in where their patterns have got to compare equal.
 pub fn keep_motion(next: &mut Scene, prev: &Scene) {
     for l in &mut next.layers {
-        let old = prev.layers.iter().find(|o| o.id == l.id);
+        let old = moving_from(l, prev);
         if let (Some(m), Some((om, _))) = (
             l.generator.motion_mut(),
             old.and_then(|o| o.generator.motion()),
@@ -483,15 +493,19 @@ pub fn keep_motion(next: &mut Scene, prev: &Scene) {
 
 /// `next` replaces `prev` at `t`: each moving layer carries on from where the layer with the same
 /// id in `prev` had got to, so a new speed or direction turns the pattern smoothly instead of
-/// making it jump. A new layer starts from zero.
-pub fn carry_motion(next: &mut Scene, prev: &Scene, t: f32) {
+/// making it jump. A new layer starts from zero, and so does every layer without a `prev`: layer
+/// ids are only unique within a scene, so pass None when another scene was on.
+pub fn carry_motion(next: &mut Scene, prev: Option<&Scene>, t: f32) {
     for l in &mut next.layers {
         let old = prev
-            .layers
-            .iter()
-            .find(|o| o.id == l.id)
+            .and_then(|p| moving_from(l, p))
             .and_then(|o| o.generator.motion());
+        let rests = l.generator.rests();
         if let Some(m) = l.generator.motion_mut() {
+            if rests {
+                *m = Default::default();
+                continue;
+            }
             *m = crate::generators::Motion {
                 at: t,
                 base: old.map_or([0.0; 3], |(om, rates)| om.phase(rates, t)),
@@ -676,12 +690,48 @@ mod tests {
         assert_ne!(after, before);
         // Without carrying, the new direction moves the pattern by thousands of features at once.
         let jumped = (after.sample(&p, t)[0] - before.sample(&p, t)[0]).abs();
-        carry_motion(&mut after, &before, t);
+        carry_motion(&mut after, Some(&before), t);
         assert_eq!(after.sample(&p, t), before.sample(&p, t));
         assert!(jumped > 0.0);
         // A scene that is the same apart from motion compares equal once the motion is kept.
         let mut same = noise(120.0);
         keep_motion(&mut same, &after);
         assert_eq!(same, after);
+    }
+
+    #[test]
+    fn a_still_gradient_shows_as_set_whatever_played_before() {
+        use crate::generators::{Gradient, Noise};
+        let one = |generator: Generator| Scene {
+            strips: vec![],
+            layers: vec![Layer {
+                id: "layer1".into(),
+                generator,
+                ..Layer::default()
+            }],
+        };
+        let still = one(Generator::Gradient(Gradient::default()));
+        let t = 5000.0;
+        let p = px(0.8, 0.0);
+        let want = still.sample(&p, t);
+        // The layer was a drifting noise, or a gradient that ran past its end colour.
+        for before in [
+            Generator::Noise(Noise {
+                drift_speed: 0.05,
+                ..Noise::default()
+            }),
+            Generator::Gradient(Gradient {
+                speed: 0.05,
+                ..Gradient::default()
+            }),
+        ] {
+            let before = one(before);
+            let mut after = still.clone();
+            keep_motion(&mut after, &before);
+            carry_motion(&mut after, Some(&before), t);
+            assert_eq!(after.sample(&p, t), want);
+            // And compares equal to the same scene again: nothing to redo.
+            assert_eq!(after, still);
+        }
     }
 }

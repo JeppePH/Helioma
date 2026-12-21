@@ -640,6 +640,12 @@ impl Generator {
         }
     }
 
+    /// A gradient that stands still and keeps its end colours: it shows just as it is set, never
+    /// shifted by where it had moved to before (that could leave one end colour everywhere).
+    pub fn rests(&self) -> bool {
+        matches!(self, Generator::Gradient(g) if g.speed == 0.0 && g.repeat == Repeat::Clamp)
+    }
+
     pub fn motion_mut(&mut self) -> Option<&mut Motion> {
         match self {
             Generator::Gradient(g) => Some(&mut g.motion),
