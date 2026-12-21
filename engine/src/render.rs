@@ -566,10 +566,12 @@ mod tests {
                     Stop {
                         pos: 0.0,
                         color: [0.0; 3],
+                        ..Stop::default()
                     },
                     Stop {
                         pos: 1.0,
                         color: [1.0; 3],
+                        ..Stop::default()
                     },
                 ],
                 ..Default::default()

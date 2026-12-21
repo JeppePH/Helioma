@@ -1320,7 +1320,8 @@ pub fn space_scene_at(
     ))
 }
 
-/// `base` as the lights show it: signal links applied, Sky and Noise turned to `north`.
+/// `base` as the lights show it: signal links and palette colours that change through the day
+/// applied, Sky and Noise turned to `north`.
 fn look_scene(
     base: &Scene,
     scene_id: Option<&str>,
@@ -1335,7 +1336,11 @@ fn look_scene(
         .or(bound)
         .unwrap_or_else(|| base.clone());
     live_sky(&mut out, north, signals, now);
+    let hour = crate::signals::fresh(signals, "time.hour", now);
     for l in &mut out.layers {
+        if let Some(h) = hour {
+            l.generator.set_time(h);
+        }
         if let crate::generators::Generator::Noise(n) = &mut l.generator {
             n.north = north;
         }

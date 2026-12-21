@@ -265,6 +265,17 @@ export type Blend = "normal" | "add" | "multiply" | "screen" | "max";
 export interface Stop {
   pos: number;
   color: Rgb;
+  /** The colour through the day. Absent or empty: `color` all day. */
+  times?: TimeColor[];
+}
+
+/** The colour a stop has reached at a time of day; it stays until the next time's fade begins. */
+export interface TimeColor {
+  /** Minutes after local midnight. */
+  minute: number;
+  color: Rgb;
+  /** Minutes the change to this colour takes, ending at `minute` (0: at once). Absent: all the way from the time before. */
+  fade?: number;
 }
 
 export type GradientShape = "linear" | "radial" | "angular" | "diamond";

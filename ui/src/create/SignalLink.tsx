@@ -603,9 +603,9 @@ export function LayerLinksProvider({
 }
 
 /** The layer's links, for controls that need to know which settings follow a signal. */
-export function useLayerLinks(): { follow: Follow[]; setFollow: (follow: Follow[] | undefined) => void; setOpen: (key: string | null) => void; onLinked?: (param: string, signal: string) => void } | null {
+export function useLayerLinks(): { follow: Follow[]; signals: SignalsView | null; setFollow: (follow: Follow[] | undefined) => void; setOpen: (key: string | null) => void; onLinked?: (param: string, signal: string) => void } | null {
   const ctx = useContext(LinkCtx);
-  return ctx && { follow: ctx.layer.follow ?? [], setFollow: (f) => ctx.setFollow(f), setOpen: ctx.setOpen, onLinked: ctx.onLinked };
+  return ctx && { follow: ctx.layer.follow ?? [], signals: ctx.signals, setFollow: (f) => ctx.setFollow(f), setOpen: ctx.setOpen, onLinked: ctx.onLinked };
 }
 
 /**

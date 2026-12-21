@@ -7,10 +7,13 @@ import type {
   Rgb,
   Space,
   Stop,
+  TimeColor,
 } from "../types";
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
-import { colorAt, GENERATORS, PALETTES, stopsCss } from "./generators";
-import { compass, driftOnPlan, windFromForPlan } from "../signals";
+import { Icon } from "../icons";
+import { hhmm, parseHhmm } from "../library";
+import { addTime, colorAt, colorAtTime, GENERATORS, PALETTES, stopsAtTime, stopsCss } from "./generators";
+import { compass, driftOnPlan, fresh, windFromForPlan } from "../signals";
 import { ParamRow, useLayerLinks } from "./SignalLink";
 
 type OnChange = (g: Generator, key: string) => void;
@@ -851,7 +854,8 @@ function CompassInput({ value, north, onChange }: { value: number; north: number
 
 /**
  * Colour stops on a bar: click the bar to add a stop, drag a marker to move it, click a marker
- * to pick its colour. Presets and reverse below.
+ * to pick its colour. The clock button lets a colour change through the day. Presets and reverse
+ * below.
  */
 export function PaletteEditor({
   stops,
@@ -866,6 +870,12 @@ export function PaletteEditor({
   const [sel, setSel] = useState(0);
   const drag = useRef<{ i: number; key: string } | null>(null);
   const cur = stops[Math.min(sel, stops.length - 1)];
+  // The engine's clock (the simulated one while simulating), so the bar shows what the lights do.
+  const hour = fresh(useLayerLinks()?.signals ?? null, "time.hour");
+  const d = new Date();
+  const now = hour === null ? d.getHours() * 60 + d.getMinutes() : hour * 60;
+  const shown = stopsAtTime(stops, now);
+  const timed = !!cur?.times?.length;
   const posAt = (clientX: number) => {
     const r = bar.current!.getBoundingClientRect();
     return (
@@ -884,22 +894,22 @@ export function PaletteEditor({
       <div
         ref={bar}
         className="palette-bar"
-        style={{ background: stopsCss(stops, hard, rgbCss) }}
+        style={{ background: stopsCss(shown, hard, rgbCss) }}
         title="Click to add a colour"
         onPointerDown={(e) => {
           if (e.target !== bar.current) return;
           const pos = posAt(e.clientX);
           onChange(
-            [...stops, { pos, color: colorAt(stops, pos) as Rgb }],
+            [...stops, { pos, color: colorAt(shown, pos) as Rgb }],
             "add",
           );
           setSel(stops.length);
         }}
       >
-        {stops.map((s, i) => (
+        {shown.map((s, i) => (
           <div
             key={i}
-            className={`palette-stop ${i === sel ? "sel" : ""}`}
+            className={`palette-stop ${i === sel ? "sel" : ""} ${s.times?.length ? "timed" : ""}`}
             style={{ left: `${s.pos * 100}%`, background: rgbCss(s.color) }}
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -920,10 +930,37 @@ export function PaletteEditor({
           className="row small"
           style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}
         >
-          <ColorInput
-            value={cur.color}
-            onChange={(c) => setStop(sel, { color: c }, `c${sel}`)}
-          />
+          {timed ? (
+            <span
+              className="time-now"
+              style={{ background: rgbCss(shown[stops.indexOf(cur)].color) }}
+              title="The colour now. Set its colours through the day below."
+            />
+          ) : (
+            <ColorInput
+              value={cur.color}
+              onChange={(c) => setStop(sel, { color: c }, `c${sel}`)}
+            />
+          )}
+          <button
+            type="button"
+            className={`sig-btn${timed ? " on" : ""}`}
+            aria-pressed={timed}
+            title={timed ? "Stop changing by time: one colour all day" : "Let this colour change by time of day"}
+            onClick={() =>
+              setStop(
+                sel,
+                {
+                  times: timed
+                    ? undefined
+                    : [{ minute: (Math.ceil(now / 60) * 60) % 1440, color: cur.color, fade: 30 }],
+                },
+                "times",
+              )
+            }
+          >
+            <Icon name="modes" size={15} />
+          </button>
           <span className="muted">at</span>
           <NumberInput
             value={Math.round(cur.pos * 100)}
@@ -976,6 +1013,93 @@ export function PaletteEditor({
           </select>
         </div>
       )}
+      {cur?.times && timed && (
+        <TimesEditor
+          times={cur.times}
+          now={now}
+          onChange={(times, key) => setStop(sel, { times }, `t${sel}-${key}`)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A colour's times of day: the whole day on a bar, then one row per time. */
+function TimesEditor({
+  times,
+  now,
+  onChange,
+}: {
+  times: TimeColor[];
+  now: number;
+  onChange: (t: TimeColor[], key: string) => void;
+}) {
+  const sorted = [...times].sort((a, b) => a.minute - b.minute);
+  const set = (i: number, c: Partial<TimeColor>, key: string) =>
+    onChange(
+      times.map((t, j) => (j === i ? { ...t, ...c } : t)),
+      `${key}${i}`,
+    );
+  const day = Array.from({ length: 97 }, (_, i) => rgbCss(colorAtTime(times, i * 15) ?? [0, 0, 0]));
+  return (
+    <div className="times small">
+      <div
+        className="times-bar"
+        style={{ background: `linear-gradient(90deg, ${day.join(", ")})` }}
+        title="This colour through the day, midnight to midnight. The line is now."
+      >
+        <span className="now" style={{ left: `${(now / 1440) * 100}%` }} />
+      </div>
+      <div className="times-scale muted">
+        {["00", "06", "12", "18", "24"].map((h) => (
+          <span key={h}>{h}</span>
+        ))}
+      </div>
+      {times.map((t, i) => {
+        const at = sorted.indexOf(t);
+        const before = sorted[(at + sorted.length - 1) % sorted.length];
+        return (
+          <div key={i} className="times-row">
+            <input
+              type="time"
+              value={hhmm(t.minute)}
+              onChange={(e) => {
+                const m = parseHhmm(e.target.value);
+                if (m !== null) set(i, { minute: m }, "m");
+              }}
+              // Put the rows in order once the time is typed, not while typing it.
+              onBlur={() => times.some((x, j) => x !== sorted[j]) && onChange(sorted, "sort")}
+              style={{ width: 116 }}
+            />
+            <ColorInput value={t.color} onChange={(c) => set(i, { color: c }, "c")} />
+            <span className="grow" />
+            {times.length > 1 && (
+              <button type="button" className="ghost small" title="Remove this time" onClick={() => onChange(times.filter((_, j) => j !== i), "rm")}>
+                ✕
+              </button>
+            )}
+            {times.length > 1 && (
+              <select
+                className="times-fade"
+                title="How it changes to this colour, which it reaches at the time on the left"
+                value={t.fade === undefined ? "" : String(t.fade)}
+                onChange={(e) => set(i, { fade: e.target.value === "" ? undefined : Number(e.target.value) }, "f")}
+              >
+                <option value="">Fade from {hhmm(before.minute)}</option>
+                {![undefined, 0, 15, 30, 60, 120].includes(t.fade) && <option value={String(t.fade)}>Fade {t.fade} min</option>}
+                <option value="120">Fade 2 h</option>
+                <option value="60">Fade 1 h</option>
+                <option value="30">Fade 30 min</option>
+                <option value="15">Fade 15 min</option>
+                <option value="0">At once</option>
+              </select>
+            )}
+          </div>
+        );
+      })}
+      <button type="button" className="small" style={{ marginTop: 6 }} onClick={() => onChange(addTime(times), "add")}>
+        + Time
+      </button>
     </div>
   );
 }

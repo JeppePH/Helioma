@@ -531,6 +531,73 @@ fn sky_layers_follow_the_simulated_sun_and_north() {
 }
 
 #[test]
+fn palette_colours_change_with_the_simulated_time() {
+    use helioma_engine::generators::{Generator, Noise, Stop, TimeColor};
+    let mut p = project();
+    let stop = |pos| Stop {
+        pos,
+        color: [1.0, 0.0, 0.0],
+        times: vec![
+            TimeColor {
+                minute: 20 * 60,
+                color: [0.4, 0.6, 1.0],
+                fade: Some(30),
+            },
+            TimeColor {
+                minute: 22 * 60,
+                color: [0.0; 3],
+                fade: None,
+            },
+        ],
+    };
+    p.scenes.push(SavedScene {
+        id: "clouds".into(),
+        name: "Clouds".into(),
+        scene: Scene {
+            strips: vec![],
+            layers: vec![Layer {
+                generator: Generator::Noise(Noise {
+                    palette: vec![stop(0.0), stop(1.0)],
+                    ..Noise::default()
+                }),
+                // A signal link on the same layer must not lose the times.
+                follow: vec![Follow {
+                    param: "scale".into(),
+                    signal: "time.hour".into(),
+                    points: vec![[0.0, 2.0], [12.0, 4.0]],
+                    ..Follow::default()
+                }],
+                ..Layer::default()
+            }],
+        },
+    });
+    let light = helioma_engine::state::LightState {
+        scene_id: Some("clouds".into()),
+        mode: None,
+        ..Default::default()
+    };
+    let color = |at: &str| {
+        let (_, lights) = sim::sim_lights(
+            &p,
+            &light,
+            &Signals::default(),
+            &SimRequest::default(),
+            sim::parse_at(at).unwrap(),
+            &helioma_engine::schedule::site_tz(&p).unwrap(),
+        );
+        match &lights.house.layers[0].generator {
+            Generator::Noise(n) => n.palette[0].color,
+            _ => unreachable!(),
+        }
+    };
+    let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+    assert!(close(color("2026-06-21T20:00"), [0.4, 0.6, 1.0]));
+    assert!(close(color("2026-06-21T21:00"), [0.2, 0.3, 0.5]));
+    assert!(close(color("2026-06-21T22:00"), [0.0; 3]));
+    assert!(close(color("2026-06-22T03:00"), [0.0; 3]));
+}
+
+#[test]
 fn a_space_with_its_own_mode_is_simulated_with_it() {
     use helioma_engine::model::Space;
     use helioma_engine::state::SpaceLight;

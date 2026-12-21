@@ -9,6 +9,7 @@ import type {
   SkyParams,
   SparkleParams,
   Stop,
+  TimeColor,
 } from "../types";
 
 export const GRADIENT: GradientParams = {
@@ -489,4 +490,34 @@ export function colorAt(stops: Stop[], pos: number): Rgb {
     }
   }
   return s[s.length - 1].color;
+}
+
+const DAY = 1440;
+
+/** The colour at `minute` of the day, like color_at_time() in the engine. Null without times. */
+export function colorAtTime(times: TimeColor[], minute: number): Rgb | null {
+  if (times.length === 0) return null;
+  const since = (t: TimeColor) => (((minute - t.minute) % DAY) + DAY) % DAY;
+  const until = (t: TimeColor) => DAY - since(t);
+  const prev = times.reduce((a, b) => (since(b) < since(a) ? b : a));
+  const next = times.reduce((a, b) => (until(b) < until(a) ? b : a));
+  const left = until(next);
+  const gap = since(prev) + left;
+  const fade = Math.min(next.fade ?? gap, gap);
+  if (left >= fade) return prev.color;
+  const k = 1 - left / fade;
+  return prev.color.map((v, i) => v + (next.color[i] - v) * k) as Rgb;
+}
+
+/** Stops with the colours they have at `minute` of the day. */
+export function stopsAtTime(stops: Stop[], minute: number): Stop[] {
+  return stops.map((s) => ({ ...s, color: colorAtTime(s.times ?? [], minute) ?? s.color }));
+}
+
+/** One more time for a colour: two hours after the latest one, starting from the same colour. */
+export function addTime(times: TimeColor[]): TimeColor[] {
+  const last = times.reduce((a, b) => (b.minute > a.minute ? b : a));
+  let minute = (last.minute + 120) % DAY;
+  while (times.some((t) => t.minute === minute)) minute = (minute + 30) % DAY;
+  return [...times, { minute, color: last.color }].sort((a, b) => a.minute - b.minute);
 }

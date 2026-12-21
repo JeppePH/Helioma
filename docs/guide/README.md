@@ -97,6 +97,11 @@ Most settings have a small **signal button**. Grey means set by hand. Click it t
 button to shape the link: the range, a curve with points, invert, smoothing, pause or unlink. A curve on the time
 of day wraps round midnight, for example "2200 K at 06:00, 5000 K at 13:00, 2000 K at 22:30".
 
+A **palette colour can change by time of day**: pick the colour on the bar in a gradient or noise layer and click
+the clock beside it. Add times, each with a colour, for example light blue at 20:00 and black at 22:00. The colour
+is reached at that time, fading from the time before or over a set number of minutes, and stays until the next
+fade begins. The small bar shows the whole day.
+
 The **Sky** generator shows the real sky: its colour follows the sun's height, the side of the house facing the
 sun is lit warmer, and clouds soften it. Set where north is on the floor plan for it to know which side is which.
 

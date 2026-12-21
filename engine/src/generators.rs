@@ -9,10 +9,60 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 /// One colour stop, `pos` 0..1.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Stop {
     pub pos: f32,
     pub color: Rgb,
+    /// The colour through the day. Empty: `color` all day.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub times: Vec<TimeColor>,
+}
+
+/// The colour a stop has reached at a time of day. It stays until the next time's fade begins.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TimeColor {
+    /// Minutes after local midnight.
+    pub minute: u32,
+    pub color: Rgb,
+    /// Minutes the change to this colour takes, ending at `minute` (0: at once). None: all the
+    /// way from the time before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade: Option<u32>,
+}
+
+const DAY_MIN: f32 = 1440.0;
+
+/// The colour at `minute` of the day from `times` (in any order), going round midnight. None
+/// without times.
+pub fn color_at_time(times: &[TimeColor], minute: f32) -> Option<Rgb> {
+    let since = |t: &TimeColor| (minute - t.minute as f32).rem_euclid(DAY_MIN);
+    let until = |t: &TimeColor| DAY_MIN - since(t);
+    let prev = times.iter().min_by(|a, b| since(a).total_cmp(&since(b)))?;
+    let next = times.iter().min_by(|a, b| until(a).total_cmp(&until(b)))?;
+    let gap = since(prev) + until(next);
+    let fade = next.fade.map_or(gap, |f| (f as f32).min(gap));
+    let left = until(next);
+    Some(if left >= fade {
+        prev.color
+    } else {
+        lerp(prev.color, next.color, 1.0 - left / fade)
+    })
+}
+
+impl Generator {
+    /// Give palette colours that change through the day their colour at `hour` (7.5 = 07:30).
+    pub fn set_time(&mut self, hour: f64) {
+        let stops = match self {
+            Generator::Gradient(g) => &mut g.stops,
+            Generator::Noise(n) => &mut n.palette,
+            _ => return,
+        };
+        for s in stops {
+            if let Some(c) = color_at_time(&s.times, (hour * 60.0) as f32) {
+                s.color = c;
+            }
+        }
+    }
 }
 
 /// How far a moving pattern has got: its phases at `at` (seconds since the engine started). From
@@ -99,10 +149,12 @@ impl Default for Gradient {
                 Stop {
                     pos: 0.0,
                     color: [1.0, 0.2, 0.02],
+                    ..Stop::default()
                 },
                 Stop {
                     pos: 1.0,
                     color: [0.1, 0.2, 1.0],
+                    ..Stop::default()
                 },
             ],
             shape: GradientShape::Linear,
@@ -189,10 +241,12 @@ impl Default for Noise {
                 Stop {
                     pos: 0.0,
                     color: [0.02, 0.05, 0.3],
+                    ..Stop::default()
                 },
                 Stop {
                     pos: 1.0,
                     color: [0.6, 0.8, 1.0],
+                    ..Stop::default()
                 },
             ],
             style: NoiseStyle::Smooth,
@@ -537,7 +591,13 @@ impl From<Legacy> for Generator {
                 let mut noise = n.noise;
                 if let (Some(a), Some(b)) = (n.color_a, n.color_b) {
                     // Two-colour clouds: the old scale was 1/4 of today's.
-                    noise.palette = vec![Stop { pos: 0.0, color: a }, Stop { pos: 1.0, color: b }];
+                    noise.palette = [(0.0, a), (1.0, b)]
+                        .map(|(pos, color)| Stop {
+                            pos,
+                            color,
+                            ..Stop::default()
+                        })
+                        .to_vec();
                     noise.scale *= 4.0;
                 }
                 if let Some(s) = n.speed {
@@ -573,6 +633,7 @@ pub fn rainbow() -> Vec<Stop> {
         .map(|i| Stop {
             pos: i as f32 / 6.0,
             color: crate::render::hsv((i % 6) as f32 / 6.0, 1.0, 1.0),
+            ..Stop::default()
         })
         .collect()
 }
@@ -584,22 +645,27 @@ pub fn fire(intensity: f32, speed: f32) -> Noise {
             Stop {
                 pos: 0.0,
                 color: [0.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.35,
                 color: [0.5, 0.02, 0.0],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.65,
                 color: [1.0, 0.25, 0.0],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.85,
                 color: [1.0, 0.6, 0.05],
+                ..Stop::default()
             },
             Stop {
                 pos: 1.0,
                 color: [1.0, 0.9, 0.4],
+                ..Stop::default()
             },
         ],
         style: NoiseStyle::Turbulent,
@@ -1011,10 +1077,12 @@ mod tests {
             Stop {
                 pos: 0.0,
                 color: [0.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 1.0,
                 color: [1.0; 3],
+                ..Stop::default()
             },
         ]
     }
@@ -1081,19 +1149,61 @@ mod tests {
     }
 
     #[test]
+    fn stop_colours_through_the_day() {
+        let at = |minute, color, fade| TimeColor {
+            minute,
+            color,
+            fade,
+        };
+        let (blue, black) = ([0.4, 0.6, 1.0], [0.0; 3]);
+        // Light blue at 20:00 (fading in over 30 min), black at 22:00 (fading all the way).
+        let times = [at(1320, black, None), at(1200, blue, Some(30))];
+        let c = |h: f32| color_at_time(&times, h * 60.0).unwrap();
+        assert_eq!(c(20.0), blue);
+        assert!((c(21.0)[2] - 0.5).abs() < 1e-5);
+        assert!((c(19.75)[2] - 0.5).abs() < 1e-5);
+        for h in [22.0, 23.99, 0.0, 3.0, 12.0, 19.5] {
+            assert_eq!(c(h), black, "{h}");
+        }
+        assert_eq!(color_at_time(&[], 0.0), None);
+        assert_eq!(color_at_time(&times[1..], 300.0), Some(blue));
+        // At once, and a fade round midnight that is longer than the gap.
+        let t = [at(1380, blue, Some(0)), at(60, black, Some(600))];
+        assert_eq!(color_at_time(&t, 1379.0), Some(black));
+        assert_eq!(color_at_time(&t, 1380.0), Some(blue));
+        assert!((color_at_time(&t, 0.0).unwrap()[2] - 0.5).abs() < 1e-5);
+        // Two rows at the same time while editing: no panic, a finite colour.
+        let same = [at(60, blue, None), at(60, black, None)];
+        assert!(color_at_time(&same, 500.0).unwrap()[0].is_finite());
+    }
+
+    #[test]
+    fn stops_without_times_keep_their_file_format() {
+        let s: Stop = serde_json::from_str(r#"{"pos":0.5,"color":[1.0,0.0,0.0]}"#).unwrap();
+        assert!(s.times.is_empty());
+        assert_eq!(
+            serde_json::to_string(&s).unwrap(),
+            r#"{"pos":0.5,"color":[1.0,0.0,0.0]}"#
+        );
+    }
+
+    #[test]
     fn palette_with_unsorted_stops() {
         let stops = vec![
             Stop {
                 pos: 1.0,
                 color: [1.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.0,
                 color: [0.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.5,
                 color: [1.0, 0.0, 0.0],
+                ..Stop::default()
             },
         ];
         assert_eq!(palette(&stops, 0.5, false), [1.0, 0.0, 0.0]);
