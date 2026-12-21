@@ -950,6 +950,9 @@ pub async fn run_output(shared: Arc<Shared>) {
 struct SpaceShow {
     /// Its own look (drawn in its box), or the house's while fading back to it.
     look: Look,
+    /// Showing a scene of its own (not the house's). Every look is drawn in the space's box, so
+    /// this is kept apart from `Look::local`.
+    own: bool,
     scene_id: Option<String>,
     fading: Option<SceneFade>,
 }
@@ -973,7 +976,7 @@ fn step_spaces(
         let next = space_scene_at(light, project, sp, signals, unix);
         let show = match (next, prev) {
             // Its own scene, changed or not.
-            (Some(mut scene), Some(mut sh)) if sh.look.local => {
+            (Some(mut scene), Some(mut sh)) if sh.own => {
                 crate::render::keep_motion(&mut scene, &sh.look.scene);
                 if scene != *sh.look.scene {
                     crate::render::carry_motion(&mut scene, &sh.look.scene, t);
@@ -992,6 +995,7 @@ fn step_spaces(
                 let running = prev.and_then(|p| p.fading);
                 Some(SpaceShow {
                     look: Look::space(Arc::new(scene)),
+                    own: true,
                     scene_id: sl.scene_id.clone(),
                     fading: (sl.fade > 0.0)
                         .then(|| SceneFade::start(running, house.clone(), sl.fade, now)),
@@ -1000,7 +1004,7 @@ fn step_spaces(
             // Back to the house's scene.
             (None, Some(mut sh)) => {
                 let prev = std::mem::replace(&mut sh.look, house.clone());
-                if prev.local {
+                if std::mem::replace(&mut sh.own, false) {
                     sh.fading = (sl.fade > 0.0)
                         .then(|| SceneFade::start(sh.fading.take(), prev, sl.fade, now));
                 }
@@ -1023,7 +1027,7 @@ fn publish_spaces(shared: &Shared, project: &Project, shows: &[(String, Option<S
         .iter()
         .zip(shows)
         .filter_map(|(sp, (_, sh))| {
-            let sh = sh.as_ref().filter(|sh| sh.look.local)?;
+            let sh = sh.as_ref().filter(|sh| sh.own)?;
             Some(([sp.x, sp.y, sp.w, sp.h], sh.look.scene.clone()))
         })
         .collect();
@@ -1049,7 +1053,7 @@ impl Drawn<'_> {
                     Some(f) if !f.done(self.now) => f.sampler(&sh.look, self.now)(g, l, t),
                     _ => sh.look.sample(g, l, t),
                 };
-                (c, if sh.look.local { gains[1] } else { gains[0] })
+                (c, if sh.own { gains[1] } else { gains[0] })
             }
             None => {
                 let c = match self.house_fade {
@@ -1535,5 +1539,63 @@ pub async fn run_discovery(shared: Arc<Shared>) {
                 poll.reset_immediately();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Space;
+    use crate::schedule::SavedScene;
+    use std::time::Duration;
+
+    #[test]
+    fn a_space_back_on_the_house_follows_later_house_scene_changes() {
+        let mut project = Project::empty();
+        project.spaces = vec![Space {
+            id: "sp".into(),
+            name: "Hovedhus".into(),
+            color: "#fff".into(),
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+            north: None,
+            floorplan: None,
+        }];
+        project.scenes = vec![SavedScene {
+            id: "own".into(),
+            name: "Own".into(),
+            scene: Scene::warm_white(),
+        }];
+        let signals = crate::signals::Signals::default();
+        let mut light = LightState::default();
+        light.spaces.insert(
+            "sp".into(),
+            crate::state::SpaceLight {
+                scene_id: Some("own".into()),
+                fade: 1.0,
+                ..Default::default()
+            },
+        );
+        let sky = Look::space(Arc::new(Scene::default()));
+        let mut shows = Vec::new();
+        let t0 = Instant::now();
+        step_spaces(&mut shows, &light, &project, &signals, &sky, 0.0, t0);
+        assert!(shows[0].1.as_ref().is_some_and(|s| s.own));
+
+        // Back to the house, fading over a second.
+        light.spaces.get_mut("sp").unwrap().scene_id = None;
+        step_spaces(&mut shows, &light, &project, &signals, &sky, 0.0, t0);
+        assert!(shows[0].1.as_ref().is_some_and(|s| !s.own));
+        // Steps during the fade must not start it again, so it ends.
+        let mid = t0 + Duration::from_millis(500);
+        step_spaces(&mut shows, &light, &project, &signals, &sky, 0.5, mid);
+        let after = t0 + Duration::from_millis(1100);
+        step_spaces(&mut shows, &light, &project, &signals, &sky, 1.1, after);
+        assert!(
+            shows[0].1.is_none(),
+            "the space draws the house's look again"
+        );
     }
 }
