@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSpace, boxFrom, fitStageToSpaces, fixturesIn, mergeLight, moveSpace, outsideStage, ownLook, removeSpace, spaceLight, spaceOf, toSpacePatch, zonesIn } from "./spaces";
+import { addSpace, boxFrom, fixturesIn, mergeLight, moveSpace, ownLook, removeSpace, spaceLight, spaceOf, toSpacePatch, zonesIn } from "./spaces";
 import type { Fixture, LightState, Project } from "./types";
 
 const strip = (id: string, x0: number, x1: number, zone?: string): Fixture => ({
@@ -35,14 +35,8 @@ describe("spaces", () => {
     p = r.project;
     expect(r.id).toBe("space2");
     expect(p.spaces?.[1]).toMatchObject({ x: 200, y: 0, w: 200, h: 100 });
-    // The stage (and so the house scene) stays as it was; it grows only when asked.
+    // The stage stays as it was: scenes are drawn inside each space's box.
     expect(p.stage.width).toBe(300);
-    expect(outsideStage(p, p.spaces![1])).toBe(true);
-    expect(outsideStage(p, p.spaces![0])).toBe(false);
-    expect(fitStageToSpaces(p).stage).toEqual({ width: 400, height: 100 });
-    // A stage grown too big (by older versions) shrinks back to the spaces.
-    const big = { ...p, stage: { width: 400, height: 900 } };
-    expect(fitStageToSpaces(big).stage).toEqual({ width: 400, height: 100 });
     expect(fixturesIn(p, "space1").map((f) => f.id)).toEqual(["a"]);
     expect(fixturesIn(p, "space2").map((f) => f.id)).toEqual(["b"]);
     expect(spaceOf(p, p.fixtures[2])).toBe(null);

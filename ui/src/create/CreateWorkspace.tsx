@@ -225,24 +225,26 @@ const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
 function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage, space }: EditorProps) {
-  // In a space, the scene is drawn inside its box: layer boxes are kept relative to the box's
-  // corner, and "whole stage" means the whole space.
-  const sp = spaceById(mapProject, space);
+  // Every scene is drawn inside each space's box: layer boxes are kept relative to the box's
+  // corner, and "whole" means the whole space. On "All spaces" the house scene repeats in every
+  // space; its boxes are shown and edited in the first one.
+  const pickedSpace = spaceById(mapProject, space);
+  const sp = pickedSpace ?? spacesOf(mapProject)[0] ?? null;
   const [ox, oy] = sp ? [sp.x, sp.y] : [0, 0];
   const areaProject: Project = sp
     ? {
         ...project,
         stage: { width: sp.w, height: sp.h },
         fixtures: fixturesIn(project, sp.id).map((f) => ({ ...f, points: f.points.map(([x, y]) => [x - ox, y - oy] as [number, number]) })),
-        zones: zonesIn(project, sp.id),
+        zones: pickedSpace ? zonesIn(project, sp.id) : project.zones,
       }
     : project;
-  const north = sp?.north ?? project.north;
+  const north = pickedSpace?.north ?? project.north;
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Strips picked on the canvas (or in the Strips list): their opacity, Mute and Solo show at the top of Strips.
   const [picked, setPicked] = useState<string[]>([]);
-  const spaceFixtures = sp ? fixturesIn(project, sp.id) : project.fixtures;
+  const spaceFixtures = pickedSpace ? fixturesIn(project, pickedSpace.id) : project.fixtures;
   const pickedHere = picked.filter((id) => spaceFixtures.some((f) => f.id === id));
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
@@ -311,6 +313,11 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
               {adding ? "Close" : "+ Layer"}
             </button>
           </div>
+          {!pickedSpace && sp && spacesOf(mapProject).length > 1 && (
+            <div className="small muted" style={{ marginTop: 6 }}>
+              This scene is drawn inside every space that follows the house. Layer boxes are shown in {sp.name}.
+            </div>
+          )}
           {adding && (
             <div className="preset-menu">
               {GENERATORS.map((g) => {
@@ -464,7 +471,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             floorplan={plan}
             contentScene={lightsScene}
             spaces={{ list: spacesOf(mapProject), current: space }}
-            fitBox={sp ? spaceBounds(sp) : null}
+            fitBox={pickedSpace ? spaceBounds(pickedSpace) : null}
             layerEdit={{
               layers: scene.layers
                 .filter((l) => l.enabled)

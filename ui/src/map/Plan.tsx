@@ -311,7 +311,7 @@ export function FloorplanPanel({
             Plan is {(fp.w / 100).toFixed(2)} × {(fp.h / 100).toFixed(2)} m.
           </div>
           <div className="row" style={{ gap: 6, marginTop: 10 }}>
-            {!space && (
+            {!space && (draft.spaces ?? []).length === 0 && (
             <button
               className="ghost small"
               onClick={() => {

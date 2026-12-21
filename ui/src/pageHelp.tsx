@@ -14,8 +14,12 @@ export const SCENES_HELP: CanvasHelp = {
       <li>A scene is a stack of layers, each with a generator.</li>
       <li>
         A layer can cover every strip or only some zones. Place its content over
-        the whole stage, around the strips, or as a box you drag, resize and
+        the whole space, around the strips, or as a box you drag, resize and
         rotate here.
+      </li>
+      <li>
+        Every space draws the scene inside its own box. On "All spaces" the
+        house's scene repeats in each space that follows the house.
       </li>
       <li>
         The small signal button beside a setting lets it follow the sun, the

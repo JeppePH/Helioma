@@ -674,7 +674,7 @@ pub async fn run_output(shared: Arc<Shared>) {
         &glide.smooth,
     ));
     *shared.shown.lock().unwrap() = shown.clone();
-    let mut house_look = Look::stage(shown.clone());
+    let mut house_look = Look::space(shown.clone());
     shared.smooth.lock().unwrap().clone_from(&glide.smooth);
     // Spaces with scenes of their own (in the project's order), each one's level, and the
     // house's on/off as 0..1 (it turns off spaces with their own scene too).
@@ -770,10 +770,10 @@ pub async fn run_output(shared: Arc<Shared>) {
                 let other_scene = light.scene_id != shown_id || light.scene_id.is_none();
                 let prev = std::mem::replace(&mut shown, Arc::new(next));
                 *shared.shown.lock().unwrap() = shown.clone();
-                house_look = Look::stage(shown.clone());
+                house_look = Look::space(shown.clone());
                 if other_scene {
                     fading = (light.fade > 0.0).then(|| {
-                        SceneFade::start(fading.take(), Look::stage(prev), light.fade, now)
+                        SceneFade::start(fading.take(), Look::space(prev), light.fade, now)
                     });
                 }
             }

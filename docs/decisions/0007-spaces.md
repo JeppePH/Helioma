@@ -14,3 +14,10 @@ library fits any floor; then only the space's brightness counts, and the house's
 
 **Why one canvas.** Jay chose boxes side by side over a page per space: one overview, and content may span spaces
 when wanted.
+
+**Update 2026-12-21: no stage (Jay).** Drawing a space past the stage grew the stage, which stretched the house
+scene over everything. Jay chose to drop the stage instead of making it resizable: every space now draws the house
+scene inside its own box too, the same way as a scene of its own, so adding or moving a space never changes another.
+A chase no longer runs from building to building. The map shows no stage outline once a project has spaces, and the
+content image covers the box around all spaces. `stage` stays in the file only as the frame for projects without
+spaces and for strips outside every space.
