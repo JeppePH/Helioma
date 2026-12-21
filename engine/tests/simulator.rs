@@ -531,6 +531,89 @@ fn sky_layers_follow_the_simulated_sun_and_north() {
 }
 
 #[test]
+fn palette_colours_follow_the_simulated_signals() {
+    use helioma_engine::generators::{ColorFollow, ColorPoint, Generator, Noise, Stop};
+    let mut p = project();
+    let stop = |pos, signal: &str, points: &[(f64, [f32; 3], Option<f64>)]| Stop {
+        pos,
+        color: [1.0, 0.0, 0.0],
+        follow: Some(ColorFollow {
+            signal: signal.into(),
+            points: points
+                .iter()
+                .map(|&(at, color, fade)| ColorPoint { at, color, fade })
+                .collect(),
+        }),
+    };
+    let palette = vec![
+        stop(
+            0.0,
+            "time.hour",
+            &[(20.0, [0.4, 0.6, 1.0], Some(0.5)), (22.0, [0.0; 3], None)],
+        ),
+        stop(
+            1.0,
+            "weather.cloud_cover",
+            &[(0.0, [0.0; 3], None), (100.0, [1.0; 3], None)],
+        ),
+    ];
+    p.scenes.push(SavedScene {
+        id: "clouds".into(),
+        name: "Clouds".into(),
+        scene: Scene {
+            strips: vec![],
+            layers: vec![Layer {
+                generator: Generator::Noise(Noise {
+                    palette,
+                    ..Noise::default()
+                }),
+                // A signal link on the same layer must not lose the colours.
+                follow: vec![Follow {
+                    param: "scale".into(),
+                    signal: "time.hour".into(),
+                    points: vec![[0.0, 2.0], [12.0, 4.0]],
+                    ..Follow::default()
+                }],
+                ..Layer::default()
+            }],
+        },
+    });
+    let light = helioma_engine::state::LightState {
+        scene_id: Some("clouds".into()),
+        mode: None,
+        ..Default::default()
+    };
+    let color = |at: &str, clouds: Option<f64>, i: usize| {
+        let (_, lights) = sim::sim_lights(
+            &p,
+            &light,
+            &Signals::default(),
+            &SimRequest {
+                signals: clouds
+                    .map(|c| ("weather.cloud_cover".to_string(), c))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+            sim::parse_at(at).unwrap(),
+            &helioma_engine::schedule::site_tz(&p).unwrap(),
+        );
+        match &lights.house.layers[0].generator {
+            Generator::Noise(n) => n.palette[i].color,
+            _ => unreachable!(),
+        }
+    };
+    let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+    assert!(close(color("2026-06-21T20:00", None, 0), [0.4, 0.6, 1.0]));
+    assert!(close(color("2026-06-21T21:00", None, 0), [0.2, 0.3, 0.5]));
+    assert!(close(color("2026-06-21T22:00", None, 0), [0.0; 3]));
+    assert!(close(color("2026-06-22T03:00", None, 0), [0.0; 3]));
+    assert!(close(color("2026-06-21T12:00", Some(50.0), 1), [0.5; 3]));
+    // No weather yet: the stop's own colour.
+    assert!(close(color("2026-06-21T12:00", None, 1), [1.0, 0.0, 0.0]));
+}
+
+#[test]
 fn a_space_with_its_own_mode_is_simulated_with_it() {
     use helioma_engine::model::Space;
     use helioma_engine::state::SpaceLight;

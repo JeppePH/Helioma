@@ -9,10 +9,89 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 /// One colour stop, `pos` 0..1.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Stop {
     pub pos: f32,
     pub color: Rgb,
+    /// The colour follows a signal. While the signal has no value, `color` shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<ColorFollow>,
+}
+
+/// A colour that follows a signal (the time, the sun, the weather, a sensor).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColorFollow {
+    pub signal: String,
+    /// Colours at values of the signal, in any order.
+    pub points: Vec<ColorPoint>,
+}
+
+/// The colour reached at a value of the signal. It stays until the next point's fade begins.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ColorPoint {
+    /// The signal's value, in its own unit (`time.hour`: 20.5 is 20:30).
+    pub at: f64,
+    pub color: Rgb,
+    /// How far before `at` the change to this colour begins, in the signal's unit (0: at once).
+    /// None: all the way from the point before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade: Option<f64>,
+}
+
+/// The colour at `v` from `points`. Past the ends the end colours hold; with `wrap` (24 h, 360°)
+/// the last point goes on to the first. None without points.
+pub fn color_at(points: &[ColorPoint], v: f64, wrap: Option<f64>) -> Option<Rgb> {
+    // Distance from a point up to the value, and on from the value to a point.
+    let since = |p: &ColorPoint| match wrap {
+        Some(w) => (v - p.at).rem_euclid(w),
+        None => v - p.at,
+    };
+    let until = |p: &ColorPoint| wrap.unwrap_or(0.0) - since(p);
+    let prev = points
+        .iter()
+        .filter(|p| since(p) >= 0.0)
+        .min_by(|a, b| since(a).total_cmp(&since(b)));
+    let next = points
+        .iter()
+        .filter(|p| until(p) > 0.0)
+        .min_by(|a, b| until(a).total_cmp(&until(b)));
+    let (prev, next) = match (prev, next) {
+        (Some(p), Some(n)) => (p, n),
+        (p, n) => return p.or(n).map(|p| p.color),
+    };
+    let left = until(next);
+    let gap = since(prev) + left;
+    let fade = next.fade.map_or(gap, |f| f.min(gap));
+    Some(if left >= fade {
+        prev.color
+    } else {
+        lerp(prev.color, next.color, (1.0 - left / fade) as f32)
+    })
+}
+
+impl Generator {
+    /// The palette's colour stops, for the generators that have a palette.
+    pub fn stops_mut(&mut self) -> &mut [Stop] {
+        match self {
+            Generator::Gradient(g) => &mut g.stops,
+            Generator::Noise(n) => &mut n.palette,
+            _ => &mut [],
+        }
+    }
+
+    /// Give palette colours that follow a signal their colour now. `value`: a signal's value, if
+    /// it has one.
+    pub fn follow_colors(&mut self, value: impl Fn(&str) -> Option<f64>) {
+        for s in self.stops_mut() {
+            let color = s.follow.as_ref().and_then(|f| {
+                let v = value(&f.signal)?;
+                color_at(&f.points, v, crate::signals::wrap_of(&f.signal))
+            });
+            if let Some(c) = color {
+                s.color = c;
+            }
+        }
+    }
 }
 
 /// How far a moving pattern has got: its phases at `at` (seconds since the engine started). From
@@ -99,10 +178,12 @@ impl Default for Gradient {
                 Stop {
                     pos: 0.0,
                     color: [1.0, 0.2, 0.02],
+                    ..Stop::default()
                 },
                 Stop {
                     pos: 1.0,
                     color: [0.1, 0.2, 1.0],
+                    ..Stop::default()
                 },
             ],
             shape: GradientShape::Linear,
@@ -189,10 +270,12 @@ impl Default for Noise {
                 Stop {
                     pos: 0.0,
                     color: [0.02, 0.05, 0.3],
+                    ..Stop::default()
                 },
                 Stop {
                     pos: 1.0,
                     color: [0.6, 0.8, 1.0],
+                    ..Stop::default()
                 },
             ],
             style: NoiseStyle::Smooth,
@@ -537,7 +620,13 @@ impl From<Legacy> for Generator {
                 let mut noise = n.noise;
                 if let (Some(a), Some(b)) = (n.color_a, n.color_b) {
                     // Two-colour clouds: the old scale was 1/4 of today's.
-                    noise.palette = vec![Stop { pos: 0.0, color: a }, Stop { pos: 1.0, color: b }];
+                    noise.palette = [(0.0, a), (1.0, b)]
+                        .map(|(pos, color)| Stop {
+                            pos,
+                            color,
+                            ..Stop::default()
+                        })
+                        .to_vec();
                     noise.scale *= 4.0;
                 }
                 if let Some(s) = n.speed {
@@ -573,6 +662,7 @@ pub fn rainbow() -> Vec<Stop> {
         .map(|i| Stop {
             pos: i as f32 / 6.0,
             color: crate::render::hsv((i % 6) as f32 / 6.0, 1.0, 1.0),
+            ..Stop::default()
         })
         .collect()
 }
@@ -584,22 +674,27 @@ pub fn fire(intensity: f32, speed: f32) -> Noise {
             Stop {
                 pos: 0.0,
                 color: [0.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.35,
                 color: [0.5, 0.02, 0.0],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.65,
                 color: [1.0, 0.25, 0.0],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.85,
                 color: [1.0, 0.6, 0.05],
+                ..Stop::default()
             },
             Stop {
                 pos: 1.0,
                 color: [1.0, 0.9, 0.4],
+                ..Stop::default()
             },
         ],
         style: NoiseStyle::Turbulent,
@@ -1011,10 +1106,12 @@ mod tests {
             Stop {
                 pos: 0.0,
                 color: [0.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 1.0,
                 color: [1.0; 3],
+                ..Stop::default()
             },
         ]
     }
@@ -1081,19 +1178,104 @@ mod tests {
     }
 
     #[test]
+    fn stop_colours_through_the_day() {
+        let at = |at, color, fade| ColorPoint { at, color, fade };
+        let day = Some(24.0);
+        let (blue, black) = ([0.4, 0.6, 1.0], [0.0; 3]);
+        // Light blue at 20:00 (fading in over 30 min), black at 22:00 (fading all the way).
+        let points = [at(22.0, black, None), at(20.0, blue, Some(0.5))];
+        let c = |h: f64| color_at(&points, h, day).unwrap();
+        assert_eq!(c(20.0), blue);
+        assert!((c(21.0)[2] - 0.5).abs() < 1e-5);
+        assert!((c(19.75)[2] - 0.5).abs() < 1e-5);
+        for h in [22.0, 23.99, 0.0, 3.0, 12.0, 19.5] {
+            assert_eq!(c(h), black, "{h}");
+        }
+        assert_eq!(color_at(&[], 0.0, day), None);
+        assert_eq!(color_at(&points[1..], 5.0, day), Some(blue));
+        // At once, and a fade round midnight that is longer than the gap.
+        let t = [at(23.0, blue, Some(0.0)), at(1.0, black, Some(10.0))];
+        assert_eq!(color_at(&t, 22.99, day), Some(black));
+        assert_eq!(color_at(&t, 23.0, day), Some(blue));
+        assert!((color_at(&t, 0.0, day).unwrap()[2] - 0.5).abs() < 1e-5);
+        // Two rows at the same time while editing: no panic, a finite colour.
+        let same = [at(1.0, blue, None), at(1.0, black, None)];
+        assert!(color_at(&same, 8.0, day).unwrap()[0].is_finite());
+        assert!(color_at(&same, 1.0, None).unwrap()[0].is_finite());
+    }
+
+    #[test]
+    fn stop_colours_along_a_signal_hold_at_the_ends() {
+        let at = |at, v: f32, fade| ColorPoint {
+            at,
+            color: [v; 3],
+            fade,
+        };
+        // Outdoor temperature: 0 at -5 °C, 1 at 25 °C, a switch to 0.2 at 30 °C.
+        let points = [
+            at(25.0, 1.0, None),
+            at(-5.0, 0.0, None),
+            at(30.0, 0.2, Some(0.0)),
+        ];
+        let c = |v: f64| color_at(&points, v, None).unwrap()[0];
+        assert_eq!(c(-20.0), 0.0);
+        assert!((c(10.0) - 0.5).abs() < 1e-5);
+        assert_eq!(c(25.0), 1.0);
+        assert_eq!(c(29.9), 1.0);
+        assert_eq!(c(30.0), 0.2);
+        assert_eq!(c(99.0), 0.2);
+    }
+
+    #[test]
+    fn a_stop_keeps_its_own_colour_without_a_value() {
+        let mut g = Generator::Noise(Noise {
+            palette: vec![Stop {
+                pos: 0.0,
+                color: [1.0, 0.0, 0.0],
+                follow: Some(ColorFollow {
+                    signal: "sensor.co2".into(),
+                    points: vec![ColorPoint {
+                        at: 400.0,
+                        color: [0.0, 1.0, 0.0],
+                        fade: None,
+                    }],
+                }),
+            }],
+            ..Noise::default()
+        });
+        g.follow_colors(|_| None);
+        assert_eq!(g.stops_mut()[0].color, [1.0, 0.0, 0.0]);
+        g.follow_colors(|n| (n == "sensor.co2").then_some(900.0));
+        assert_eq!(g.stops_mut()[0].color, [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn plain_stops_keep_their_file_format() {
+        let s: Stop = serde_json::from_str(r#"{"pos":0.5,"color":[1.0,0.0,0.0]}"#).unwrap();
+        assert!(s.follow.is_none());
+        assert_eq!(
+            serde_json::to_string(&s).unwrap(),
+            r#"{"pos":0.5,"color":[1.0,0.0,0.0]}"#
+        );
+    }
+
+    #[test]
     fn palette_with_unsorted_stops() {
         let stops = vec![
             Stop {
                 pos: 1.0,
                 color: [1.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.0,
                 color: [0.0; 3],
+                ..Stop::default()
             },
             Stop {
                 pos: 0.5,
                 color: [1.0, 0.0, 0.0],
+                ..Stop::default()
             },
         ];
         assert_eq!(palette(&stops, 0.5, false), [1.0, 0.0, 0.0]);
