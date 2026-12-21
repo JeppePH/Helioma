@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { addScene, modesUsing, removeScene, updateScene } from "../library";
 import { MapCanvas } from "../map/MapCanvas";
 import { usePlanUnderlay } from "../map/Plan";
@@ -242,7 +242,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
   const north = pickedSpace?.north ?? project.north;
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
-  // Strips picked on the canvas (or in the Strips list): their opacity, Mute and Solo show at the top of Strips.
+  // Strips picked on the canvas (or in the Strips list): their options open in the right-hand column, as in Mapping.
   const [picked, setPicked] = useState<string[]>([]);
   const spaceFixtures = pickedSpace ? fixturesIn(project, pickedSpace.id) : project.fixtures;
   const pickedHere = picked.filter((id) => spaceFixtures.some((f) => f.id === id));
@@ -456,11 +456,14 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
         />
       </aside>
       <div className="center">
-        <div className="toolbar">
-          <span className="small muted" style={{ padding: "0 8px" }}>
-            The scene you open here is on the lights. Edits show at once and save on their own; Ctrl+Z undoes.
-          </span>
-        </div>
+        {/* The note makes room for the strip column: on a narrower canvas it would run over Simulate a day. */}
+        {pickedHere.length === 0 && (
+          <div className="toolbar">
+            <span className="small muted" style={{ padding: "0 8px" }}>
+              The scene you open here is on the lights. Edits show at once and save on their own; Ctrl+Z undoes.
+            </span>
+          </div>
+        )}
         {stage(
   <MapCanvas
             help={SCENES_HELP}
@@ -485,6 +488,17 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
           />,
         )}
       </div>
+      {pickedHere.length > 0 && (
+        <aside className="side right">
+          <StripPanel
+            fixtures={spaceFixtures.filter((f) => pickedHere.includes(f.id))}
+            zones={project.zones ?? []}
+            looks={scene.strips ?? []}
+            onChange={(strips, key) => setScene((s) => ({ ...s, strips: strips.length ? strips : undefined }), key)}
+            onPick={setPicked}
+          />
+        </aside>
+      )}
     </div>
   );
 }
@@ -607,6 +621,146 @@ function pickAll(looks: StripLook[], ids: string[], change: Partial<StripLook>):
   return [...byId.values()];
 }
 
+/** The right-hand column for strips picked on the canvas: how they look in this scene. */
+function StripPanel({
+  fixtures,
+  zones,
+  looks,
+  onChange,
+  onPick,
+}: {
+  fixtures: Fixture[];
+  zones: { id: string; name: string; color: string }[];
+  looks: StripLook[];
+  onChange: (looks: StripLook[], key?: string) => void;
+  onPick: (ids: string[]) => void;
+}) {
+  const byId = new Map(looks.map((l) => [l.id, l]));
+  const ids = fixtures.map((f) => f.id);
+  const one = fixtures.length === 1 ? fixtures[0] : null;
+  const ls = fixtures.map((f) => byId.get(f.id));
+  const allMuted = ls.every((l) => l?.mute);
+  const allSolo = ls.every((l) => l?.solo);
+  const ops = ls.map((l) => l?.opacity ?? 1);
+  const op = ops.reduce((a, b) => a + b, 0) / Math.max(1, ops.length);
+  const mixedOp = ops.some((o) => Math.abs(o - ops[0]) > 0.005);
+  const anyLook = ls.some((l) => l);
+  const anySolo = looks.some((l) => l.solo);
+  const set = (change: Partial<StripLook>, key?: string) => onChange(pickAll(looks, ids, change), key);
+  const zone = (id?: string | null) => zones.find((z) => z.id === id);
+  const z = one ? zone(one.zone) : undefined;
+  const off = fixtures.filter((f) => f.off);
+  const dark = (f: Fixture) => {
+    const l = byId.get(f.id);
+    return f.off || l?.mute || (anySolo && !l?.solo);
+  };
+  const len = (f: Fixture) => f.points.reduce((n, p, i) => (i ? n + Math.hypot(p[0] - f.points[i - 1][0], p[1] - f.points[i - 1][1]) : 0), 0);
+  const kind = (f: Fixture) =>
+    f.shape?.kind === "matrix" ? `Matrix ${f.shape.cols} × ${f.shape.rows}` : f.shape?.kind === "ring" ? "Ring" : `Strip, ${(len(f) / 100).toFixed(2)} m`;
+  return (
+    <>
+      <div className="section">
+        <div className="row">
+          <h3 className="grow" style={{ margin: 0, textTransform: "none", letterSpacing: 0, fontSize: 14 }}>
+            {one ? one.name : `${fixtures.length} strips`}
+          </h3>
+          <button className="ghost" onClick={() => onPick([])} title="Close (Esc)">
+            ✕
+          </button>
+        </div>
+        <div className="small muted" style={{ marginTop: 6 }}>
+          {one ? (
+            <>
+              {kind(one)} · {one.pixel_count} px
+              {z && (
+                <>
+                  {" · "}
+                  <span className="zone-dot" style={{ background: z.color, display: "inline-block", verticalAlign: "middle" }} /> {z.name}
+                </>
+              )}
+            </>
+          ) : (
+            `${fixtures.reduce((n, f) => n + f.pixel_count, 0)} px · Shift/Ctrl-click adds or removes strips`
+          )}
+        </div>
+        {off.length > 0 && (
+          <div className="small warn" style={{ marginTop: 6 }}>
+            {one ? "This strip is" : `${off.length} of these strips are`} off in the wiring (Mapping), so dark in every scene.
+          </div>
+        )}
+      </div>
+
+      <div className="section">
+        <div className="row">
+          <h3 className="grow" style={{ margin: 0 }}>
+            In this scene
+          </h3>
+          {anyLook && (
+            <button className="ghost small" onClick={() => onChange(looks.filter((l) => !ids.includes(l.id)))} title="Back to full, no mute or solo">
+              Reset
+            </button>
+          )}
+        </div>
+        <div className="grid2" style={{ marginTop: 8 }}>
+          <label title="How much of the scene this strip shows (100%: all of it)">Opacity</label>
+          <Slider
+            value={op}
+            defaultValue={1}
+            onChange={(v) => set({ opacity: v }, `strip-op-${ids.join(",")}`)}
+            format={(v) => (mixedOp ? `~${Math.round(v * 100)}%` : `${Math.round(v * 100)}%`)}
+          />
+          <label title="Mute: dark in this scene">Mute</label>
+          <label className="switch small">
+            <input type="checkbox" checked={allMuted} onChange={(e) => set({ mute: e.target.checked })} />
+            {allMuted ? <span className="warn">Dark in this scene</span> : ls.some((l) => l?.mute) ? "Some muted" : "Off"}
+          </label>
+          <label title="Solo: when any strip is solo, only solo strips light">Solo</label>
+          <label className="switch small">
+            <input type="checkbox" checked={allSolo} onChange={(e) => set({ solo: e.target.checked })} />
+            {allSolo ? "Only solo strips light" : ls.some((l) => l?.solo) ? "Some solo" : "Off"}
+          </label>
+        </div>
+        {anySolo && !allSolo && (
+          <div className="small warn" style={{ marginTop: 6 }}>
+            Another strip is solo in this scene, so strips that aren&apos;t solo stay dark.
+          </div>
+        )}
+      </div>
+
+      {!one && (
+        <div className="section">
+          <div className="strip-looks" style={{ marginTop: 0 }}>
+            {fixtures.map((f) => {
+              const l = byId.get(f.id);
+              const zc = zone(f.zone)?.color;
+              return (
+                <div key={f.id} className="strip-look">
+                  <span className="zone-dot" style={zc ? { background: zc } : undefined} />
+                  <span className="grow name" style={{ opacity: dark(f) ? 0.45 : 1, cursor: "pointer" }} title="Pick only this strip" onClick={() => onPick([f.id])}>
+                    {f.name}
+                  </span>
+                  <span className="small muted pct">{Math.round((l?.opacity ?? 1) * 100)}%</span>
+                  <button className={`small ms ${l?.mute ? "on mute" : "ghost"}`} title="Mute: dark in this scene" onClick={() => onChange(pickAll(looks, [f.id], { mute: !l?.mute }))}>
+                    M
+                  </button>
+                  <button className={`small ms ${l?.solo ? "on solo" : "ghost"}`} title="Solo: when any strip is solo, only solo strips light" onClick={() => onChange(pickAll(looks, [f.id], { solo: !l?.solo }))}>
+                    S
+                  </button>
+                  <button className="ghost small ms" title="Take it out of the pick" onClick={() => onPick(ids.filter((x) => x !== f.id))}>
+                    ✕
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="section small muted">Light on/off, max brightness and white balance are set per strip in Mapping and hold in every scene.</div>
+    </>
+  );
+}
+
 /** Per-strip opacity, Mute and Solo in this scene. Folded by default; the head sums it up. */
 function StripLooks({
   fixtures,
@@ -617,7 +771,7 @@ function StripLooks({
   onChange,
 }: {
   fixtures: Fixture[];
-  /** Strips picked on the canvas: shown first, highlighted, and the section scrolls into view. */
+  /** Strips picked on the canvas: highlighted in the list; their options open in the right-hand column. */
   picked: string[];
   onPick: (ids: string[]) => void;
   zones: { id: string; color: string }[];
@@ -625,19 +779,10 @@ function StripLooks({
   onChange: (looks: StripLook[], key?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const pickedKey = picked.join(",");
-  useEffect(() => {
-    if (pickedKey) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [pickedKey]);
   const zoneColor = new Map(zones.map((z) => [z.id, z.color]));
   const byId = new Map(looks.map((l) => [l.id, l]));
   const anySolo = looks.some((l) => l.solo);
-  const set = (id: string, change: Partial<StripLook>, key?: string) => {
-    const next = tidyLook({ ...(byId.get(id) ?? { id }), ...change });
-    const rest = looks.filter((l) => l.id !== id);
-    onChange(next ? [...rest, next] : rest, key);
-  };
+  const set = (id: string, change: Partial<StripLook>, key?: string) => onChange(pickAll(looks, [id], change), key);
   const here = new Set(fixtures.map((f) => f.id));
   const mine = looks.filter((l) => here.has(l.id));
   const muted = mine.filter((l) => l.mute).length;
@@ -649,9 +794,6 @@ function StripLooks({
       : [solo && `${solo} solo`, muted && `${muted} muted`, dimmed && `${dimmed} dimmed`].filter(Boolean).join(" · ");
   const sorted = [...fixtures].sort((a, b) => (a.zone ?? "").localeCompare(b.zone ?? "") || a.name.localeCompare(b.name, undefined, { numeric: true }));
   const pickedSet = new Set(picked);
-  const pickedRows = sorted.filter((f) => pickedSet.has(f.id));
-  const allMuted = pickedRows.every((f) => byId.get(f.id)?.mute);
-  const allSolo = pickedRows.every((f) => byId.get(f.id)?.solo);
   const row = (f: Fixture) => {
     const l = byId.get(f.id);
     const op = l?.opacity ?? 1;
@@ -663,7 +805,7 @@ function StripLooks({
         <span
           className="grow name"
           style={{ opacity: dark ? 0.45 : 1, cursor: "pointer" }}
-          title={`${f.off ? `${f.name}: off in the wiring (Mapping)` : f.name} · click to show it on the canvas (Shift/Ctrl adds)`}
+          title={`${f.off ? `${f.name}: off in the wiring (Mapping)` : f.name} · click to pick it and open its options (Shift/Ctrl adds)`}
           onClick={(e) =>
             onPick(e.shiftKey || e.ctrlKey || e.metaKey ? (isPicked ? picked.filter((x) => x !== f.id) : [...picked, f.id]) : isPicked && picked.length === 1 ? [] : [f.id])
           }
@@ -691,7 +833,7 @@ function StripLooks({
     );
   };
   return (
-    <div className="section" ref={box}>
+    <div className="section">
       <div className="row">
         <button className="ghost fold-btn" onClick={() => setOpen(!open)} title={open ? "Fold" : "Show every strip"}>
           <Icon name="chevron" size={14} className={open ? "" : "folded"} />
@@ -709,27 +851,6 @@ function StripLooks({
         {summary}
         {anySolo && ": only solo strips light in this scene"}
       </div>
-      {pickedRows.length > 0 && (
-        <div className="strip-looks picked-block">
-          <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
-            <span className="small grow">{pickedRows.length === 1 ? "Picked on the canvas" : `${pickedRows.length} picked on the canvas`}</span>
-            {pickedRows.length > 1 && (
-              <>
-                <button className="ghost small" title="Mute every picked strip in this scene" onClick={() => onChange(pickAll(looks, picked, { mute: !allMuted }))}>
-                  {allMuted ? "Unmute all" : "Mute all"}
-                </button>
-                <button className="ghost small" title="Solo every picked strip in this scene" onClick={() => onChange(pickAll(looks, picked, { solo: !allSolo }))}>
-                  {allSolo ? "Unsolo all" : "Solo all"}
-                </button>
-              </>
-            )}
-            <button className="ghost small" title="Clear the pick (Esc)" onClick={() => onPick([])}>
-              Clear
-            </button>
-          </div>
-          {pickedRows.map(row)}
-        </div>
-      )}
       {open && (
         <div className="strip-looks">
           {sorted.length === 0 && <div className="small muted">No strips here yet.</div>}

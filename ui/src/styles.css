@@ -570,7 +570,6 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .strip-look .ms.mute { background: #3a2a14; color: #ffc46b; border-color: #6b4a1c; }
 .strip-look .ms.solo { background: #13283a; color: #8cc8ff; border-color: #24507a; }
 .strip-look.picked .name { color: #cfe2ff; }
-.strip-looks.picked-block { padding: 6px 8px; border: 1px solid #24507a; border-radius: 6px; background: rgba(90,160,255,0.08); }
 
 /* Number boxes: small up/down arrows on the right, shown on hover and focus (like the native spinner). */
 .number-box { position: relative; display: inline-flex; flex: none; vertical-align: middle; max-width: 100%; }
