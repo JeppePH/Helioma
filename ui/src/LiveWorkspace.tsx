@@ -2,6 +2,7 @@ import { swatch } from "./create/GeneratorEditor";
 import { Icon } from "./icons";
 import { MapCanvas } from "./map/MapCanvas";
 import { usePlanUnderlay } from "./map/Plan";
+import { modeStatus } from "./nowPlaying";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
 import { SimStage } from "./sim/SimulateBar";
 import type { Simulation } from "./sim/useSimulation";
@@ -119,13 +120,21 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
             <button className={light.mode || !own ? "" : "on"} onClick={() => onLight({ mode: null })}>
               <Icon name="identify" size={15} /> By hand
             </button>
-            {modes.map((m) => (
-              <button key={m.id} className={light.mode === m.id ? "on" : ""} onClick={() => onLight({ mode: m.id })}>
-                <Icon name="modes" size={15} /> {m.name}
-                {light.mode === m.id && <span className="grow" />}
-                {light.mode === m.id && <span className="small muted">running</span>}
-              </button>
-            ))}
+            {modes.map((m) => {
+              const status = modeStatus(light, m.id);
+              return (
+                <button
+                  key={m.id}
+                  className={status === "running" ? "on" : (status ?? "")}
+                  onClick={() => onLight({ mode: m.id })}
+                  title={status === "paused" ? `Paused by a scene picked by hand. Click to resume ${m.name}.` : undefined}
+                >
+                  <Icon name="modes" size={15} /> {m.name}
+                  {status && <span className="grow" />}
+                  {status && <span className={`small ${status === "paused" ? "warn" : "muted"}`}>{status}</span>}
+                </button>
+              );
+            })}
           </div>
           {modes.length === 0 && (
             <div className="small muted" style={{ marginTop: 6 }}>
@@ -195,7 +204,7 @@ function SpacesCard({ project, light, onLight, onPick }: { project: Project; lig
         const set = (p: LightPatch) => onLight(toSpacePatch(sp.id, p));
         const what = !ownLook(light, sp.id)
           ? "follows the house"
-          : [s.scene_id ? sceneName(s.scene_id) : null, s.mode ? `mode ${modeName(s.mode)}` : null].filter(Boolean).join(" · ");
+          : [s.scene_id ? sceneName(s.scene_id) : null, s.mode ? `mode ${modeName(s.mode)}${modeStatus(s, s.mode) === "paused" ? " paused" : ""}` : null].filter(Boolean).join(" · ");
         return (
           <div key={sp.id} style={{ marginTop: 8 }}>
             <div className="row" style={{ gap: 8 }}>

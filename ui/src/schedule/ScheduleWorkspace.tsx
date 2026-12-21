@@ -7,6 +7,7 @@ import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Star
 import { NumberInput } from "../ui";
 import { LocationFinder } from "./LocationFinder";
 import { NowPlayingLine } from "../NowPlayingLine";
+import { modeStatus } from "../nowPlaying";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -53,7 +54,6 @@ export function ScheduleWorkspace({
   const [selId, setSelId] = useState<string | null>(() => light.mode ?? modes[0]?.id ?? null);
   const sel = modes.find((m) => m.id === selId) ?? modes[0] ?? null;
   const setMode = (f: (m: Mode) => Mode, key?: string) => sel && setProject((p) => updateMode(p, sel.id, f), key);
-  const running = modes.find((m) => m.id === light.mode);
   const savedHasSel = sel ? (savedProject.modes ?? []).some((m) => m.id === sel.id) : false;
 
   const newMode = () => {
@@ -92,7 +92,8 @@ export function ScheduleWorkspace({
                 }}
                 onClick={() => setSelId(m.id)}
               >
-                {running?.id === m.id && <span className="dot ok" title="Running" />}
+                {modeStatus(light, m.id) === "running" && <span className="dot ok" title="Running" />}
+                {modeStatus(light, m.id) === "paused" && <span className="dot paused" title="Paused by a scene picked by hand" />}
                 <span className="grow">{m.name}</span>
                 <span className="small muted">{m.slots.length} slots</span>
               </button>

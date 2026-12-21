@@ -12,6 +12,12 @@ export interface NowPlaying {
 
 const byLabel = (light: { by?: string }) => (light.by === "home_assistant" ? "Home Assistant" : "Live");
 
+/** How a mode stands on a light: running, paused by a scene picked by hand, or not picked (null). */
+export function modeStatus(light: Pick<LightState, "mode" | "override_until">, id: string): "running" | "paused" | null {
+  if (light.mode !== id) return null;
+  return light.override_until === null ? "running" : "paused";
+}
+
 function clock(unix: number): string {
   return unix > 1e12
     ? "you resume"
