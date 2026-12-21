@@ -111,7 +111,7 @@ export interface LayerEdit {
 }
 
 type Drag =
-  | { kind: "pan"; last: Pt; moved: boolean }
+  | { kind: "pan"; last: Pt; moved: boolean; click?: boolean }
   | { kind: "move"; ids: string[]; last: Pt; key: string }
   | { kind: "marquee"; start: Pt; cur: Pt; additive: boolean }
   | { kind: "scale" | "rotate"; orig: Fixture; c: Pt; start: Pt; key: string }
@@ -548,7 +548,7 @@ export function MapCanvas({
 
     // 1. Rails: the strip itself, in its zone colour (dark in the display view), selection in blue.
     for (const { f, px } of positions) {
-      const sel = selSet.has(f.id) && !layerEdit;
+      const sel = selSet.has(f.id);
       const zoneColor = show ? undefined : colors?.get(f.id);
       const r = radius(px);
       if ((f.shape?.kind ?? "polyline") === "polyline" && f.points.length > 1) {
@@ -634,7 +634,7 @@ export function MapCanvas({
     const labels: [number, number, number, number][] = [];
     ctx.font = "11px system-ui";
     for (const { f, px } of positions) {
-      const sel = selSet.has(f.id) && !layerEdit;
+      const sel = selSet.has(f.id);
       const liveColors = liveOf(f, px.length);
       const isPending = pending?.has(f.id) ?? false;
       const r = radius(px);
@@ -909,6 +909,14 @@ export function MapCanvas({
           return;
         }
       }
+      // A click on a strip's LEDs picks the strip (Shift/Ctrl adds or removes), as in Mapping.
+      // The LEDs win over a layer box under them; drag the box where it has no LEDs, or by its handles.
+      const strip = onSelect ? hit(p) : null;
+      if (strip) {
+        if (e.shiftKey || e.ctrlKey || e.metaKey) onSelect?.(selSet.has(strip) ? [...selSet].filter((x) => x !== strip) : [...selSet, strip]);
+        else if (selSet.size !== 1 || !selSet.has(strip)) onSelect?.([strip]);
+        return;
+      }
       // Topmost layer with an area under the mouse, else keep the selection.
       const under = [...layerEdit.layers].reverse().find((l) => l.area && inArea(l.area, p));
       // The selected box wins where boxes overlap; a whole-stage layer moves only by its handles.
@@ -922,7 +930,7 @@ export function MapCanvas({
           start: p,
           key: key(),
         };
-      } else startPan(e);
+      } else drag.current = { kind: "pan", last: [e.clientX, e.clientY], moved: false, click: true };
       return;
     }
 
@@ -1053,6 +1061,8 @@ export function MapCanvas({
 
   const endDrag = () => {
     const d = drag.current;
+    // In the layer view, a click on empty canvas (no LEDs, no layer box) drops the strip selection.
+    if (d?.kind === "pan" && d.click && !d.moved && layerEdit && selSet.size > 0) onSelect?.([]);
     if (d?.kind === "marquee" && !layerEdit && tool === "select") {
       const [x0, x1] = [Math.min(d.start[0], d.cur[0]), Math.max(d.start[0], d.cur[0])];
       const [y0, y1] = [Math.min(d.start[1], d.cur[1]), Math.max(d.start[1], d.cur[1])];
@@ -1108,7 +1118,9 @@ export function MapCanvas({
             ? "Click the centre of the circle"
             : "Click on the edge · Esc cancels. Set pixels and diameter after."
           : layerEdit
-            ? "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · drag outside to pan"
+            ? onSelect
+              ? "Click a strip's LEDs to pick it (Shift/Ctrl adds) · drag a layer's box to move it · corners resize · round handle rotates · drag outside to pan"
+              : "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · drag outside to pan"
             : selFixture
               ? "Drag to move · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
               : selSet.size > 1
