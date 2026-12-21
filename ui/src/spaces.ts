@@ -124,7 +124,7 @@ export function spaceBounds(s: ProjectSpace): [number, number, number, number] {
 // ---------- A space's light, in the shape of the house's ----------
 
 /** A change to the lights as the pages send it (the house's fields). */
-export type LightPatch = Omit<Partial<LightState>, "spaces"> & { resume?: boolean; fade?: number; spaces?: Record<string, SpacePatch> };
+export type LightPatch = Omit<Partial<LightState>, "spaces"> & { fade?: number; spaces?: Record<string, SpacePatch> };
 
 /** Does the space show a scene or mode of its own (rather than the house's)? */
 export function ownLook(light: LightState, id: string): boolean {
@@ -134,7 +134,7 @@ export function ownLook(light: LightState, id: string): boolean {
 
 /**
  * The space's light shaped like the house's, so the house's cards can show and change it: its own
- * on/off, brightness, scene, mode and hold. A space that follows the house has no scene or mode.
+ * on/off, brightness, scene, and mode. Without a pick of its own it has the house's scene and mode.
  */
 export function spaceLight(light: LightState, id: string): LightState {
   const s: SpaceLight = light.spaces?.[id] ?? { on: true, brightness: 1, fade: light.fade };
@@ -142,22 +142,19 @@ export function spaceLight(light: LightState, id: string): LightState {
     ...light,
     on: s.on,
     brightness: s.brightness,
-    scene_id: s.scene_id ?? null,
-    mode: s.mode ?? null,
-    override_until: s.override_until ?? null,
+    ...(ownLook(light, id) ? { scene_id: s.scene_id ?? null, mode: s.mode ?? null, by: s.by } : {}),
     fade: s.fade,
   };
 }
 
 /** A house-shaped change turned into a change of one space (scene, mode, on/off, brightness). */
 export function toSpacePatch(id: string, patch: LightPatch): LightPatch {
-  const { on, brightness, scene_id, mode, resume, fade, zones, default_fade } = patch;
+  const { on, brightness, scene_id, mode, fade, zones, default_fade } = patch;
   const sp: SpacePatch = {};
   if (on !== undefined) sp.on = on;
   if (brightness !== undefined) sp.brightness = brightness;
   if (scene_id !== undefined) sp.scene_id = scene_id;
   if (mode !== undefined) sp.mode = mode;
-  if (resume) sp.resume = true;
   const out: LightPatch = { spaces: { [id]: sp } };
   if (fade !== undefined) out.fade = fade;
   if (zones !== undefined) out.zones = zones;
@@ -165,29 +162,38 @@ export function toSpacePatch(id: string, patch: LightPatch): LightPatch {
   return out;
 }
 
-/** The schedule as one space sees it: its own mode's slot, or nothing when it has none. */
-export function spaceSchedule(schedule: ScheduleStatus | null, id: string): ScheduleStatus | null {
-  if (!schedule) return null;
+/** The schedule as one space sees it: its own mode's slot, the house's when the house's mode runs there, or nothing. */
+export function spaceSchedule(schedule: ScheduleStatus | null, light: LightState, id: string): ScheduleStatus | null {
+  if (!schedule || !ownLook(light, id)) return schedule;
   const own = schedule.spaces?.[id];
-  const empty = { mode: null, slot: null, scene: null, since: null, next_slot: null, next_at: null, override_until: null, instead: false, problem: null };
+  const empty = { mode: null, slot: null, scene: null, since: null, next_slot: null, next_at: null, instead: false, problem: null };
   return { ...schedule, ...(own ?? empty), now: schedule.now, sun: schedule.sun, spaces: undefined };
 }
 
 /** Optimistic local merge of a change (the engine's answer replaces it a moment later). */
 export function mergeLight(light: LightState, patch: LightPatch): LightState {
-  const { spaces, resume: _r, ...rest } = patch;
-  void _r;
+  const { spaces, ...rest } = patch;
   const next: LightState = { ...light, ...rest };
+  // A scene picked by hand ends the mode, as in the engine.
+  if (rest.scene_id !== undefined && rest.mode === undefined) next.mode = null;
+  // A pick for the house reaches every space.
+  if ((rest.scene_id || rest.mode) && light.spaces) {
+    next.spaces = Object.fromEntries(Object.entries(light.spaces).map(([id, s]) => [id, { ...s, scene_id: null, mode: null }]));
+  }
   if (spaces) {
-    const all = { ...(light.spaces ?? {}) };
+    const all = { ...(next.spaces ?? {}) };
     for (const [id, sp] of Object.entries(spaces)) {
       const cur: SpaceLight = all[id] ?? { on: true, brightness: 1, fade: light.fade };
       const merged: SpaceLight = { ...cur };
       if (sp.on !== undefined) merged.on = sp.on;
       if (sp.brightness !== undefined) merged.brightness = sp.brightness;
       if (sp.scene_id !== undefined) merged.scene_id = sp.scene_id;
-      if (sp.scene_id === null) merged.mode = null;
-      if (sp.mode !== undefined) merged.mode = sp.mode;
+      if (sp.scene_id !== undefined) merged.mode = null;
+      if (sp.mode !== undefined) {
+        // Manual where the house's pick shows: keep that scene here.
+        if (sp.mode === null && !merged.scene_id) merged.scene_id = next.scene_id;
+        merged.mode = sp.mode;
+      }
       all[id] = merged;
     }
     next.spaces = all;

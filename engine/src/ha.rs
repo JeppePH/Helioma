@@ -1,12 +1,11 @@
 //! Home Assistant over MQTT: discovery messages so Helioma shows up as a device, state published
 //! back, and commands turned into light-state changes. Home Assistant only sets state (on/off,
-//! brightness, scene, mode, resume); everything else stays in Helioma (decision 0002).
+//! brightness, scene, mode); everything else stays in Helioma (decision 0002).
 //!
 //! Entities, all on one device "Helioma":
 //! - light (JSON schema): on/off, brightness, effect = saved scene, transition = crossfade
 //! - select "Scene": the saved scenes
 //! - select "Mode": the modes, plus "No mode"
-//! - button "Resume schedule": hand control back to the mode
 //! - number "Fade time": how long changes without their own transition take (scenes, on/off,
 //!   brightness)
 //! - sensor "Running": what runs now and why
@@ -14,7 +13,7 @@
 //! - sensors "Nodes online", "Frame rate" and "Current": engine health
 //! - one light per zone: on/off, brightness, transition, on top of the whole house's light
 //! - per space (building or floor): a light (on/off, brightness, effect = its own scene) and
-//!   selects for its scene and mode, each with "Follow the house"
+//!   selects for its scene and mode
 
 use crate::model::Project;
 use crate::schedule::ScheduleStatus;
@@ -26,19 +25,26 @@ pub const PREFIX: &str = "homeassistant";
 pub const AVAILABILITY: &str = "helioma/status";
 /// Home Assistant announces itself here ("online") after a restart; we then send discovery again.
 pub const HA_STATUS: &str = "homeassistant/status";
-pub const NO_MODE: &str = "No mode";
+/// No mode runs: the scene was picked by hand and stays on.
+pub const NO_MODE: &str = "Manual";
+/// What `NO_MODE` was called before 0.9.9; still accepted, for existing automations.
+const NO_MODE_OLD: &str = "No mode";
 pub const NO_SCENE: &str = "Custom look";
-/// A space's scene or mode select: show what the whole house shows.
-pub const FOLLOW: &str = "Follow the house";
+/// The scene pickers while a mode runs: no scene is picked, so any scene can be (also the one the
+/// mode shows now). The Running sensor names the scene that shows.
+pub const BY_MODE: &str = "Set by the mode";
+/// Entities of older versions, removed from Home Assistant.
+pub const RETIRED_CONFIGS: [&str; 1] = ["homeassistant/button/helioma/resume/config"];
+/// Offered on a space's selects before 0.9.9; still accepted, for existing automations.
+const FOLLOW: &str = "Follow the house";
 
 pub const LIGHT_SET: &str = "helioma/light/set";
 pub const SCENE_SET: &str = "helioma/scene/set";
 pub const MODE_SET: &str = "helioma/mode/set";
-pub const RESUME: &str = "helioma/resume";
 pub const FADE_SET: &str = "helioma/fade/set";
 
 /// Topics to subscribe to while Home Assistant is on.
-pub const COMMANDS: [&str; 6] = [LIGHT_SET, SCENE_SET, MODE_SET, RESUME, FADE_SET, HA_STATUS];
+pub const COMMANDS: [&str; 5] = [LIGHT_SET, SCENE_SET, MODE_SET, FADE_SET, HA_STATUS];
 /// Zone light commands: `helioma/zone/<zone>/set`.
 pub const ZONE_SET_FILTER: &str = "helioma/zone/+/set";
 /// Space commands: `helioma/space/<space>/<light|scene|mode>/set`.
@@ -57,11 +63,10 @@ const DYNAMIC_CONFIG_PREFIXES: [&str; 3] = [
 /// Largest fade time offered in Home Assistant, in seconds.
 const FADE_MAX_HA: f32 = 300.0;
 
-const ENTITIES: [(&str, &str); 11] = [
+const ENTITIES: [(&str, &str); 10] = [
     ("light", "light"),
     ("select", "scene"),
     ("select", "mode"),
-    ("button", "resume"),
     ("sensor", "running"),
     ("binary_sensor", "problem"),
     ("sensor", "nodes_online"),
@@ -185,7 +190,7 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "icon": "mdi:led-strip-variant",
         }),
     );
-    scenes.push(NO_SCENE.into());
+    scenes.extend([NO_SCENE.into(), BY_MODE.into()]);
     let scene = merge(
         common("scene"),
         json!({
@@ -206,15 +211,6 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "state_topic": "helioma/mode/state",
             "options": modes,
             "icon": "mdi:calendar-clock",
-        }),
-    );
-    let resume = merge(
-        common("resume"),
-        json!({
-            "name": "Resume schedule",
-            "command_topic": RESUME,
-            "payload_press": "PRESS",
-            "icon": "mdi:play-circle-outline",
         }),
     );
     let running = merge(
@@ -300,7 +296,6 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
         light,
         scene,
         mode,
-        resume,
         running,
         problem,
         nodes_online,
@@ -347,9 +342,8 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
                 "icon": "mdi:home-floor-1",
             }),
         );
-        let mut scene_opts = vec![FOLLOW.to_string()];
-        scene_opts.extend(scene_names(p));
-        scene_opts.push(NO_SCENE.into());
+        let mut scene_opts = scene_names(p);
+        scene_opts.extend([NO_SCENE.into(), BY_MODE.into()]);
         let scene = merge(
             common(&format!("{object}_scene")),
             json!({
@@ -360,7 +354,7 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
                 "icon": "mdi:palette",
             }),
         );
-        let mut mode_opts = vec![FOLLOW.to_string(), NO_MODE.to_string()];
+        let mut mode_opts = vec![NO_MODE.to_string()];
         mode_opts.extend(p.modes.iter().map(|m| m.name.clone()));
         let mode = merge(
             common(&format!("{object}_mode")),
@@ -398,6 +392,7 @@ pub fn removal(p: &Project) -> Vec<(String, String)> {
                 .map(|(t, _)| t)
                 .filter(|t| is_dynamic_config(t)),
         )
+        .chain(RETIRED_CONFIGS.map(String::from))
         .map(|t| (t, String::new()))
         .collect()
 }
@@ -419,9 +414,10 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
         "brightness": (l.brightness.clamp(0.0, 1.0) * 255.0).round() as u32,
         "color_mode": "brightness",
     });
-    if let Some(s) = &scene {
-        light["effect"] = json!(s);
-    }
+    // Only a scene picked by hand counts as picked, not the one a running mode shows.
+    let picked = scene.clone().filter(|_| mode.is_none());
+    // Null, not left out: Home Assistant keeps the last effect when the field is missing.
+    light["effect"] = json!(picked);
     let running = running_text(l, scene.as_deref(), mode.as_deref(), sched);
     let zones = p.zones.iter().map(|z| {
         let zl = l.zone(&z.id);
@@ -436,7 +432,11 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
         ("helioma/light/state".into(), light.to_string()),
         (
             "helioma/scene/state".into(),
-            scene.unwrap_or_else(|| NO_SCENE.into()),
+            match (&mode, picked) {
+                (Some(_), _) => BY_MODE.into(),
+                (None, Some(s)) => s,
+                (None, None) => NO_SCENE.into(),
+            },
         ),
         (
             "helioma/mode/state".into(),
@@ -451,9 +451,15 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
     out.extend(zones);
     for sp in &p.spaces {
         let sl = l.space(&sp.id);
-        let own = sl
-            .scene_id
+        // Without a pick of its own the space shows the house's.
+        let (scene_id, mode_id) = if sl.own() {
+            (&sl.scene_id, &sl.mode)
+        } else {
+            (&l.scene_id, &l.mode)
+        };
+        let picked = scene_id
             .as_deref()
+            .filter(|_| mode_id.is_none())
             .and_then(|id| p.scene(id))
             .map(|s| s.name.clone());
         let mut light = json!({
@@ -461,23 +467,19 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
             "brightness": (sl.brightness.clamp(0.0, 1.0) * 255.0).round() as u32,
             "color_mode": "brightness",
         });
-        if let Some(s) = &own {
-            light["effect"] = json!(s);
-        }
-        let following = sl.scene_id.is_none() && sl.mode.is_none();
-        let scene = match own {
+        light["effect"] = json!(picked);
+        let scene = match picked {
             Some(s) => s,
-            None if following => FOLLOW.into(),
+            None if mode_id.is_some() => BY_MODE.into(),
             None => NO_SCENE.into(),
         };
-        let mode = match sl.mode.as_deref() {
+        let mode = match mode_id.as_deref() {
             Some(id) => p
                 .modes
                 .iter()
                 .find(|m| m.id == id)
                 .map(|m| m.name.clone())
                 .unwrap_or_else(|| NO_MODE.into()),
-            None if following => FOLLOW.into(),
             None => NO_MODE.into(),
         };
         out.push((space_topic(&sp.id, "light", "state"), light.to_string()));
@@ -497,16 +499,12 @@ fn running_text(
         return "Off".into();
     }
     let scene = scene.unwrap_or(NO_SCENE);
-    let held = l
-        .override_until
-        .is_some_and(|t| t > chrono::Utc::now().timestamp());
-    let s = match (mode, held) {
-        (Some(m), true) => format!("{scene} (by hand, {m} paused)"),
-        (Some(m), false) => match &sched.next_at {
+    let s = match mode {
+        Some(m) => match &sched.next_at {
             Some(t) => format!("{scene} ({m}, until {})", t.rsplit(' ').next().unwrap_or(t)),
             None => format!("{scene} ({m})"),
         },
-        (None, _) => format!("{scene} (by hand)"),
+        None => format!("{scene} (by hand)"),
     };
     // Home Assistant sensor states are limited to 255 characters.
     s.chars().take(250).collect()
@@ -629,13 +627,13 @@ pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePat
             }
         }
         SCENE_SET => {
-            if text == NO_SCENE {
-                return Err("'Custom look' is shown, not picked".into());
+            if text == NO_SCENE || text == BY_MODE {
+                return Err(format!("'{text}' is shown, not picked"));
             }
             patch.scene_id = Some(scene_by_name(text)?);
         }
         MODE_SET => {
-            patch.mode = Some(if text == NO_MODE {
+            patch.mode = Some(if text == NO_MODE || text == NO_MODE_OLD {
                 None
             } else {
                 Some(
@@ -647,7 +645,6 @@ pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePat
                 )
             });
         }
-        RESUME => patch.resume = true,
         FADE_SET => {
             let secs: f32 = text
                 .parse()
@@ -686,13 +683,13 @@ pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePat
                 "scene" => {
                     sp.scene_id = Some(match text {
                         FOLLOW => None,
-                        NO_SCENE => return Err("'Custom look' is shown, not picked".into()),
+                        NO_SCENE | BY_MODE => return Err(format!("'{text}' is shown, not picked")),
                         name => Some(scene_by_name(name)?),
                     })
                 }
                 _ => match text {
                     FOLLOW => sp.scene_id = Some(None),
-                    NO_MODE => sp.mode = Some(None),
+                    NO_MODE | NO_MODE_OLD => sp.mode = Some(None),
                     name => {
                         sp.mode = Some(Some(
                             p.modes
@@ -762,13 +759,10 @@ mod tests {
     #[test]
     fn discovery_lists_scenes_and_modes() {
         let d = discovery(&project());
-        assert_eq!(d.len(), 11);
-        assert_eq!(d[9].0, "homeassistant/number/helioma/fade/config");
-        assert_eq!(
-            d[10].0,
-            "homeassistant/sensor/helioma/problem_reason/config"
-        );
-        let fade: Value = serde_json::from_str(&d[9].1).unwrap();
+        assert_eq!(d.len(), 10);
+        assert_eq!(d[8].0, "homeassistant/number/helioma/fade/config");
+        assert_eq!(d[9].0, "homeassistant/sensor/helioma/problem_reason/config");
+        let fade: Value = serde_json::from_str(&d[8].1).unwrap();
         assert_eq!(fade["command_topic"], FADE_SET);
         assert_eq!(fade["origin"]["name"], "Helioma");
         let light: Value = serde_json::from_str(&d[0].1).unwrap();
@@ -776,7 +770,7 @@ mod tests {
         assert_eq!(light["effect_list"], json!(["Sunset", "Cozy"]));
         assert_eq!(light["schema"], "json");
         let mode: Value = serde_json::from_str(&d[2].1).unwrap();
-        assert_eq!(mode["options"], json!(["No mode", "Everyday"]));
+        assert_eq!(mode["options"], json!(["Manual", "Everyday"]));
         assert!(removal(&project()).iter().all(|(_, p)| p.is_empty()));
     }
 
@@ -803,12 +797,12 @@ mod tests {
     fn each_zone_is_a_light() {
         let p = with_zones();
         let d = discovery(&p);
-        assert_eq!(d.len(), 13);
+        assert_eq!(d.len(), 12);
         assert_eq!(
-            d[11].0,
+            d[10].0,
             "homeassistant/light/helioma/zone_living_room/config"
         );
-        let z: Value = serde_json::from_str(&d[11].1).unwrap();
+        let z: Value = serde_json::from_str(&d[10].1).unwrap();
         assert_eq!(z["name"], "Living room");
         assert_eq!(z["command_topic"], "helioma/zone/living_room/set");
         assert_eq!(z["state_topic"], "helioma/zone/living_room/state");
@@ -907,13 +901,10 @@ mod tests {
         let scene = find("homeassistant/select/helioma/space_garage_scene/config");
         assert_eq!(
             scene["options"],
-            json!(["Follow the house", "Sunset", "Cozy", "Custom look"])
+            json!(["Sunset", "Cozy", "Custom look", "Set by the mode"])
         );
         let mode = find("homeassistant/select/helioma/space_garage_mode/config");
-        assert_eq!(
-            mode["options"],
-            json!(["Follow the house", "No mode", "Everyday"])
-        );
+        assert_eq!(mode["options"], json!(["Manual", "Everyday"]));
         assert_eq!(removal(&p).len(), 14);
 
         // Commands.
@@ -935,21 +926,28 @@ mod tests {
         assert_eq!(c.fade, Some(2.0));
         assert!(command("helioma/space/gone/scene/set", b"Cozy", &p).is_err());
 
-        // State: follows the house, then its own scene.
+        // State: what the house shows, then its own scene.
         let sched = ScheduleStatus::default();
         let mut l = LightState::default();
         let get =
             |out: &[(String, String)], t: &str| out.iter().find(|(x, _)| x == t).unwrap().1.clone();
         let out = state(&l, &p, &sched);
-        assert_eq!(get(&out, "helioma/space/garage/scene/state"), FOLLOW);
-        assert_eq!(get(&out, "helioma/space/garage/mode/state"), FOLLOW);
+        assert_eq!(get(&out, "helioma/space/garage/scene/state"), NO_SCENE);
+        assert_eq!(get(&out, "helioma/space/garage/mode/state"), NO_MODE);
         command("helioma/space/garage/scene/set", b"Cozy", &p)
             .unwrap()
-            .apply(&mut l, 0, 0);
+            .apply(&mut l);
         let out = state(&l, &p, &sched);
         assert_eq!(get(&out, "helioma/space/garage/scene/state"), "Cozy");
         assert_eq!(get(&out, "helioma/space/garage/mode/state"), NO_MODE);
         assert!(get(&out, "helioma/space/garage/light/state").contains("\"effect\":\"Cozy\""));
+
+        command("helioma/space/garage/mode/set", b"Everyday", &p)
+            .unwrap()
+            .apply(&mut l);
+        let out = state(&l, &p, &sched);
+        assert_eq!(get(&out, "helioma/space/garage/scene/state"), BY_MODE);
+        assert_eq!(get(&out, "helioma/space/garage/mode/state"), "Everyday");
 
         // A deleted space's entities are stale.
         assert!(!stale_config(
@@ -984,8 +982,9 @@ mod tests {
             command(MODE_SET, b"Everyday", &p).unwrap().mode,
             Some(Some("m1".into()))
         );
+        assert_eq!(command(MODE_SET, b"Manual", &p).unwrap().mode, Some(None));
         assert_eq!(command(MODE_SET, b"No mode", &p).unwrap().mode, Some(None));
-        assert!(command(RESUME, b"PRESS", &p).unwrap().resume);
+        assert!(command(SCENE_SET, BY_MODE.as_bytes(), &p).is_err());
         assert_eq!(
             command(SCENE_SET, b"Sunset", &p)
                 .unwrap()
@@ -1020,11 +1019,20 @@ mod tests {
         let light: Value = serde_json::from_str(&st[0].1).unwrap();
         assert_eq!(light["state"], "ON");
         assert_eq!(light["brightness"], 128);
-        assert_eq!(light["effect"], "Sunset");
-        assert_eq!(st[1].1, "Sunset");
+        // The mode is what was picked, not the scene it shows.
+        assert_eq!(light["effect"], Value::Null);
+        assert_eq!(st[1].1, BY_MODE);
         assert_eq!(st[2].1, "Everyday");
         assert_eq!(st[3].1, "Sunset (Everyday)");
         assert_eq!(st[4], ("helioma/fade/state".into(), "1".into()));
+        // Picking that same scene keeps it on: the mode ends.
+        command(SCENE_SET, b"Sunset", &p).unwrap().apply(&mut l);
+        let st = state(&l, &p, &ScheduleStatus::default());
+        let light: Value = serde_json::from_str(&st[0].1).unwrap();
+        assert_eq!(light["effect"], "Sunset");
+        assert_eq!(st[1].1, "Sunset");
+        assert_eq!(st[2].1, NO_MODE);
+        assert_eq!(st[3].1, "Sunset (by hand)");
         l.on = false;
         assert_eq!(state(&l, &p, &ScheduleStatus::default())[3].1, "Off");
     }

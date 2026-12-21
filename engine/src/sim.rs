@@ -172,8 +172,6 @@ pub struct SimView {
     pub sun: Option<SunToday>,
     /// Why the mode cannot run.
     pub problem: Option<String>,
-    /// The real lights are held by a manual change; the simulation shows what the mode does.
-    pub held_now: bool,
     /// The real lights are off; the simulation shows them on.
     pub off_now: bool,
     /// Seconds until the simulation ends by itself.
@@ -284,7 +282,6 @@ pub fn evaluate<Tz: TimeZone>(
         brightness: light.brightness,
         pretended: req.signals.keys().cloned().collect(),
         sun: project.site.map(|s| sun_today(s, local.date(), tz)),
-        held_now: light.override_until.is_some() && light.mode.is_some() && mode_id.is_some(),
         off_now: !light.on,
         scene: light.scene_id.clone(),
         ..Default::default()

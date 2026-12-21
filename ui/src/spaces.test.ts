@@ -69,13 +69,12 @@ describe("a space's light", () => {
     scene: { layers: [] },
     scene_id: "warm",
     mode: "day",
-    override_until: null,
     fade: 1,
     default_fade: 1,
   };
   it("looks like the house's light and changes only the space", () => {
     const g = spaceLight(house, "garage");
-    expect([g.on, g.brightness, g.scene_id, g.mode]).toEqual([true, 1, null, null]);
+    expect([g.on, g.brightness, g.scene_id, g.mode]).toEqual([true, 1, "warm", "day"]);
     expect(ownLook(house, "garage")).toBe(false);
     const patch = toSpacePatch("garage", { scene_id: "blue", on: true, fade: 0.5 });
     expect(patch).toEqual({ spaces: { garage: { scene_id: "blue", on: true } }, fade: 0.5 });
@@ -83,8 +82,9 @@ describe("a space's light", () => {
     expect(after.scene_id).toBe("warm");
     expect(ownLook(after, "garage")).toBe(true);
     expect(spaceLight(after, "garage").scene_id).toBe("blue");
-    // Following the house again drops the scene and the mode.
-    const back = mergeLight({ ...after, spaces: { garage: { ...after.spaces!.garage, mode: "night" } } }, toSpacePatch("garage", { scene_id: null }));
+    expect(spaceLight(after, "garage").mode).toBeNull();
+    // A pick for the house reaches the space again.
+    const back = mergeLight(after, { mode: "day" });
     expect(ownLook(back, "garage")).toBe(false);
   });
 });

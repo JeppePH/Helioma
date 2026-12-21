@@ -171,7 +171,7 @@ impl Shared {
             project.fixtures.len(),
             project.nodes.len()
         );
-        let light: LightState = state::load_or_default(&opts.data_dir.join("state.json"));
+        let light: LightState = state::load_light(&opts.data_dir.join("state.json"));
         tracing::info!(
             "restored state: on={} brightness={:.2}",
             light.on,
@@ -274,7 +274,6 @@ impl Shared {
     pub fn change_light(&self, patch: crate::state::LightStatePatch) -> Result<LightState, String> {
         let project = self.project.borrow().clone();
         patch.check(&project)?;
-        let now = chrono::Utc::now().timestamp();
         // Live and Home Assistant always win over what an editor page plays.
         let ended = self.editor.send_if_modified(|e| match e {
             Some(p) if crate::editor::overrules(&patch, p) => {
@@ -286,8 +285,7 @@ impl Shared {
         if ended {
             tracing::info!("a change from Live ended the editor's preview");
         }
-        self.light
-            .send_modify(|l| patch.apply(l, now, project.override_minutes));
+        self.light.send_modify(|l| patch.apply(l));
         if let Err(e) = self.save_light() {
             tracing::error!("saving state: {e}");
             return Err(format!("state changed but not saved: {e}"));
@@ -578,7 +576,6 @@ impl Shared {
             scene: crate::render::Scene::default(),
             scene_id: None,
             mode: None,
-            override_until: None,
             ..current
         };
         self.replace_session(
@@ -1432,10 +1429,6 @@ pub fn schedule_tick<Tz: chrono::TimeZone>(
     if let Some(a) = house_applied {
         applied.insert(None, a);
     }
-    if light.override_until.is_some() && st.override_until.is_none() {
-        shared.light.send_modify(|l| l.override_until = None);
-        changed = true;
-    }
     if let Some(c) = change {
         shared.light.send_modify(|l| {
             l.scene_id = Some(c.scene.clone());
@@ -1475,19 +1468,13 @@ pub fn schedule_tick<Tz: chrono::TimeZone>(
         if let Some(a) = sp_applied {
             applied.insert(key, a);
         }
-        let expired = sl.override_until.is_some() && sst.override_until.is_none();
-        if expired || change.is_some() {
+        if let Some(c) = change {
             shared.light.send_modify(|l| {
                 let s = l.spaces.entry(sp.id.clone()).or_default();
-                if expired {
-                    s.override_until = None;
-                }
-                if let Some(c) = &change {
-                    s.scene_id = Some(c.scene.clone());
-                    s.fade = c.fade;
-                    if let Some(b) = c.brightness {
-                        s.brightness = b;
-                    }
+                s.scene_id = Some(c.scene.clone());
+                s.fade = c.fade;
+                if let Some(b) = c.brightness {
+                    s.brightness = b;
                 }
             });
             changed = true;
@@ -1551,7 +1538,7 @@ pub fn mode_scene_at<Tz: chrono::TimeZone>(
         .map(String::from)
 }
 
-/// Run one light's mode at `now`: fill in `st` (mode, slot, hold) and say what to change when a
+/// Run one light's mode at `now`: fill in `st` (mode, slot) and say what to change when a
 /// new slot starts or the shown scene is not the slot's. `applied` is this light's last slot.
 fn mode_step<Tz: chrono::TimeZone>(
     project: &Project,
@@ -1564,12 +1551,6 @@ fn mode_step<Tz: chrono::TimeZone>(
     let tz = now.timezone();
     let local = now.naive_local();
     st.mode = light.mode.clone();
-    st.override_until = light
-        .override_until
-        .filter(|until| now.timestamp() < *until);
-    if light.override_until.is_some() && st.override_until.is_none() {
-        *applied = None;
-    }
     let mode = light
         .mode
         .as_deref()
@@ -1607,11 +1588,10 @@ fn mode_step<Tz: chrono::TimeZone>(
     st.since = Some(a.since.format("%Y-%m-%d %H:%M").to_string());
     st.next_slot = a.next.map(|(i, _)| i);
     st.next_at = a.next.map(|(_, t)| t.format("%Y-%m-%d %H:%M").to_string());
-    let held = st.override_until.is_some();
     let key = (mode.id.clone(), a.slot, a.since);
     let new_slot = applied.as_ref() != Some(&key);
     let wrong_scene = light.scene_id.as_deref() != Some(scene_now.as_str());
-    if held || !(new_slot || wrong_scene) || project.scene(&scene_now).is_none() {
+    if !(new_slot || wrong_scene) || project.scene(&scene_now).is_none() {
         return None;
     }
     tracing::info!(

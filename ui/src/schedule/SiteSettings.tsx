@@ -76,37 +76,6 @@ export function LocationSection({ project, setProject, schedule }: { project: Pr
   );
 }
 
-/** How long a scene picked by hand pauses the running mode. */
-export function ManualChangesSection({ project, setProject }: { project: Project; setProject: SetProject }) {
-  return (
-    <section>
-      <h3>Manual changes</h3>
-      <div className="row small">
-        Hold for
-        <NumberInput
-          value={project.override_minutes ?? 120}
-          min={0}
-          step={15}
-          width={64}
-          onChange={(v) =>
-            setProject(
-              (p) => ({
-                ...p,
-                override_minutes: Math.max(0, Math.round(v)),
-              }),
-              "override",
-            )
-          }
-        />
-        min
-      </div>
-      <div className="small muted" style={{ marginTop: 4 }}>
-        Picking a scene by hand (here, on Live or from Home Assistant) pauses the mode this long. 0: until you press Resume.
-      </div>
-    </section>
-  );
-}
-
 /** IANA time zone of the site; empty: the engine PC's own zone. */
 function TimeZoneInput({ value, onChange }: { value?: string; onChange: (tz: string | undefined) => void }) {
   const here = Intl.DateTimeFormat().resolvedOptions().timeZone;

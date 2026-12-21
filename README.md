@@ -137,7 +137,7 @@ real colours the engine sends (polled from `/api/preview`).
 **Saving.** Map changes (nodes, strips, zones, floor plan) wait for **Save** (Ctrl+S); **Preview on lights** sends them to the
 lights at once before you save, and **Revert** drops them. Scenes, modes and settings save on their own half a second after a
 change; Ctrl+Z / Ctrl+Y undo and redo everywhere. While you edit a scene it is shown on the lights (switch off **Show on the
-lights while editing** to only see it on the map); like any scene picked by hand, that pauses a running mode for the hold time.
+lights while editing** to only see it on the map); leaving Scenes gives them back to what Live picked.
 
 ### Map: nodes, outputs and fixtures
 
@@ -204,8 +204,8 @@ it (a sun slot moves its offset). Clock slots and sun times use the site's **tim
 engine PC's zone). Each slot starts at a clock time or a sun event (dawn, sunrise, solar noon, sunset, dusk,
 plus or minus minutes) and shows a scene until the next slot starts, with an optional brightness and a crossfade
 time. The day bar shows the whole day with a marker for now. Set the location (latitude, longitude) for sun times.
-**Run this mode** hands control to it. Picking a scene by hand (Live, Show on lights, or Home Assistant)
-pauses the mode for the hold time (default 120 minutes, 0 = until **Resume**). Priority: off > manual > mode.
+Pick the mode on **Live** (or in Home Assistant) to run it. The last pick stays on: a mode runs until another mode or
+a scene is picked, and a picked scene ends the mode (**Manual**) and stays until something else is picked.
 
 ### Day simulator
 
@@ -291,8 +291,8 @@ integration set up). Helioma announces itself with MQTT discovery and appears as
   that change fades (scene crossfade, dimming and on/off all fade)
 - `number.helioma_fade_time` (config): the fade for changes that send no transition, such as the Scene picker;
   the same as **Fade** on the Live page (default 1 s)
-- `select.helioma_scene` and `select.helioma_mode` ("No mode" stops the schedule)
-- `button.helioma_resume`: hand control back to the mode
+- `select.helioma_scene` and `select.helioma_mode` ("Manual": no mode runs, the picked scene stays; the scene picker
+  reads "Set by the mode" while a mode runs)
 - `sensor.helioma_running`: what shows now and why, for example "Sunset (Home, until 23:00)"
 - health (diagnostic): `binary_sensor.helioma_problem` (a node offline, frame rate low, a node power limited, the
   project file not loaded, the weather not fetched; the offline nodes as an attribute),
@@ -300,8 +300,8 @@ integration set up). Helioma announces itself with MQTT discovery and appears as
   2 min", or "OK"; ready for a notification), `sensor.helioma_nodes_online`, `sensor.helioma_fps`,
   `sensor.helioma_current` (A)
 
-Home Assistant only sets state (decision 0002). A scene picked there pauses the mode for the hold time, like one
-picked in Helioma. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/resume`, `helioma/fade/set` (seconds),
+Home Assistant only sets state (decision 0002). A scene or mode picked there stays on until something else is
+picked, like on Live. Topics: `helioma/light/set` (JSON), `helioma/scene/set`, `helioma/mode/set`, `helioma/fade/set` (seconds),
 states under `helioma/*/state`, availability on `helioma/status` (last will "offline"). Names, not ids, are sent, so
 renaming a scene or mode updates the entities. Turning the switch off removes the entities.
 
@@ -336,7 +336,7 @@ Projects saved with the old generators (rainbow, clouds, fire, breathe) still lo
 
 ### Live
 
-On/off, brightness, what runs now and why (with Resume), the mode, the saved scenes and the engine's health.
+On/off, brightness, what runs now and why, the mode, the saved scenes and the engine's health.
 
 ## HTTP API
 
@@ -350,10 +350,10 @@ On/off, brightness, what runs now and why (with Resume), the mode, the saved sce
 | `POST /api/identify` | `{"fixture": "strip1"}`, `{"fixtures": ["strip1", "strip2"]}` or `{"node": "node1"}`, optional `"seconds"`: light it white, everything else dark |
 | `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
-| `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `resume`, `fade` (s); PUT takes any subset and saves at once |
+| `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `fade` (s); PUT takes any subset and saves at once |
 | `GET /api/signals` | All signals with value, unit, source and time, plus weather and MQTT status |
 | `PUT /api/signals/{name}` | `{"value": 12, "unit": "lx"}`: push a sensor value |
-| `GET /api/schedule` | The running mode, its current and next slot, a manual hold, today's sun times |
+| `GET /api/schedule` | The running mode, its current and next slot, today's sun times |
 | `GET/PUT/DELETE /api/simulate` | Day simulator: `{"at": "2026-06-21T18:30", "mode": "home", "signals": {"weather.cloud_cover": 90}}` puts what the lights would do then on the lights (and the map); the real state is not changed. Memory only; ends 10 min after the last PUT. GET returns the slot, scene, signals and brightness behind it |
 | `POST /api/simulate/glance` | `{"date": "2026-06-21", "mode": "home", "signals": {…}}`: each zone's colour every 5 minutes (`rrggbb` per step) |
 | `GET /api/simulate/timeline` | `?date=2026-06-21&mode=home`: sun times and which slot runs when (minutes after midnight) |
@@ -390,9 +390,9 @@ cd ui && npm test && npm run build
   map with snapping, identify, undo, Save and live edit, live colours on the map
   (next: arrays, floorplan image, walk pixels)
 - [x] Layers and generators with blend modes, opacity and areas on the stage; saved scenes with crossfades
-- [x] Modes: clock and sun slots, manual hold and resume
+- [x] Modes: clock and sun slots, the last pick stays on
 - [x] Inputs: weather, sun height, MQTT and HTTP sensors, bindings, slot alternatives
-- [x] Home Assistant over MQTT discovery: light, scene, mode, resume, running sensor
+- [x] Home Assistant over MQTT discovery: light, scene, mode, running sensor
 - [x] Full-scale mapping: zones, multi-select, align/spread, rows of strips, auto-patch, patch overview, CSV/JSON
 - [x] Milestone 3: Tauri desktop app, engine supervised, autostart, tray, installer (built and run on Linux; Windows installer to be tried on the server)
 - [ ] Later: scenes library, colour pipeline and power budget, inputs and modes

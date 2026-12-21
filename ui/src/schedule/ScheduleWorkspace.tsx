@@ -7,7 +7,6 @@ import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Star
 import { NumberInput } from "../ui";
 import { LocationFinder } from "./LocationFinder";
 import { NowPlayingLine } from "../NowPlayingLine";
-import { modeStatus } from "../nowPlaying";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -17,7 +16,7 @@ interface Props {
   savedProject: Project;
   light: LightState;
   schedule: ScheduleStatus | null;
-  onLight: (patch: Partial<LightState> & { resume?: boolean }) => void;
+  onLight: (patch: Partial<LightState>) => void;
   dirty: boolean;
   signals: SignalsView | null;
   /** Open the day simulator on this mode (in Live, where the map is). */
@@ -68,7 +67,7 @@ export function ScheduleWorkspace({
         <div className="section">
           <h3>Running now</h3>
           <NowPlayingLine inline />
-          <RunningCard light={light} schedule={schedule} project={savedProject} onLight={onLight} spaceName={spaceName} />
+          <RunningCard light={light} schedule={schedule} project={savedProject} spaceName={spaceName} />
         </div>
         <div className="section">
           <div className="row">
@@ -92,8 +91,7 @@ export function ScheduleWorkspace({
                 }}
                 onClick={() => setSelId(m.id)}
               >
-                {modeStatus(light, m.id) === "running" && <span className="dot ok" title="Running" />}
-                {modeStatus(light, m.id) === "paused" && <span className="dot paused" title="Paused by a scene picked by hand" />}
+                {light.mode === m.id && <span className="dot ok" title="Running" />}
                 <span className="grow">{m.name}</span>
                 <span className="small muted">{m.slots.length} slots</span>
               </button>
@@ -573,40 +571,21 @@ function DayBar({
   );
 }
 
-/** What runs now and why, with Resume when a manual change holds the mode. */
+/** What runs now and why. */
 export function RunningCard({
   light,
   schedule,
   project,
-  onLight,
   spaceName = null,
 }: {
   light: LightState;
   schedule: ScheduleStatus | null;
   project: Project;
-  onLight: (p: Partial<LightState> & { resume?: boolean }) => void;
   /** Showing a space's light (shaped like the house's). */
   spaceName?: string | null;
 }) {
-  if (spaceName && !light.scene_id && !light.mode) {
-    return (
-      <div className="status-card small" style={{ display: "grid", gap: 4 }}>
-        <div>
-          <b>{spaceName}</b>
-          {light.on ? ` · ${Math.round(light.brightness * 100)}%` : " · off"}
-        </div>
-        <div className="muted">Follows the house: shows the house's scene and mode. Pick a scene or run a mode to give it its own.</div>
-      </div>
-    );
-  }
   const mode = (project.modes ?? []).find((m) => m.id === light.mode);
   const sceneName = (id: string | null | undefined) => (project.scenes ?? []).find((s) => s.id === id)?.name ?? (id ? id : "a free look");
-  const held = light.override_until !== null && light.mode !== null;
-  const until = held
-    ? light.override_until! > 1e12
-      ? "until you resume"
-      : `until ${new Date(light.override_until! * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-    : "";
   const nextSlot = mode && schedule?.next_slot !== null && schedule?.next_slot !== undefined ? mode.slots[schedule.next_slot] : null;
   return (
     <div className="status-card small" style={{ display: "grid", gap: 4 }}>
@@ -615,23 +594,13 @@ export function RunningCard({
         <b>{light.on ? sceneName(light.scene_id) : "Lights off"}</b>
         {light.on && ` · ${Math.round(light.brightness * 100)}%`}
       </div>
-      {!mode && <div className="muted">No mode: scenes change only by hand.</div>}
-      {mode && !held && (
+      {!mode && <div className="muted">Manual: stays on until you pick something else.</div>}
+      {mode && (
         <div className="muted">
           Mode <b>{mode.name}</b>
           {schedule?.since ? ` since ${schedule.since.slice(11)}` : ""}
           {schedule?.instead ? " (weather/sensor scene)" : ""}
           {nextSlot && schedule?.next_at ? ` · next ${sceneName(nextSlot.scene)} at ${schedule.next_at.slice(11)}` : ""}
-        </div>
-      )}
-      {mode && held && (
-        <div className="row" style={{ gap: 6 }}>
-          <span className="warn grow">
-            {mode.name} paused {until} (picked by hand)
-          </span>
-          <button className="small" onClick={() => onLight({ resume: true })}>
-            Resume
-          </button>
         </div>
       )}
       {schedule?.problem && light.mode && <div className="bad">{schedule.problem}</div>}

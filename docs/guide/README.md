@@ -107,8 +107,9 @@ sunrise, noon, sunset, dusk, plus or minus minutes) on some or all weekdays. Eac
 optional brightness and a fade. A slot can show **another scene while a signal is above or below a value**, for
 example "if cloud cover is above 80 %, show Cozy".
 
-Pick a mode on **Live** to let it run. Picking a scene by hand (Live, Scenes or Home Assistant) pauses the mode
-for the hold time (default 120 minutes; set it under **System > Manual changes**). **Resume** hands control back.
+Pick a mode on **Live** to let it run. It runs until you pick something else there or in Home
+Assistant. Picking a scene ends the mode: **Manual** lights up and the scene stays on until you pick another scene
+or a mode. Only what you picked is highlighted, not the scene a running mode shows.
 
 **Simulate a day** (Live, Scenes, Modes) plays any date, time and weather on the map and on the lights. **Why?**
 explains what is showing and why. A simulation ends by itself 10 minutes after the window stops asking for it,
@@ -149,8 +150,9 @@ Helioma does the lighting; Home Assistant only switches it: on/off, brightness, 
      fade time;
    - a **light per zone**: on/off and brightness for that zone;
    - per space (building or floor): a **light** (on/off, brightness, its own scene as effect) and **scene** and
-     **mode** pickers, each with **Follow the house** to show what the whole house shows;
-   - **Scene** and **Mode** pickers and a **Resume schedule** button;
+     **mode** pickers;
+   - **Scene** and **Mode** pickers. Mode **Manual** means a scene was picked by hand; the scene picker reads
+     **Set by the mode** while a mode runs;
    - a **Fade time** setting for changes that give no transition;
    - a **Running** sensor, and health: **Problem**, **Problem reason**, **Nodes online**, **Frame rate**,
      **Current**.

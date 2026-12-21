@@ -153,7 +153,6 @@ pub fn fit_light(mut light: LightState, project: &Project) -> LightState {
         .is_some_and(|m| !project.modes.iter().any(|x| x.id == m))
     {
         light.mode = None;
-        light.override_until = None;
     }
     light
         .spaces
@@ -172,7 +171,6 @@ pub fn fit_light(mut light: LightState, project: &Project) -> LightState {
             .is_some_and(|m| !project.modes.iter().any(|x| x.id == m))
         {
             sp.mode = None;
-            sp.override_until = None;
         }
     }
     light
@@ -285,11 +283,10 @@ mod tests {
         let light = LightState {
             scene_id: Some("gone".into()),
             mode: Some("gone".into()),
-            override_until: Some(5),
             ..Default::default()
         };
         let l = fit_light(light, &Project::empty());
-        assert_eq!((l.scene_id, l.mode, l.override_until), (None, None, None));
+        assert_eq!((l.scene_id, l.mode), (None, None));
     }
 
     #[test]
