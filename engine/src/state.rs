@@ -39,10 +39,9 @@ pub struct LightState {
     pub spaces: BTreeMap<String, SpaceLight>,
 }
 
-/// One space's light. Without its own scene the space shows the whole house's scene (drawn
-/// across all spaces as one canvas), dimmed by the house brightness and then its own. With its
-/// own scene (picked by hand or by its own mode) the scene is drawn inside the space's box and
-/// only its own brightness counts; the house's on/off still turns it off.
+/// One space's light. Without its own scene the space shows the whole house's scene (drawn inside
+/// its box, like every scene), dimmed by the house brightness and then its own. With its own
+/// scene (picked by hand or by its own mode) only its own brightness counts; the house's on/off still turns it off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpaceLight {
