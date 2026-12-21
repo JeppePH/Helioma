@@ -160,15 +160,15 @@ pub fn overrules(patch: &crate::state::LightStatePatch, preview: &Preview) -> bo
     let house = patch.scene.is_some()
         || patch.scene_id.is_some()
         || patch.mode.is_some()
-        || patch.resume
         || patch.on.is_some();
     match preview.space.as_deref() {
         None => house,
         Some(id) => {
             house
-                || patch.spaces.get(id).is_some_and(|s| {
-                    s.scene_id.is_some() || s.mode.is_some() || s.resume || s.on.is_some()
-                })
+                || patch
+                    .spaces
+                    .get(id)
+                    .is_some_and(|s| s.scene_id.is_some() || s.mode.is_some() || s.on.is_some())
         }
     }
 }

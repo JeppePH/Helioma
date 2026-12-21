@@ -207,7 +207,6 @@ function SimulateBar({ sim, project, light, signals, noMode, openScene }: Omit<P
                 </ul>
               )}
               {v.problem && <div className="bad">{v.problem}</div>}
-              {v.held_now && <div className="muted">The real lights are paused by hand right now; this shows what the mode does.</div>}
               {v.off_now && <div className="muted">The lights were off; the simulation lights them until Back to now.</div>}
               <div className="muted">
                 Sun {formatSignal("sun.elevation", v.signals["sun.elevation"]?.value ?? 0, "°")}

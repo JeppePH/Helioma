@@ -202,8 +202,6 @@ pub struct ScheduleStatus {
     pub since: Option<String>,
     pub next_slot: Option<usize>,
     pub next_at: Option<String>,
-    /// Unix seconds; `i64::MAX` means until resumed.
-    pub override_until: Option<i64>,
     pub sun: Option<SunToday>,
     /// The slot shows its other scene because of a signal.
     pub instead: bool,

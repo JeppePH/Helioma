@@ -42,9 +42,6 @@ pub struct Project {
     /// None: the engine computer's zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
-    /// How long a manual scene change holds before the mode takes over again. 0: until resumed.
-    #[serde(default = "default_override_minutes")]
-    pub override_minutes: u32,
     /// Fetch the weather for the site (Open-Meteo) as `weather.*` signals.
     #[serde(default)]
     pub weather: bool,
@@ -141,10 +138,6 @@ fn default_ma() -> f32 {
 
 fn default_idle_ma() -> f32 {
     1.0
-}
-
-fn default_override_minutes() -> u32 {
-    120
 }
 
 fn default_fps() -> u32 {
@@ -411,7 +404,6 @@ impl Project {
             site: None,
             place: None,
             timezone: None,
-            override_minutes: default_override_minutes(),
             weather: false,
             sensors: vec![],
             bindings: vec![],

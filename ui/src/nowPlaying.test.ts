@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modeStatus, nowPlaying } from "./nowPlaying";
+import { nowPlaying, pickedScene } from "./nowPlaying";
 import type { LightState, Project } from "./types";
 
 const project = {
@@ -22,7 +22,6 @@ const house = (p: Partial<LightState> = {}): LightState => ({
   scene: { layers: [] } as unknown as LightState["scene"],
   scene_id: "warm",
   mode: null,
-  override_until: null,
   fade: 1,
   default_fade: 1,
   ...p,
@@ -39,11 +38,9 @@ describe("now playing", () => {
     expect(nowPlaying(project, house({ on: false }), null, null, null).scene).toBe("Lights off");
   });
 
-  it("a mode is paused, not running, while a scene picked by hand holds it", () => {
-    expect(modeStatus(house({ mode: "home" }), "home")).toBe("running");
-    expect(modeStatus(house({ mode: "home", override_until: 1_800_000_000 }), "home")).toBe("paused");
-    expect(modeStatus(house({ mode: "home" }), "away")).toBeNull();
-    expect(modeStatus(house(), "home")).toBeNull();
+  it("a scene counts as picked only when no mode runs", () => {
+    expect(pickedScene(house())).toBe("warm");
+    expect(pickedScene(house({ mode: "home" }))).toBeNull();
   });
 
   it("says when an editor has the lights and what comes back", () => {
@@ -74,6 +71,6 @@ describe("now playing", () => {
     const np = nowPlaying(project, own, null, "garage", ed);
     expect(np.editor).toBe(false);
     expect(np.scene).toBe("Warm white");
-    expect(nowPlaying(project, house(), null, "garage", null).parts).toEqual(["follows the house", "set by Live"]);
+    expect(nowPlaying(project, house(), null, "garage", null).parts).toEqual(["set by Live"]);
   });
 });

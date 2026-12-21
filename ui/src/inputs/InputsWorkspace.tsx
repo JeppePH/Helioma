@@ -19,7 +19,7 @@ import type {
   SourceStatus,
 } from "../types";
 import { BalanceInput, Dot, NumberInput } from "../ui";
-import { LocationSection, ManualChangesSection } from "../schedule/SiteSettings";
+import { LocationSection } from "../schedule/SiteSettings";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -111,7 +111,6 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
           <div className="page-inner">
             <StartupSection onError={onError} />
             <UpdatesSection onError={onError} />
-            <ManualChangesSection project={project} setProject={setProject} />
             <OutputSection project={project} setProject={setProject} health={health} />
             <RemoteSection onError={onError} />
             <BackupsSection onRestore={onRestore} onError={onError} />
@@ -737,7 +736,7 @@ function HomeAssistant({ saved, onToggle }: { saved: MqttSettings | null; onTogg
           a <b>light per zone</b>: on/off and brightness for that zone, on top of the whole house (also on the Live page)
         </li>
         <li>
-          <b>Scene</b> and <b>Mode</b> pickers, and a <b>Resume schedule</b> button
+          <b>Scene</b> and <b>Mode</b> pickers; the mode <b>Manual</b> means a scene was picked by hand
         </li>
         <li>
           a <b>Fade time</b> setting: how long changes without a transition take (the same as Fade on the Live page)
@@ -750,7 +749,7 @@ function HomeAssistant({ saved, onToggle }: { saved: MqttSettings | null; onTogg
         </li>
       </ul>
       <div className="small muted">
-        A scene picked in Home Assistant pauses the mode for the hold time, like a scene picked here. Topics start with <code>helioma/</code>.
+        A scene or mode picked in Home Assistant stays on until something else is picked, like on Live. Topics start with <code>helioma/</code>.
       </div>
     </div>
   );

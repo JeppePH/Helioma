@@ -19,11 +19,8 @@ pub struct LightState {
     pub scene: Scene,
     /// The saved scene the lights show (id in the project's library).
     pub scene_id: Option<String>,
-    /// The mode that picks scenes through the day. None: scenes change only by hand.
+    /// The mode that picks scenes through the day. None: `scene_id` was picked by hand and stays.
     pub mode: Option<String>,
-    /// A manual scene change holds the mode off until this time (Unix seconds; `i64::MAX`: until
-    /// resumed).
-    pub override_until: Option<i64>,
     /// Fade time of the last change (scene, on/off, brightness), in seconds.
     pub fade: f32,
     /// Fade for changes that don't say how long to take (the UI's buttons, Home Assistant without
@@ -74,9 +71,6 @@ pub struct SpaceLight {
     /// The space's own mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
-    /// A manual scene change holds the space's mode off until this time (Unix seconds).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub override_until: Option<i64>,
     /// Fade time of the space's last change, in seconds.
     pub fade: f32,
     /// Who last picked the space's scene, mode or on/off.
@@ -91,7 +85,6 @@ impl Default for SpaceLight {
             brightness: 1.0,
             scene_id: None,
             mode: None,
-            override_until: None,
             fade: 1.0,
             by: SetBy::Live,
         }
@@ -115,7 +108,7 @@ impl SpaceLight {
 
     /// Nothing set: the same as not being listed.
     fn is_default(&self) -> bool {
-        self.on && self.brightness >= 1.0 && !self.own() && self.override_until.is_none()
+        self.on && self.brightness >= 1.0 && !self.own()
     }
 
     /// The space as a light state of its own (for the scheduler and the day simulator, which
@@ -127,7 +120,6 @@ impl SpaceLight {
             scene: crate::render::Scene::default(),
             scene_id: self.scene_id.clone(),
             mode: self.mode.clone(),
-            override_until: self.override_until,
             fade: self.fade,
             default_fade: house.default_fade,
             zones: BTreeMap::new(),
@@ -149,9 +141,6 @@ pub struct SpacePatch {
     /// Present and null: no mode of its own.
     #[serde(default, with = "double_option")]
     pub mode: Option<Option<String>>,
-    /// Give control back to the space's mode now.
-    #[serde(default)]
-    pub resume: bool,
 }
 
 /// One zone's own on/off and brightness.
@@ -198,7 +187,6 @@ impl Default for LightState {
             scene: Scene::warm_white(),
             scene_id: None,
             mode: None,
-            override_until: None,
             fade: 1.0,
             default_fade: 1.0,
             zones: BTreeMap::new(),
@@ -271,9 +259,6 @@ pub struct LightStatePatch {
     /// Present and null: no mode. Absent: unchanged.
     #[serde(default, with = "double_option")]
     pub mode: Option<Option<String>>,
-    /// Give control back to the mode now.
-    #[serde(default)]
-    pub resume: bool,
     /// Fade for this change (scene, on/off, brightness), in seconds. Absent: `default_fade`.
     pub fade: Option<f32>,
     /// Set the fade used when a change gives none.
@@ -336,9 +321,9 @@ impl LightStatePatch {
         Ok(())
     }
 
-    /// Apply to `s`. A scene picked by hand while a mode runs holds the mode off for
-    /// `override_minutes` (0: until resumed). Picking a mode or resuming ends the hold.
-    pub fn apply(self, s: &mut LightState, now_unix: i64, override_minutes: u32) {
+    /// Apply to `s`. The last pick stays on: a scene picked by hand ends the running mode, and a
+    /// mode runs until a scene or another mode is picked.
+    pub fn apply(self, s: &mut LightState) {
         if let Some(d) = self.default_fade.filter(|f| f.is_finite()) {
             s.default_fade = d.clamp(0.0, MAX_FADE);
         }
@@ -356,10 +341,19 @@ impl LightStatePatch {
         if visible {
             s.fade = fade;
         }
+        // A scene or mode for the whole house reaches every space: the last pick wins.
+        if self.scene.is_some() || self.scene_id.is_some() || matches!(self.mode, Some(Some(_))) {
+            for sp in s.spaces.values_mut().filter(|sp| sp.own()) {
+                sp.scene_id = None;
+                sp.mode = None;
+                sp.fade = fade;
+            }
+            s.spaces.retain(|_, sp| !sp.is_default());
+        }
         for (id, p) in self.spaces {
             let mut cur = s.space(&id);
             cur.fade = fade;
-            if p.on.is_some() || p.scene_id.is_some() || p.mode.is_some() || p.resume {
+            if p.on.is_some() || p.scene_id.is_some() || p.mode.is_some() {
                 cur.by = self.by;
             }
             if let Some(on) = p.on {
@@ -368,28 +362,17 @@ impl LightStatePatch {
             if let Some(b) = p.brightness.filter(|b| b.is_finite()) {
                 cur.brightness = b.clamp(0.0, 1.0);
             }
-            let manual = matches!(p.scene_id, Some(Some(_)));
-            match p.scene_id {
-                Some(Some(sc)) => cur.scene_id = Some(sc),
-                // Follow the house again: the space's own mode goes too.
-                Some(None) => {
-                    cur.scene_id = None;
-                    cur.mode = None;
-                    cur.override_until = None;
-                }
-                None => {}
+            // A scene of its own, or null to follow the house again: the space's mode ends.
+            if let Some(sc) = p.scene_id {
+                cur.scene_id = sc;
+                cur.mode = None;
             }
             if let Some(mode) = p.mode {
+                // Manual where the house's pick shows: keep that scene here, without its mode.
+                if mode.is_none() && !cur.own() {
+                    cur.scene_id = s.scene_id.clone();
+                }
                 cur.mode = mode;
-                cur.override_until = None;
-            } else if p.resume {
-                cur.override_until = None;
-            } else if manual && cur.mode.is_some() {
-                cur.override_until = Some(if override_minutes == 0 {
-                    i64::MAX
-                } else {
-                    now_unix + override_minutes as i64 * 60
-                });
             }
             if cur.is_default() {
                 s.spaces.remove(&id);
@@ -422,7 +405,7 @@ impl LightStatePatch {
             }
         }
         let manual = self.scene.is_some() || self.scene_id.is_some();
-        if manual || self.on.is_some() || self.mode.is_some() || self.resume {
+        if manual || self.on.is_some() || self.mode.is_some() {
             s.by = self.by;
         }
         if let Some(sc) = self.scene {
@@ -432,17 +415,11 @@ impl LightStatePatch {
         if let Some(id) = self.scene_id {
             s.scene_id = Some(id);
         }
+        if manual {
+            s.mode = None;
+        }
         if let Some(mode) = self.mode {
             s.mode = mode;
-            s.override_until = None;
-        } else if self.resume {
-            s.override_until = None;
-        } else if manual && s.mode.is_some() {
-            s.override_until = Some(if override_minutes == 0 {
-                i64::MAX
-            } else {
-                now_unix + override_minutes as i64 * 60
-            });
         }
     }
 }
@@ -534,6 +511,35 @@ pub fn load_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
     }
 }
 
+/// Load `state.json`. Before 0.9.9 a scene picked by hand only paused the mode
+/// (`override_until`); such a scene now stays on, so its mode ends instead of coming back.
+pub fn load_light(path: &Path) -> LightState {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Hold {
+        override_until: Option<i64>,
+        spaces: BTreeMap<String, Hold>,
+    }
+    let hold: Hold = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let mut light: LightState = load_or_default(path);
+    if hold.override_until.is_some() {
+        light.mode = None;
+    }
+    for (id, sp) in &mut light.spaces {
+        if hold
+            .spaces
+            .get(id)
+            .is_some_and(|h| h.override_until.is_some())
+        {
+            sp.mode = None;
+        }
+    }
+    light
+}
+
 /// Write JSON atomically: to a temp file next to it, then rename over the old one,
 /// so a crash or power cut mid-write never leaves a half-written file.
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
@@ -597,9 +603,12 @@ pub fn backup(file: &Path, dir: &Path, keep: usize) -> std::io::Result<Option<Pa
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_space_scene_holds_its_mode_and_null_follows_the_house() {
+    fn a_space_scene_ends_its_mode_and_null_follows_the_house() {
         use super::*;
-        let mut s = LightState::default();
+        let mut s = LightState {
+            mode: Some("home".into()),
+            ..Default::default()
+        };
         let patch = |p: SpacePatch| LightStatePatch {
             spaces: [("garage".to_string(), p)].into(),
             ..Default::default()
@@ -608,28 +617,22 @@ mod tests {
             mode: Some(Some("evening".into())),
             ..Default::default()
         })
-        .apply(&mut s, 1000, 60);
+        .apply(&mut s);
         assert!(s.space("garage").own());
         patch(SpacePatch {
             scene_id: Some(Some("work".into())),
             ..Default::default()
         })
-        .apply(&mut s, 1000, 60);
+        .apply(&mut s);
         let g = s.space("garage");
-        assert_eq!(g.override_until, Some(1000 + 3600));
-        assert_eq!(s.override_until, None, "the house is not held");
-        patch(SpacePatch {
-            resume: true,
-            ..Default::default()
-        })
-        .apply(&mut s, 1000, 60);
-        assert_eq!(s.space("garage").override_until, None);
+        assert_eq!((g.scene_id.as_deref(), g.mode), (Some("work"), None));
+        assert_eq!(s.mode.as_deref(), Some("home"), "the house's mode runs on");
         // Following the house again drops the scene and the mode, and nothing is stored.
         patch(SpacePatch {
             scene_id: Some(None),
             ..Default::default()
         })
-        .apply(&mut s, 1000, 60);
+        .apply(&mut s);
         assert!(s.spaces.is_empty());
         // Ids are checked against the project.
         let mut p = crate::model::Project::empty();
@@ -662,20 +665,20 @@ mod tests {
             by: SetBy::HomeAssistant,
             ..Default::default()
         }
-        .apply(&mut s, 0, 60);
+        .apply(&mut s);
         assert_eq!(s.by, SetBy::HomeAssistant);
         // Brightness alone is not a choice of what plays.
         LightStatePatch {
             brightness: Some(0.2),
             ..Default::default()
         }
-        .apply(&mut s, 0, 60);
+        .apply(&mut s);
         assert_eq!(s.by, SetBy::HomeAssistant);
         LightStatePatch {
             mode: Some(Some("home".into())),
             ..Default::default()
         }
-        .apply(&mut s, 0, 60);
+        .apply(&mut s);
         assert_eq!(s.by, SetBy::Live);
         // The request can't claim to be Home Assistant.
         let p: LightStatePatch =
@@ -716,7 +719,6 @@ mod tests {
             scene: Scene::default(),
             scene_id: Some("evening".into()),
             mode: Some("home".into()),
-            override_until: Some(123),
             fade: 2.0,
             default_fade: 3.5,
             zones: [(
@@ -764,7 +766,7 @@ mod tests {
             },
         );
         patch.check(&p).unwrap();
-        patch.apply(&mut s, 0, 0);
+        patch.apply(&mut s);
         assert_eq!(
             s.zone("z1"),
             ZoneLight {
@@ -782,7 +784,7 @@ mod tests {
                 brightness: None,
             },
         );
-        back.apply(&mut s, 0, 0);
+        back.apply(&mut s);
         assert!(s.zones.is_empty());
         assert_eq!(s.zone("other"), ZoneLight::default());
         let mut bad = LightStatePatch::default();
@@ -806,14 +808,14 @@ mod tests {
             brightness: Some(7.0),
             ..Default::default()
         }
-        .apply(&mut s, 0, 120);
+        .apply(&mut s);
         assert_eq!(s.brightness, 1.0);
         assert!(s.on);
         LightStatePatch {
             on: Some(false),
             ..Default::default()
         }
-        .apply(&mut s, 0, 120);
+        .apply(&mut s);
         assert_eq!(s.gain(), 0.0);
     }
 
@@ -827,7 +829,7 @@ mod tests {
             default_fade: Some(5.0),
             ..Default::default()
         }
-        .apply(&mut s, 0, 120);
+        .apply(&mut s);
         assert_eq!(s.default_fade, 5.0);
         assert_eq!(
             s.fade, 1.0,
@@ -837,14 +839,14 @@ mod tests {
             on: Some(false),
             ..Default::default()
         }
-        .apply(&mut s, 0, 120);
+        .apply(&mut s);
         assert_eq!(s.fade, 5.0);
         LightStatePatch {
             brightness: Some(0.3),
             fade: Some(0.2),
             ..Default::default()
         }
-        .apply(&mut s, 0, 120);
+        .apply(&mut s);
         assert_eq!(s.fade, 0.2);
         LightStatePatch {
             default_fade: Some(f32::NAN),
@@ -852,46 +854,93 @@ mod tests {
             on: Some(true),
             ..Default::default()
         }
-        .apply(&mut s, 0, 120);
+        .apply(&mut s);
         assert_eq!(s.default_fade, 5.0);
         assert_eq!(s.fade, MAX_FADE);
     }
 
     #[test]
-    fn manual_scene_holds_the_mode_until_resumed_or_timeout() {
+    fn the_last_pick_stays_on() {
         let mut s = LightState {
             mode: Some("home".into()),
             ..Default::default()
         };
+        // Brightness and on/off leave the mode running.
+        LightStatePatch {
+            on: Some(true),
+            brightness: Some(0.4),
+            ..Default::default()
+        }
+        .apply(&mut s);
+        assert_eq!(s.mode.as_deref(), Some("home"));
         LightStatePatch {
             scene_id: Some("party".into()),
             ..Default::default()
         }
-        .apply(&mut s, 1000, 120);
-        assert_eq!(s.override_until, Some(1000 + 120 * 60));
-        assert_eq!(s.fade, 1.0);
+        .apply(&mut s);
+        assert_eq!(
+            (s.scene_id.as_deref(), s.mode.as_deref()),
+            (Some("party"), None)
+        );
         LightStatePatch {
-            resume: true,
+            mode: Some(Some("home".into())),
             ..Default::default()
         }
-        .apply(&mut s, 1000, 120);
-        assert_eq!(s.override_until, None);
-        // 0 minutes: hold until resumed.
-        LightStatePatch {
-            scene_id: Some("party".into()),
-            ..Default::default()
-        }
-        .apply(&mut s, 1000, 0);
-        assert_eq!(s.override_until, Some(i64::MAX));
-        // Picking a mode ends the hold; picking no mode never holds.
+        .apply(&mut s);
+        assert_eq!(s.mode.as_deref(), Some("home"));
+        // No mode: the scene showing now stays.
         let p: LightStatePatch = serde_json::from_str(r#"{"mode": null}"#).unwrap();
-        p.apply(&mut s, 1000, 120);
-        assert_eq!((s.mode.as_deref(), s.override_until), (None, None));
-        LightStatePatch {
-            scene_id: Some("calm".into()),
+        p.apply(&mut s);
+        assert_eq!(
+            (s.scene_id.as_deref(), s.mode.as_deref()),
+            (Some("party"), None)
+        );
+    }
+
+    #[test]
+    fn a_pick_for_the_house_reaches_every_space() {
+        let mut s = LightState {
+            scene_id: Some("day".into()),
+            mode: Some("home".into()),
             ..Default::default()
-        }
-        .apply(&mut s, 1000, 120);
-        assert_eq!(s.override_until, None);
+        };
+        let patch = |v: &str| serde_json::from_str::<LightStatePatch>(v).unwrap();
+        patch(r#"{"spaces": {"garage": {"scene_id": "work", "brightness": 0.5}, "attic": {"mode": "night"}}}"#)
+            .apply(&mut s);
+        // Dimming, on/off and stopping the house's mode leave the spaces' own picks alone.
+        patch(r#"{"brightness": 0.7, "on": true, "mode": null}"#).apply(&mut s);
+        assert_eq!(s.space("garage").scene_id.as_deref(), Some("work"));
+        assert_eq!(s.space("attic").mode.as_deref(), Some("night"));
+        // A mode for the house ends them; a space keeps its own brightness.
+        patch(r#"{"mode": "home"}"#).apply(&mut s);
+        assert!(!s.space("garage").own());
+        assert_eq!(s.space("garage").brightness, 0.5);
+        assert!(!s.spaces.contains_key("attic"));
+        // Manual in one space keeps the scene the house's mode shows there.
+        patch(r#"{"spaces": {"garage": {"mode": null}}}"#).apply(&mut s);
+        assert_eq!(s.space("garage").scene_id.as_deref(), Some("day"));
+        assert_eq!(s.mode.as_deref(), Some("home"));
+    }
+
+    #[test]
+    fn a_mode_paused_by_an_older_version_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(
+            &path,
+            r#"{"scene_id": "party", "mode": "home", "override_until": 99, "spaces": {
+                "garage": {"scene_id": "work", "mode": "day", "override_until": 99},
+                "attic": {"scene_id": "work", "mode": "day"}}}"#,
+        )
+        .unwrap();
+        let l = load_light(&path);
+        assert_eq!(
+            (l.scene_id.as_deref(), l.mode.as_deref()),
+            (Some("party"), None)
+        );
+        assert_eq!(l.space("garage").mode, None);
+        assert_eq!(l.space("attic").mode.as_deref(), Some("day"));
+        std::fs::write(&path, r#"{"mode": "home", "override_until": null}"#).unwrap();
+        assert_eq!(load_light(&path).mode.as_deref(), Some("home"));
     }
 }

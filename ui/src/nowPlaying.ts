@@ -4,7 +4,7 @@ import type { EditorPreview, LightState, Project, ScheduleStatus } from "./types
 export interface NowPlaying {
   /** The scene playing, or "Lights off". */
   scene: string;
-  /** Why, in reading order: the mode or a pause, and who is in charge ("set by Live"). */
+  /** Why, in reading order: the mode, and who is in charge ("set by Live"). */
   parts: string[];
   /** An editor page has the lights for now. */
   editor: boolean;
@@ -12,19 +12,9 @@ export interface NowPlaying {
 
 const byLabel = (light: { by?: string }) => (light.by === "home_assistant" ? "Home Assistant" : "Live");
 
-/** How a mode stands on a light: running, paused by a scene picked by hand, or not picked (null). */
-export function modeStatus(light: Pick<LightState, "mode" | "override_until">, id: string): "running" | "paused" | null {
-  if (light.mode !== id) return null;
-  return light.override_until === null ? "running" : "paused";
-}
-
-function clock(unix: number): string {
-  return unix > 1e12
-    ? "you resume"
-    : new Date(unix * 1000).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+/** The scene picked by hand, which stays on. Null while a mode runs: the scene it shows was not picked. */
+export function pickedScene(light: Pick<LightState, "mode" | "scene_id">): string | null {
+  return light.mode ? null : light.scene_id;
 }
 
 /**
@@ -49,7 +39,6 @@ export function nowPlaying(
           on: sp.on && house.on,
           scene_id: sp.scene_id ?? null,
           mode: sp.mode ?? null,
-          override_until: sp.override_until ?? null,
           by: sp.by,
         }
       : house;
@@ -57,9 +46,7 @@ export function nowPlaying(
   const follows = !!space && !own;
   const live = (): string => {
     if (!light.on) return "off";
-    const name = sceneName(light.scene_id);
-    if (light.mode && light.override_until === null) return `mode ${modeName(light.mode)}`;
-    return name;
+    return light.mode ? `mode ${modeName(light.mode)}` : sceneName(light.scene_id);
   };
 
   // An editor page plays here: the house's preview reaches spaces that follow the house.
@@ -84,11 +71,9 @@ export function nowPlaying(
     };
   }
   const notes: string[] = [];
-  if (follows) notes.push("follows the house");
   if (light.mode) {
-    const held = light.override_until !== null;
-    notes.push(held ? `mode ${modeName(light.mode)} paused until ${clock(light.override_until!)}` : `from mode ${modeName(light.mode)}`);
-    if (!held && sched?.instead) notes.push("weather/sensor scene");
+    notes.push(`from mode ${modeName(light.mode)}`);
+    if (sched?.instead) notes.push("weather/sensor scene");
   }
   return {
     scene: sceneName(light.scene_id),

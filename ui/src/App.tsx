@@ -133,7 +133,7 @@ export function App() {
   // Live (or Home Assistant) decides what plays. Scenes and Modes only borrow the lights while open:
   // the scene open in Scenes (or the mode previewed in Modes) plays, so edits show on the strips, and
   // leaving the page gives the lights back to Live's choice. Nothing here changes Live's choice or
-  // pauses its mode. The engine ends the preview by itself when the renewals stop.
+  // ends its mode. The engine ends the preview by itself when the renewals stop.
   const [previewMode, setPreviewMode] = useState<string | null>(null);
   useEffect(() => {
     if (ws !== "schedule") setPreviewMode(null);
@@ -202,7 +202,7 @@ export function App() {
     }
   }, [saved, projectDirty, project.value]);
 
-  /** Change the lights now (on/off, brightness, scene, mode, resume). */
+  /** Change the lights now (on/off, brightness, scene, mode). */
   function setLightNow(patch: LightPatch) {
     if (light) lightPoll.setData(mergeLight(light, patch));
     api
@@ -217,7 +217,7 @@ export function App() {
 
   // Scenes, Modes and Live work on the picked space's light (or the house's), in the house's shape.
   const scopedLight = light && space ? spaceLight(light, space) : light;
-  const scopedSchedule = space ? spaceSchedule(schedule.data, space) : schedule.data;
+  const scopedSchedule = space ? light ? spaceSchedule(schedule.data, light, space) : null : schedule.data;
   const setScopedLight = (p: LightPatch) => setLightNow(space ? toSpacePatch(space, p) : p);
   // The line over the canvas: what plays on the picked space (or the house) and who set it.
   const playing = saved && light && !sim.running ? nowPlaying(saved.project, light, schedule.data, space, schedule.data?.editor) : null;

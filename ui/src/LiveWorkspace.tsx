@@ -2,7 +2,7 @@ import { swatch } from "./create/GeneratorEditor";
 import { Icon } from "./icons";
 import { MapCanvas } from "./map/MapCanvas";
 import { usePlanUnderlay } from "./map/Plan";
-import { modeStatus } from "./nowPlaying";
+import { pickedScene } from "./nowPlaying";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
 import { SimStage } from "./sim/SimulateBar";
 import type { Simulation } from "./sim/useSimulation";
@@ -43,8 +43,8 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
   const sp = spaceById(project, space);
   const light = sp ? spaceLight(house, sp.id) : house;
   const onLight = (p: LightPatch) => onHouse(sp ? toSpacePatch(sp.id, p) : p);
-  const schedule = sp ? spaceSchedule(houseSchedule, sp.id) : houseSchedule;
-  const own = sp ? ownLook(house, sp.id) : true;
+  const schedule = sp ? spaceSchedule(houseSchedule, house, sp.id) : houseSchedule;
+  const picked = pickedScene(light);
   const zones = zonesIn(project, space);
   return (
     <div className="workspace">
@@ -107,31 +107,29 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
 
         {zones.length > 0 && <ZonesCard project={{ ...project, zones }} light={house} onLight={onHouse} />}
 
-        <RunningCard light={light} schedule={schedule} project={project} onLight={onLight} spaceName={sp?.name ?? null} />
+        <RunningCard light={light} schedule={schedule} project={project} spaceName={sp?.name ?? null} />
 
         <div className="live-card">
           <div className="section-title">Mode</div>
           <div className="mode-list">
-            {sp && (
-              <button className={own ? "" : "on"} onClick={() => onLight({ scene_id: null })} title="Show the house's scene and follow its mode">
-                <Icon name="live" size={15} /> Follow the house
-              </button>
-            )}
-            <button className={light.mode || !own ? "" : "on"} onClick={() => onLight({ mode: null })}>
-              <Icon name="identify" size={15} /> By hand
+            <button
+              className={light.mode ? "" : "on"}
+              onClick={() => onLight({ mode: null })}
+              title="No mode: the scene you pick stays on until you pick something else"
+            >
+              <Icon name="identify" size={15} /> Manual
             </button>
             {modes.map((m) => {
-              const status = modeStatus(light, m.id);
+              const running = light.mode === m.id;
               return (
                 <button
                   key={m.id}
-                  className={status === "running" ? "on" : (status ?? "")}
+                  className={running ? "on" : ""}
                   onClick={() => onLight({ mode: m.id })}
-                  title={status === "paused" ? `Paused by a scene picked by hand. Click to resume ${m.name}.` : undefined}
                 >
                   <Icon name="modes" size={15} /> {m.name}
-                  {status && <span className="grow" />}
-                  {status && <span className={`small ${status === "paused" ? "warn" : "muted"}`}>{status}</span>}
+                  {running && <span className="grow" />}
+                  {running && <span className="small muted">running</span>}
                 </button>
               );
             })}
@@ -148,7 +146,7 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
           {scenes.length === 0 && <div className="small muted">No saved scenes yet. Make them in the Scenes tab.</div>}
           <div className="scene-grid">
             {scenes.map((s) => (
-              <button key={s.id} className={`scene-card ${light.scene_id === s.id ? "on" : ""}`} onClick={() => onLight({ scene_id: s.id, on: true })}>
+              <button key={s.id} className={`scene-card ${picked === s.id ? "on" : ""}`} onClick={() => onLight({ scene_id: s.id, on: true })}>
                 <span className="thumb" style={{ background: sceneThumb(s) }} />
                 <span className="name">{s.name}</span>
               </button>
@@ -156,7 +154,7 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
           </div>
           {light.mode && scenes.length > 0 && (
             <div className="small muted" style={{ marginTop: 8 }}>
-              Picking a scene pauses the mode for a while.
+              Picking a scene ends the mode. The scene stays on until you pick something else.
             </div>
           )}
         </div>
@@ -202,9 +200,7 @@ function SpacesCard({ project, light, onLight, onPick }: { project: Project; lig
       {spacesOf(project).map((sp) => {
         const s = spaceLight(light, sp.id);
         const set = (p: LightPatch) => onLight(toSpacePatch(sp.id, p));
-        const what = !ownLook(light, sp.id)
-          ? "follows the house"
-          : [s.scene_id ? sceneName(s.scene_id) : null, s.mode ? `mode ${modeName(s.mode)}${modeStatus(s, s.mode) === "paused" ? " paused" : ""}` : null].filter(Boolean).join(" · ");
+        const what = [s.scene_id ? sceneName(s.scene_id) : null, s.mode ? `mode ${modeName(s.mode)}` : null].filter(Boolean).join(" · ");
         return (
           <div key={sp.id} style={{ marginTop: 8 }}>
             <div className="row" style={{ gap: 8 }}>

@@ -318,7 +318,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
           </div>
           {!pickedSpace && sp && spacesOf(mapProject).length > 1 && (
             <div className="small muted" style={{ marginTop: 6 }}>
-              This scene is drawn inside every space that follows the house. Layer boxes are shown in {sp.name}.
+              This scene is drawn inside every space without a scene or mode of its own. Layer boxes are shown in {sp.name}.
             </div>
           )}
           {adding && (

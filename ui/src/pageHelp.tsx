@@ -21,7 +21,7 @@ export const SCENES_HELP: CanvasHelp = {
       </li>
       <li>
         Every space draws the scene inside its own box. On "All spaces" the
-        house's scene repeats in each space that follows the house.
+        scene repeats in each space without a scene or mode of its own.
       </li>
       <li>
         The small signal button beside a setting lets it follow the sun, the

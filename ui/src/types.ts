@@ -91,7 +91,6 @@ export interface Project {
   site?: Site;
   /** Name of the place at the site, e.g. "Aarhus, Denmark". Only shown in the UI. */
   place?: string;
-  override_minutes?: number;
   weather?: boolean;
   sensors?: SensorInput[];
   bindings?: Binding[];
@@ -188,7 +187,6 @@ export interface ScheduleStatus {
   since: string | null;
   next_slot: number | null;
   next_at: string | null;
-  override_until: number | null;
   sun: Record<SunEvent, string | null> | null;
   instead: boolean;
   problem: string | null;
@@ -223,7 +221,6 @@ export interface SimView {
   pretended: string[];
   sun: Record<SunEvent, string | null> | null;
   problem: string | null;
-  held_now: boolean;
   off_now: boolean;
   expires_in: number;
   /** Spaces with a scene or mode of their own, by space id. */
@@ -448,8 +445,6 @@ export interface LightState {
   scene: Scene;
   scene_id: string | null;
   mode: string | null;
-  /** Unix seconds; a huge number means until resumed. */
-  override_until: number | null;
   /** Fade time of the last change, in seconds. */
   fade: number;
   /** Fade for changes that give none (buttons, Home Assistant without a transition), in seconds. */
@@ -482,7 +477,6 @@ export interface SpaceLight {
   brightness: number;
   scene_id?: string | null;
   mode?: string | null;
-  override_until?: number | null;
   fade: number;
   by?: SetBy;
 }
@@ -493,7 +487,6 @@ export interface SpacePatch {
   brightness?: number;
   scene_id?: string | null;
   mode?: string | null;
-  resume?: boolean;
 }
 
 export interface ZoneLight {

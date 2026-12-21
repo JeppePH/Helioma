@@ -273,25 +273,30 @@ async fn mode_picks_scenes_and_a_manual_change_holds_it() {
     app::schedule_tick(&shared, noon + chrono::Duration::minutes(5), &mut applied);
     assert_eq!(shared.light.borrow().brightness, 0.3);
 
-    // A manual scene holds the mode off for override_minutes (120), then the slot comes back.
+    // A scene picked by hand stays on, past the next slot too, until a mode is picked again.
     shared.light.send_modify(|l| {
         LightStatePatch {
             scene_id: Some("party".into()),
             ..Default::default()
         }
-        .apply(l, noon.timestamp(), 120)
+        .apply(l)
     });
     app::schedule_tick(&shared, noon + chrono::Duration::minutes(60), &mut applied);
     assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("party"));
+    app::schedule_tick(&shared, noon + chrono::Duration::hours(11), &mut applied);
+    assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("party"));
+    shared.light.send_modify(|l| {
+        LightStatePatch {
+            mode: Some(Some("home".into())),
+            ..Default::default()
+        }
+        .apply(l)
+    });
     app::schedule_tick(&shared, noon + chrono::Duration::minutes(121), &mut applied);
     assert_eq!(shared.light.borrow().scene_id.as_deref(), Some("day"));
-    assert_eq!(shared.light.borrow().override_until, None);
 
     // A cloudy day shows the slot's other scene, and goes back when the clouds clear.
-    shared.light.send_modify(|l| {
-        l.mode = Some("home".into());
-        l.override_until = None;
-    });
+    shared.light.send_modify(|l| l.mode = Some("home".into()));
     let mut p2 = (**shared.project.borrow()).clone();
     p2.modes[0].slots[0].instead = Some(helioma_engine::signals::Instead {
         signal: "weather.cloud_cover".into(),
@@ -693,7 +698,7 @@ async fn editors_borrow_the_lights_and_live_decides_what_plays() {
     let noon = tz.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap();
     app::schedule_tick(&shared, noon, &mut applied);
 
-    // Opening a scene in Scenes plays it, but Live's choice (the mode) is untouched and not held.
+    // Opening a scene in Scenes plays it, but Live's choice (the mode) is untouched.
     shared
         .set_editor(Some(PreviewRequest {
             scene_id: Some("draft".into()),
@@ -704,7 +709,7 @@ async fn editors_borrow_the_lights_and_live_decides_what_plays() {
     {
         let l = shared.light.borrow();
         assert_eq!(l.scene_id.as_deref(), Some("day"));
-        assert_eq!(l.override_until, None);
+        assert_eq!(l.mode.as_deref(), Some("home"));
     }
     let st = shared.schedule.lock().unwrap().clone();
     assert_eq!(st.editor.unwrap().scene_id.as_deref(), Some("draft"));

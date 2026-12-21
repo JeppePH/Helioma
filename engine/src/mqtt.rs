@@ -99,6 +99,9 @@ pub async fn run_mqtt(shared: Arc<Shared>) {
                             }
                             sent.clear();
                             publish(&client, ha::AVAILABILITY, "online");
+                            for t in ha::RETIRED_CONFIGS {
+                                publish(&client, t, "");
+                            }
                             publish_ha(&shared, &client, &mut sent);
                         } else {
                             // Take Helioma out of Home Assistant if it was there before.
@@ -162,7 +165,7 @@ pub async fn run_mqtt(shared: Arc<Shared>) {
                     if config(&shared) != current {
                         break;
                     }
-                    // Scene or mode names, the schedule and holds change without a light change.
+                    // Scene or mode names, and the schedule change without a light change.
                     if use_ha && connected {
                         publish_ha(&shared, &client, &mut sent);
                     }
