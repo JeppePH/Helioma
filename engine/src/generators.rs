@@ -13,52 +13,81 @@ use std::f32::consts::TAU;
 pub struct Stop {
     pub pos: f32,
     pub color: Rgb,
-    /// The colour through the day. Empty: `color` all day.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub times: Vec<TimeColor>,
-}
-
-/// The colour a stop has reached at a time of day. It stays until the next time's fade begins.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct TimeColor {
-    /// Minutes after local midnight.
-    pub minute: u32,
-    pub color: Rgb,
-    /// Minutes the change to this colour takes, ending at `minute` (0: at once). None: all the
-    /// way from the time before.
+    /// The colour follows a signal. While the signal has no value, `color` shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fade: Option<u32>,
+    pub follow: Option<ColorFollow>,
 }
 
-const DAY_MIN: f32 = 1440.0;
+/// A colour that follows a signal (the time, the sun, the weather, a sensor).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColorFollow {
+    pub signal: String,
+    /// Colours at values of the signal, in any order.
+    pub points: Vec<ColorPoint>,
+}
 
-/// The colour at `minute` of the day from `times` (in any order), going round midnight. None
-/// without times.
-pub fn color_at_time(times: &[TimeColor], minute: f32) -> Option<Rgb> {
-    let since = |t: &TimeColor| (minute - t.minute as f32).rem_euclid(DAY_MIN);
-    let until = |t: &TimeColor| DAY_MIN - since(t);
-    let prev = times.iter().min_by(|a, b| since(a).total_cmp(&since(b)))?;
-    let next = times.iter().min_by(|a, b| until(a).total_cmp(&until(b)))?;
-    let gap = since(prev) + until(next);
-    let fade = next.fade.map_or(gap, |f| (f as f32).min(gap));
+/// The colour reached at a value of the signal. It stays until the next point's fade begins.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ColorPoint {
+    /// The signal's value, in its own unit (`time.hour`: 20.5 is 20:30).
+    pub at: f64,
+    pub color: Rgb,
+    /// How far before `at` the change to this colour begins, in the signal's unit (0: at once).
+    /// None: all the way from the point before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade: Option<f64>,
+}
+
+/// The colour at `v` from `points`. Past the ends the end colours hold; with `wrap` (24 h, 360°)
+/// the last point goes on to the first. None without points.
+pub fn color_at(points: &[ColorPoint], v: f64, wrap: Option<f64>) -> Option<Rgb> {
+    // Distance from a point up to the value, and on from the value to a point.
+    let since = |p: &ColorPoint| match wrap {
+        Some(w) => (v - p.at).rem_euclid(w),
+        None => v - p.at,
+    };
+    let until = |p: &ColorPoint| wrap.unwrap_or(0.0) - since(p);
+    let prev = points
+        .iter()
+        .filter(|p| since(p) >= 0.0)
+        .min_by(|a, b| since(a).total_cmp(&since(b)));
+    let next = points
+        .iter()
+        .filter(|p| until(p) > 0.0)
+        .min_by(|a, b| until(a).total_cmp(&until(b)));
+    let (prev, next) = match (prev, next) {
+        (Some(p), Some(n)) => (p, n),
+        (p, n) => return p.or(n).map(|p| p.color),
+    };
     let left = until(next);
+    let gap = since(prev) + left;
+    let fade = next.fade.map_or(gap, |f| f.min(gap));
     Some(if left >= fade {
         prev.color
     } else {
-        lerp(prev.color, next.color, 1.0 - left / fade)
+        lerp(prev.color, next.color, (1.0 - left / fade) as f32)
     })
 }
 
 impl Generator {
-    /// Give palette colours that change through the day their colour at `hour` (7.5 = 07:30).
-    pub fn set_time(&mut self, hour: f64) {
-        let stops = match self {
+    /// The palette's colour stops, for the generators that have a palette.
+    pub fn stops_mut(&mut self) -> &mut [Stop] {
+        match self {
             Generator::Gradient(g) => &mut g.stops,
             Generator::Noise(n) => &mut n.palette,
-            _ => return,
-        };
-        for s in stops {
-            if let Some(c) = color_at_time(&s.times, (hour * 60.0) as f32) {
+            _ => &mut [],
+        }
+    }
+
+    /// Give palette colours that follow a signal their colour now. `value`: a signal's value, if
+    /// it has one.
+    pub fn follow_colors(&mut self, value: impl Fn(&str) -> Option<f64>) {
+        for s in self.stops_mut() {
+            let color = s.follow.as_ref().and_then(|f| {
+                let v = value(&f.signal)?;
+                color_at(&f.points, v, crate::signals::wrap_of(&f.signal))
+            });
+            if let Some(c) = color {
                 s.color = c;
             }
         }
@@ -1150,37 +1179,80 @@ mod tests {
 
     #[test]
     fn stop_colours_through_the_day() {
-        let at = |minute, color, fade| TimeColor {
-            minute,
-            color,
-            fade,
-        };
+        let at = |at, color, fade| ColorPoint { at, color, fade };
+        let day = Some(24.0);
         let (blue, black) = ([0.4, 0.6, 1.0], [0.0; 3]);
         // Light blue at 20:00 (fading in over 30 min), black at 22:00 (fading all the way).
-        let times = [at(1320, black, None), at(1200, blue, Some(30))];
-        let c = |h: f32| color_at_time(&times, h * 60.0).unwrap();
+        let points = [at(22.0, black, None), at(20.0, blue, Some(0.5))];
+        let c = |h: f64| color_at(&points, h, day).unwrap();
         assert_eq!(c(20.0), blue);
         assert!((c(21.0)[2] - 0.5).abs() < 1e-5);
         assert!((c(19.75)[2] - 0.5).abs() < 1e-5);
         for h in [22.0, 23.99, 0.0, 3.0, 12.0, 19.5] {
             assert_eq!(c(h), black, "{h}");
         }
-        assert_eq!(color_at_time(&[], 0.0), None);
-        assert_eq!(color_at_time(&times[1..], 300.0), Some(blue));
+        assert_eq!(color_at(&[], 0.0, day), None);
+        assert_eq!(color_at(&points[1..], 5.0, day), Some(blue));
         // At once, and a fade round midnight that is longer than the gap.
-        let t = [at(1380, blue, Some(0)), at(60, black, Some(600))];
-        assert_eq!(color_at_time(&t, 1379.0), Some(black));
-        assert_eq!(color_at_time(&t, 1380.0), Some(blue));
-        assert!((color_at_time(&t, 0.0).unwrap()[2] - 0.5).abs() < 1e-5);
+        let t = [at(23.0, blue, Some(0.0)), at(1.0, black, Some(10.0))];
+        assert_eq!(color_at(&t, 22.99, day), Some(black));
+        assert_eq!(color_at(&t, 23.0, day), Some(blue));
+        assert!((color_at(&t, 0.0, day).unwrap()[2] - 0.5).abs() < 1e-5);
         // Two rows at the same time while editing: no panic, a finite colour.
-        let same = [at(60, blue, None), at(60, black, None)];
-        assert!(color_at_time(&same, 500.0).unwrap()[0].is_finite());
+        let same = [at(1.0, blue, None), at(1.0, black, None)];
+        assert!(color_at(&same, 8.0, day).unwrap()[0].is_finite());
+        assert!(color_at(&same, 1.0, None).unwrap()[0].is_finite());
     }
 
     #[test]
-    fn stops_without_times_keep_their_file_format() {
+    fn stop_colours_along_a_signal_hold_at_the_ends() {
+        let at = |at, v: f32, fade| ColorPoint {
+            at,
+            color: [v; 3],
+            fade,
+        };
+        // Outdoor temperature: 0 at -5 °C, 1 at 25 °C, a switch to 0.2 at 30 °C.
+        let points = [
+            at(25.0, 1.0, None),
+            at(-5.0, 0.0, None),
+            at(30.0, 0.2, Some(0.0)),
+        ];
+        let c = |v: f64| color_at(&points, v, None).unwrap()[0];
+        assert_eq!(c(-20.0), 0.0);
+        assert!((c(10.0) - 0.5).abs() < 1e-5);
+        assert_eq!(c(25.0), 1.0);
+        assert_eq!(c(29.9), 1.0);
+        assert_eq!(c(30.0), 0.2);
+        assert_eq!(c(99.0), 0.2);
+    }
+
+    #[test]
+    fn a_stop_keeps_its_own_colour_without_a_value() {
+        let mut g = Generator::Noise(Noise {
+            palette: vec![Stop {
+                pos: 0.0,
+                color: [1.0, 0.0, 0.0],
+                follow: Some(ColorFollow {
+                    signal: "sensor.co2".into(),
+                    points: vec![ColorPoint {
+                        at: 400.0,
+                        color: [0.0, 1.0, 0.0],
+                        fade: None,
+                    }],
+                }),
+            }],
+            ..Noise::default()
+        });
+        g.follow_colors(|_| None);
+        assert_eq!(g.stops_mut()[0].color, [1.0, 0.0, 0.0]);
+        g.follow_colors(|n| (n == "sensor.co2").then_some(900.0));
+        assert_eq!(g.stops_mut()[0].color, [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn plain_stops_keep_their_file_format() {
         let s: Stop = serde_json::from_str(r#"{"pos":0.5,"color":[1.0,0.0,0.0]}"#).unwrap();
-        assert!(s.times.is_empty());
+        assert!(s.follow.is_none());
         assert_eq!(
             serde_json::to_string(&s).unwrap(),
             r#"{"pos":0.5,"color":[1.0,0.0,0.0]}"#

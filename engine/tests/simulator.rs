@@ -531,25 +531,32 @@ fn sky_layers_follow_the_simulated_sun_and_north() {
 }
 
 #[test]
-fn palette_colours_change_with_the_simulated_time() {
-    use helioma_engine::generators::{Generator, Noise, Stop, TimeColor};
+fn palette_colours_follow_the_simulated_signals() {
+    use helioma_engine::generators::{ColorFollow, ColorPoint, Generator, Noise, Stop};
     let mut p = project();
-    let stop = |pos| Stop {
+    let stop = |pos, signal: &str, points: &[(f64, [f32; 3], Option<f64>)]| Stop {
         pos,
         color: [1.0, 0.0, 0.0],
-        times: vec![
-            TimeColor {
-                minute: 20 * 60,
-                color: [0.4, 0.6, 1.0],
-                fade: Some(30),
-            },
-            TimeColor {
-                minute: 22 * 60,
-                color: [0.0; 3],
-                fade: None,
-            },
-        ],
+        follow: Some(ColorFollow {
+            signal: signal.into(),
+            points: points
+                .iter()
+                .map(|&(at, color, fade)| ColorPoint { at, color, fade })
+                .collect(),
+        }),
     };
+    let palette = vec![
+        stop(
+            0.0,
+            "time.hour",
+            &[(20.0, [0.4, 0.6, 1.0], Some(0.5)), (22.0, [0.0; 3], None)],
+        ),
+        stop(
+            1.0,
+            "weather.cloud_cover",
+            &[(0.0, [0.0; 3], None), (100.0, [1.0; 3], None)],
+        ),
+    ];
     p.scenes.push(SavedScene {
         id: "clouds".into(),
         name: "Clouds".into(),
@@ -557,10 +564,10 @@ fn palette_colours_change_with_the_simulated_time() {
             strips: vec![],
             layers: vec![Layer {
                 generator: Generator::Noise(Noise {
-                    palette: vec![stop(0.0), stop(1.0)],
+                    palette,
                     ..Noise::default()
                 }),
-                // A signal link on the same layer must not lose the times.
+                // A signal link on the same layer must not lose the colours.
                 follow: vec![Follow {
                     param: "scale".into(),
                     signal: "time.hour".into(),
@@ -576,25 +583,34 @@ fn palette_colours_change_with_the_simulated_time() {
         mode: None,
         ..Default::default()
     };
-    let color = |at: &str| {
+    let color = |at: &str, clouds: Option<f64>, i: usize| {
         let (_, lights) = sim::sim_lights(
             &p,
             &light,
             &Signals::default(),
-            &SimRequest::default(),
+            &SimRequest {
+                signals: clouds
+                    .map(|c| ("weather.cloud_cover".to_string(), c))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
             sim::parse_at(at).unwrap(),
             &helioma_engine::schedule::site_tz(&p).unwrap(),
         );
         match &lights.house.layers[0].generator {
-            Generator::Noise(n) => n.palette[0].color,
+            Generator::Noise(n) => n.palette[i].color,
             _ => unreachable!(),
         }
     };
     let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
-    assert!(close(color("2026-06-21T20:00"), [0.4, 0.6, 1.0]));
-    assert!(close(color("2026-06-21T21:00"), [0.2, 0.3, 0.5]));
-    assert!(close(color("2026-06-21T22:00"), [0.0; 3]));
-    assert!(close(color("2026-06-22T03:00"), [0.0; 3]));
+    assert!(close(color("2026-06-21T20:00", None, 0), [0.4, 0.6, 1.0]));
+    assert!(close(color("2026-06-21T21:00", None, 0), [0.2, 0.3, 0.5]));
+    assert!(close(color("2026-06-21T22:00", None, 0), [0.0; 3]));
+    assert!(close(color("2026-06-22T03:00", None, 0), [0.0; 3]));
+    assert!(close(color("2026-06-21T12:00", Some(50.0), 1), [0.5; 3]));
+    // No weather yet: the stop's own colour.
+    assert!(close(color("2026-06-21T12:00", None, 1), [1.0, 0.0, 0.0]));
 }
 
 #[test]

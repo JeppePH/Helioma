@@ -265,16 +265,22 @@ export type Blend = "normal" | "add" | "multiply" | "screen" | "max";
 export interface Stop {
   pos: number;
   color: Rgb;
-  /** The colour through the day. Absent or empty: `color` all day. */
-  times?: TimeColor[];
+  /** The colour follows a signal. While the signal has no value, `color` shows. */
+  follow?: ColorFollow;
 }
 
-/** The colour a stop has reached at a time of day; it stays until the next time's fade begins. */
-export interface TimeColor {
-  /** Minutes after local midnight. */
-  minute: number;
+/** A colour that follows a signal (the time, the sun, the weather, a sensor). */
+export interface ColorFollow {
+  signal: string;
+  points: ColorPoint[];
+}
+
+/** The colour reached at a value of the signal; it stays until the next point's fade begins. */
+export interface ColorPoint {
+  /** The signal's value, in its own unit (time.hour: 20.5 is 20:30). */
+  at: number;
   color: Rgb;
-  /** Minutes the change to this colour takes, ending at `minute` (0: at once). Absent: all the way from the time before. */
+  /** How far before `at` the change to this colour begins, in the signal's unit (0: at once). Absent: all the way from the point before. */
   fade?: number;
 }
 

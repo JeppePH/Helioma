@@ -1,20 +1,22 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type {
+  ColorFollow,
+  ColorPoint,
   Generator,
   GradientShape,
   NoiseStyle,
   Repeat,
   Rgb,
+  SignalsView,
   Space,
   Stop,
-  TimeColor,
 } from "../types";
 import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
-import { Icon } from "../icons";
 import { hhmm, parseHhmm } from "../library";
-import { addTime, colorAt, colorAtTime, GENERATORS, PALETTES, stopsAtTime, stopsCss } from "./generators";
-import { compass, driftOnPlan, fresh, windFromForPlan } from "../signals";
-import { ParamRow, useLayerLinks } from "./SignalLink";
+import { addPoint, barRange, changeSignal, colorAtValue, newColorFollow, sortPoints, stopsNow } from "./colorFollow";
+import { colorAt, GENERATORS, PALETTES, stopsCss } from "./generators";
+import { compass, driftOnPlan, formatSignal, lightsValue, signalLabel, signalUnit, windFromForPlan, wrapOf } from "../signals";
+import { ParamRow, SignalButton, SignalPicker, useLayerLinks } from "./SignalLink";
 
 type OnChange = (g: Generator, key: string) => void;
 
@@ -854,8 +856,7 @@ function CompassInput({ value, north, onChange }: { value: number; north: number
 
 /**
  * Colour stops on a bar: click the bar to add a stop, drag a marker to move it, click a marker
- * to pick its colour. The clock button lets a colour change through the day. Presets and reverse
- * below.
+ * to pick its colour. The signal button lets a colour follow a signal. Presets and reverse below.
  */
 export function PaletteEditor({
   stops,
@@ -870,12 +871,11 @@ export function PaletteEditor({
   const [sel, setSel] = useState(0);
   const drag = useRef<{ i: number; key: string } | null>(null);
   const cur = stops[Math.min(sel, stops.length - 1)];
-  // The engine's clock (the simulated one while simulating), so the bar shows what the lights do.
-  const hour = fresh(useLayerLinks()?.signals ?? null, "time.hour");
-  const d = new Date();
-  const now = hour === null ? d.getHours() * 60 + d.getMinutes() : hour * 60;
-  const shown = stopsAtTime(stops, now);
-  const timed = !!cur?.times?.length;
+  const links = useLayerLinks();
+  const [picking, setPicking] = useState(false);
+  const [open, setOpen] = useState(true);
+  const shown = stopsNow(stops, links?.signals ?? null);
+  const follow = cur?.follow;
   const posAt = (clientX: number) => {
     const r = bar.current!.getBoundingClientRect();
     return (
@@ -909,7 +909,7 @@ export function PaletteEditor({
         {shown.map((s, i) => (
           <div
             key={i}
-            className={`palette-stop ${i === sel ? "sel" : ""} ${s.times?.length ? "timed" : ""}`}
+            className={`palette-stop ${i === sel ? "sel" : ""} ${s.follow ? "linked" : ""}`}
             style={{ left: `${s.pos * 100}%`, background: rgbCss(s.color) }}
             onPointerDown={(e) => {
               e.stopPropagation();
@@ -928,13 +928,13 @@ export function PaletteEditor({
       {cur && (
         <div
           className="row small"
-          style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}
+          style={{ gap: 6, marginTop: 6, flexWrap: "wrap", position: "relative" }}
         >
-          {timed ? (
+          {follow ? (
             <span
-              className="time-now"
+              className="color-now"
               style={{ background: rgbCss(shown[stops.indexOf(cur)].color) }}
-              title="The colour now. Set its colours through the day below."
+              title={`Follows ${signalLabel(follow.signal)}: this is the colour now`}
             />
           ) : (
             <ColorInput
@@ -942,25 +942,30 @@ export function PaletteEditor({
               onChange={(c) => setStop(sel, { color: c }, `c${sel}`)}
             />
           )}
-          <button
-            type="button"
-            className={`sig-btn${timed ? " on" : ""}`}
-            aria-pressed={timed}
-            title={timed ? "Stop changing by time: one colour all day" : "Let this colour change by time of day"}
-            onClick={() =>
-              setStop(
-                sel,
-                {
-                  times: timed
-                    ? undefined
-                    : [{ minute: (Math.ceil(now / 60) * 60) % 1440, color: cur.color, fade: 30 }],
-                },
-                "times",
-              )
-            }
-          >
-            <Icon name="modes" size={15} />
-          </button>
+          {links && (
+            <SignalButton
+              linked={!!follow}
+              open={!!follow && open}
+              title={
+                follow
+                  ? `Follows ${signalLabel(follow.signal)}. Click to ${open ? "close" : "open"} its colours.`
+                  : "Let this colour follow a signal: the time, the sun, the weather or a sensor"
+              }
+              onClick={() => (follow ? setOpen(!open) : setPicking(!picking))}
+            />
+          )}
+          {links && picking && !follow && (
+            <SignalPicker
+              names={links.names}
+              signals={links.signals}
+              onClose={() => setPicking(false)}
+              onPick={(n) => {
+                setStop(sel, { follow: newColorFollow(n, cur.color, links.signals) }, "follow");
+                setOpen(true);
+                setPicking(false);
+              }}
+            />
+          )}
           <span className="muted">at</span>
           <NumberInput
             value={Math.round(cur.pos * 100)}
@@ -1013,93 +1018,157 @@ export function PaletteEditor({
           </select>
         </div>
       )}
-      {cur?.times && timed && (
-        <TimesEditor
-          times={cur.times}
-          now={now}
-          onChange={(times, key) => setStop(sel, { times }, `t${sel}-${key}`)}
+      {links && follow && open && (
+        <ColorFollowPanel
+          follow={follow}
+          own={cur.color}
+          signals={links.signals}
+          names={links.names}
+          onChange={(f, key) => setStop(sel, { follow: f }, `f${sel}-${key}`)}
+          onOwn={(c) => setStop(sel, { color: c }, `c${sel}`)}
         />
       )}
     </div>
   );
 }
 
-/** A colour's times of day: the whole day on a bar, then one row per time. */
-function TimesEditor({
-  times,
-  now,
+const TIME_FADES: [number, string][] = [
+  [2, "Fade 2 h"],
+  [1, "Fade 1 h"],
+  [0.5, "Fade 30 min"],
+  [0.25, "Fade 15 min"],
+];
+
+/** A colour that follows a signal: its colours along the signal on a bar, then one row per point. */
+function ColorFollowPanel({
+  follow,
+  own,
+  signals,
+  names,
   onChange,
+  onOwn,
 }: {
-  times: TimeColor[];
-  now: number;
-  onChange: (t: TimeColor[], key: string) => void;
+  follow: ColorFollow;
+  /** The stop's own colour, shown while the signal has no value. */
+  own: Rgb;
+  signals: SignalsView | null;
+  names: string[];
+  onChange: (f: ColorFollow | undefined, key: string) => void;
+  onOwn: (c: Rgb) => void;
 }) {
-  const sorted = [...times].sort((a, b) => a.minute - b.minute);
-  const set = (i: number, c: Partial<TimeColor>, key: string) =>
-    onChange(
-      times.map((t, j) => (j === i ? { ...t, ...c } : t)),
+  const [picking, setPicking] = useState(false);
+  const { signal, points } = follow;
+  const clock = signal === "time.hour";
+  const wrap = wrapOf(signal);
+  const unit = signalUnit(signals, signal);
+  const now = lightsValue(signals, signal);
+  const show = (v: number) => (clock ? hhmm(Math.round(v * 60) % 1440) : formatSignal(signal, v, unit));
+  const setPoints = (p: ColorPoint[], key: string) => onChange({ ...follow, points: p }, key);
+  const set = (i: number, c: Partial<ColorPoint>, key: string) =>
+    setPoints(
+      points.map((p, j) => (j === i ? { ...p, ...c } : p)),
       `${key}${i}`,
     );
-  const day = Array.from({ length: 97 }, (_, i) => rgbCss(colorAtTime(times, i * 15) ?? [0, 0, 0]));
+  const sorted = sortPoints(points);
+  const [lo, hi] = barRange(follow);
+  const at = (k: number) => lo + (hi - lo) * k;
+  const bar = Array.from({ length: 97 }, (_, i) => rgbCss(colorAtValue(points, at(i / 96), wrap) ?? own));
   return (
-    <div className="times small">
-      <div
-        className="times-bar"
-        style={{ background: `linear-gradient(90deg, ${day.join(", ")})` }}
-        title="This colour through the day, midnight to midnight. The line is now."
-      >
-        <span className="now" style={{ left: `${(now / 1440) * 100}%` }} />
+    <div className="color-follow small">
+      <div className="row" style={{ gap: 6, position: "relative", marginBottom: 8 }}>
+        <button type="button" className="sig-chip" onClick={() => setPicking(!picking)} title="Replace the signal">
+          <span className={`sig-dot${now === null ? " grey" : ""}`} />
+          {signalLabel(signal)} <span className="muted">▾</span>
+        </button>
+        <span className="grow" />
+        <span className="muted">{now === null ? "No value yet" : `Now ${show(now)}`}</span>
+        {picking && (
+          <SignalPicker
+            names={names}
+            signals={signals}
+            current={signal}
+            onClose={() => setPicking(false)}
+            onPick={(n) => {
+              onChange(changeSignal(follow, n, signals), "signal");
+              setPicking(false);
+            }}
+          />
+        )}
       </div>
-      <div className="times-scale muted">
-        {["00", "06", "12", "18", "24"].map((h) => (
-          <span key={h}>{h}</span>
-        ))}
+      <div className="cf-bar" style={{ background: `linear-gradient(90deg, ${bar.join(", ")})` }} title="This colour along the signal. The line is now.">
+        {now !== null && <span className="now" style={{ left: `${Math.min(100, Math.max(0, ((now - lo) / (hi - lo)) * 100))}%` }} />}
       </div>
-      {times.map((t, i) => {
-        const at = sorted.indexOf(t);
-        const before = sorted[(at + sorted.length - 1) % sorted.length];
+      <div className="cf-scale muted">
+        {clock ? ["00", "06", "12", "18", "24"].map((h) => <span key={h}>{h}</span>) : [0, 0.5, 1].map((k) => <span key={k}>{show(+at(k).toPrecision(3))}</span>)}
+      </div>
+      {points.map((p, i) => {
+        const k = sorted.indexOf(p);
+        // The first point has one before it only when the signal goes round.
+        const before = k > 0 ? sorted[k - 1] : wrap && points.length > 1 ? sorted[sorted.length - 1] : null;
+        // Put the rows in order once the value is typed, not while typing it.
+        const sort = () => points.some((x, j) => x !== sorted[j]) && setPoints(sorted, "sort");
         return (
-          <div key={i} className="times-row">
-            <input
-              type="time"
-              value={hhmm(t.minute)}
-              onChange={(e) => {
-                const m = parseHhmm(e.target.value);
-                if (m !== null) set(i, { minute: m }, "m");
-              }}
-              // Put the rows in order once the time is typed, not while typing it.
-              onBlur={() => times.some((x, j) => x !== sorted[j]) && onChange(sorted, "sort")}
-              style={{ width: 116 }}
-            />
-            <ColorInput value={t.color} onChange={(c) => set(i, { color: c }, "c")} />
+          <div key={i} className="cf-row">
+            {clock ? (
+              <input
+                type="time"
+                value={show(p.at)}
+                onChange={(e) => {
+                  const m = parseHhmm(e.target.value);
+                  if (m !== null) set(i, { at: m / 60 }, "at");
+                }}
+                onBlur={sort}
+                style={{ width: 116 }}
+              />
+            ) : (
+              <span className="row" style={{ gap: 4 }} onBlur={sort}>
+                <NumberInput value={p.at} width={76} min={wrap ? 0 : undefined} max={wrap ?? undefined} onChange={(v) => set(i, { at: v }, "at")} />
+                <span className="muted">{unit}</span>
+              </span>
+            )}
+            <ColorInput value={p.color} onChange={(c) => set(i, { color: c }, "c")} />
             <span className="grow" />
-            {times.length > 1 && (
-              <button type="button" className="ghost small" title="Remove this time" onClick={() => onChange(times.filter((_, j) => j !== i), "rm")}>
+            {points.length > 1 && (
+              <button type="button" className="ghost small" title="Remove this colour" onClick={() => setPoints(points.filter((_, j) => j !== i), "rm")}>
                 ✕
               </button>
             )}
-            {times.length > 1 && (
+            {before && (
               <select
-                className="times-fade"
-                title="How it changes to this colour, which it reaches at the time on the left"
-                value={t.fade === undefined ? "" : String(t.fade)}
+                className="cf-fade"
+                title="How it changes to this colour, which it reaches at the value above"
+                value={p.fade === undefined ? "" : String(p.fade)}
                 onChange={(e) => set(i, { fade: e.target.value === "" ? undefined : Number(e.target.value) }, "f")}
               >
-                <option value="">Fade from {hhmm(before.minute)}</option>
-                {![undefined, 0, 15, 30, 60, 120].includes(t.fade) && <option value={String(t.fade)}>Fade {t.fade} min</option>}
-                <option value="120">Fade 2 h</option>
-                <option value="60">Fade 1 h</option>
-                <option value="30">Fade 30 min</option>
-                <option value="15">Fade 15 min</option>
+                <option value="">Fade from {show(before.at)}</option>
+                {clock &&
+                  TIME_FADES.map(([h, label]) => (
+                    <option key={h} value={String(h)}>
+                      {label}
+                    </option>
+                  ))}
+                {!!p.fade && !(clock && TIME_FADES.some(([h]) => h === p.fade)) && <option value={String(p.fade)}>Fade over {+p.fade.toFixed(2)} {unit}</option>}
                 <option value="0">At once</option>
               </select>
             )}
           </div>
         );
       })}
-      <button type="button" className="small" style={{ marginTop: 6 }} onClick={() => onChange(addTime(times), "add")}>
-        + Time
-      </button>
+      {!clock && (
+        <div className="row" style={{ gap: 6, marginTop: 8 }} title="The colour while the signal has no value, or none for 3 hours">
+          <span className="muted">No value</span>
+          <ColorInput value={own} onChange={onOwn} />
+        </div>
+      )}
+      <div className="row" style={{ marginTop: 8 }}>
+        <button type="button" className="small" onClick={() => setPoints(addPoint(follow), "add")}>
+          + Colour
+        </button>
+        <span className="grow" />
+        <button type="button" className="small danger" title="Stop following: one colour again" onClick={() => onChange(undefined, "unlink")}>
+          Unlink
+        </button>
+      </div>
     </div>
   );
 }
