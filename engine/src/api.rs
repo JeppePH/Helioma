@@ -804,7 +804,7 @@ async fn simulate_glance(State(s): S, Json(req): Json<crate::sim::GlanceRequest>
         );
     };
     let project = s.project.borrow().clone();
-    let light = s.light.borrow().clone();
+    let light = crate::sim::light_now(&s, &project);
     let real = s.signals.borrow().clone();
     let g = tokio::task::spawn_blocking(move || match crate::schedule::site_tz(&project) {
         Some(tz) => crate::sim::glance(&project, &light, &real, &req, date, &tz),

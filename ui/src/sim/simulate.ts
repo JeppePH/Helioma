@@ -1,6 +1,6 @@
 // Day simulator: pure helpers for the Simulate bar (presets, times, the Why panel).
 import { compass, formatSignal, mapBinding, signalLabel } from "../signals";
-import type { Project, Scene, SimRequest, SimView, SunEvent } from "../types";
+import type { Project, Scene, SignalsView, SimRequest, SimView, SunEvent } from "../types";
 
 /** What the bar holds. Lives in the UI only; the engine keeps its own copy for 10 minutes. */
 export interface SimSettings {
@@ -202,6 +202,15 @@ export function skyGradient(sun: Record<SunEvent, string | null> | null | undefi
 }
 
 /** One line of the Why panel. */
+/**
+ * The signals the lights follow right now: the simulated ones while a simulation runs, so a linked
+ * setting shows the value the strips use. The simulator does not ease values, so neither does this.
+ */
+export function shownSignals(real: SignalsView | null, view: SimView | null): SignalsView | null {
+  if (!real || !view) return real;
+  return { ...real, signals: view.signals, smooth: undefined, now: view.unix };
+}
+
 export interface WhyLine {
   label: string;
   detail: string;

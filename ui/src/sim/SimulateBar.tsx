@@ -3,7 +3,7 @@ import { api } from "../api";
 import { swatch } from "../create/GeneratorEditor";
 import { Icon } from "../icons";
 import { formatSignal, signalLabel } from "../signals";
-import type { LightState, Project, SignalsView, SimGlance, SunEvent } from "../types";
+import type { LightState, Project, SavedScene, SignalsView, SimGlance, SunEvent } from "../types";
 import { Slider } from "../ui";
 import { frameLabel, hm, minuteOf, skyGradient, SPEEDS, WEATHER_PRESETS, WEATHER_SLIDERS, whyLinks } from "./simulate";
 import type { Simulation } from "./useSimulation";
@@ -15,6 +15,8 @@ interface Props {
   signals: SignalsView | null;
   /** Scenes tab: the scene on the lights through the day, no mode picker. */
   noMode?: boolean;
+  /** Scenes tab: the scene open for editing, which is the one simulated and explained. */
+  openScene?: SavedScene | null;
   children: ReactNode;
 }
 
@@ -31,7 +33,7 @@ const SUN_MARKS: [SunEvent, string][] = [
  * frame round the map and the Simulate bar under it. The lights show the simulation too (what you
  * see is what they send); closing the bar, or 10 minutes without the window asking, goes back to now.
  */
-export function SimStage({ sim, project, light, signals, noMode, children }: Props) {
+export function SimStage({ sim, project, light, signals, noMode, openScene, children }: Props) {
   return (
     <div className={`sim-stage ${sim.running ? "on" : ""}`}>
       <div className="sim-canvas">
@@ -43,12 +45,12 @@ export function SimStage({ sim, project, light, signals, noMode, children }: Pro
           </button>
         )}
       </div>
-      {sim.open && sim.settings && <SimulateBar sim={sim} project={project} light={light} signals={signals} noMode={noMode} />}
+      {sim.open && sim.settings && <SimulateBar sim={sim} project={project} light={light} signals={signals} noMode={noMode} openScene={openScene} />}
     </div>
   );
 }
 
-function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "children">) {
+function SimulateBar({ sim, project, light, signals, noMode, openScene }: Omit<Props, "children">) {
   const s = sim.settings!;
   const [more, setMore] = useState(false);
   const [why, setWhy] = useState(true);
@@ -65,7 +67,7 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
     });
   const v = sim.view;
   const valueOf = (name: string, fallback: number) => s.signals[name] ?? v?.signals[name]?.value ?? signals?.signals[name]?.value ?? fallback;
-  const shownScene = v?.scene ? sceneOf(v.scene) : null;
+  const shownScene = openScene ?? (v?.scene ? sceneOf(v.scene) : null);
   const links = v ? whyLinks(project, shownScene ?? (v.scene === null ? light.scene : null), v) : [];
   const slot = v && v.mode && v.slot !== null ? modes.find((m) => m.id === v.mode)?.slots[v.slot] : undefined;
 
@@ -120,7 +122,7 @@ function SimulateBar({ sim, project, light, signals, noMode }: Omit<Props, "chil
         </div>
 
         <Scrubber sim={sim} project={project} showBands={!noMode} />
-        <DayAtAGlance sim={sim} noMode={!!noMode} />
+        <DayAtAGlance sim={sim} noMode={!!noMode} sceneId={openScene?.id} />
 
         <div className="row sim-weather">
           <span className="small muted">Weather</span>
@@ -299,11 +301,11 @@ function Scrubber({ sim, project, showBands }: { sim: Simulation; project: Proje
  * The whole day of the house in one picture: one row per zone, its colour every 5 minutes, as
  * the engine works it out for this date, mode and weather. Click a moment to go there.
  */
-function DayAtAGlance({ sim, noMode }: { sim: Simulation; noMode: boolean }) {
+function DayAtAGlance({ sim, noMode, sceneId }: { sim: Simulation; noMode: boolean; sceneId?: string }) {
   const s = sim.settings!;
   const [glance, setGlance] = useState<SimGlance | null>(null);
   const [busy, setBusy] = useState(false);
-  const key = JSON.stringify({ date: s.date, mode: noMode ? null : s.mode, signals: s.signals });
+  const key = JSON.stringify({ date: s.date, mode: noMode ? null : s.mode, signals: s.signals, sceneId });
   useEffect(() => {
     let stop = false;
     const t = window.setTimeout(() => {

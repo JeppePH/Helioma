@@ -301,6 +301,71 @@ async fn pretended_weather_and_another_time_leave_the_lights_alone() {
     assert!(sim::view_now(&shared).is_none());
 }
 
+/// The scene open in Scenes is the one simulated, whatever Live chose, and its links follow the
+/// pretended weather.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_scene_open_in_scenes_is_simulated() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = load(dir.path());
+    let mut p = (**shared.project.borrow()).clone();
+    let mut noise = p.scene("cloudy").unwrap().clone();
+    noise.id = "noise".into();
+    noise.scene = serde_json::from_value(serde_json::json!({"layers": [{
+        "id": "n", "name": "Noise", "enabled": true, "blend": "normal", "opacity": 1.0,
+        "generator": {"kind": "kelvin", "kelvin": 2700.0},
+        "follow": [{"param": "opacity", "signal": "weather.cloud_cover",
+            "in_min": 0.0, "in_max": 100.0, "out_min": 0.0, "out_max": 1.0}]
+    }]}))
+    .unwrap();
+    p.scenes.push(noise);
+    p.spaces.push(
+        serde_json::from_value(serde_json::json!({"id": "garage", "name": "Garage",
+            "color": "#fff", "x": 0.0, "y": 0.0, "w": 10.0, "h": 10.0}))
+        .unwrap(),
+    );
+    shared.project.send_replace(p.into());
+    let open = |space: Option<&str>| {
+        shared
+            .set_editor(Some(helioma_engine::editor::PreviewRequest {
+                space: space.map(String::from),
+                scene_id: Some("noise".into()),
+                ..Default::default()
+            }))
+            .unwrap();
+    };
+    let sim_at = |clouds: f64| {
+        sim::set(
+            &shared,
+            SimRequest {
+                at: "2026-12-21T16:33".into(),
+                mode: Some(None),
+                signals: BTreeMap::from([("weather.cloud_cover".into(), clouds)]),
+            },
+        )
+        .unwrap()
+    };
+    open(None);
+    for clouds in [29.0, 80.0] {
+        let view = sim_at(clouds);
+        assert_eq!(view.scene.as_deref(), Some("noise"));
+        let lights = sim::on_lights(&shared).unwrap();
+        assert!((lights.house.layers[0].opacity - clouds as f32 / 100.0).abs() < 1e-4);
+    }
+    // In a space that runs a mode of its own, the open scene still wins there.
+    let mut light = shared.light.borrow().clone();
+    let mut garage = light.space("garage");
+    garage.mode = Some("home".into());
+    light.spaces.insert("garage".into(), garage);
+    shared.light.send_replace(light);
+    open(Some("garage"));
+    let view = sim_at(29.0);
+    assert_ne!(view.scene.as_deref(), Some("noise"));
+    assert_eq!(view.spaces["garage"].scene.as_deref(), Some("noise"));
+    // Page left: Live's choice again.
+    shared.set_editor(None).unwrap();
+    assert_eq!(sim_at(29.0).spaces["garage"].mode.as_deref(), Some("home"));
+}
+
 #[test]
 fn timeline_has_sun_times_and_slot_bands() {
     let tz: chrono_tz::Tz = "Europe/Copenhagen".parse().unwrap();

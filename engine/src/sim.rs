@@ -499,6 +499,12 @@ pub fn glance<Tz: TimeZone>(
     }
 }
 
+/// The lights to simulate: Live's choice, with the scene open in Scenes in its place.
+pub fn light_now(shared: &Shared, project: &Project) -> LightState {
+    let editor = shared.editor.borrow().clone();
+    crate::editor::for_simulation(&shared.light.borrow(), editor.as_ref(), project)
+}
+
 /// Evaluate the running simulation (if any) in the project's time zone.
 pub fn view_now(shared: &Shared) -> Option<(SimView, SimLights)> {
     let (req, at, until) = {
@@ -507,7 +513,7 @@ pub fn view_now(shared: &Shared) -> Option<(SimView, SimLights)> {
         (s.request.clone(), s.at, s.until)
     };
     let project = shared.project.borrow().clone();
-    let light = shared.light.borrow().clone();
+    let light = light_now(shared, &project);
     let real = shared.signals.borrow().clone();
     let (mut view, lights) = match crate::schedule::site_tz(&project) {
         Some(tz) => sim_lights(&project, &light, &real, &req, at, &tz),
