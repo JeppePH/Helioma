@@ -79,7 +79,7 @@ pub fn lights_now(
 }
 
 /// Let the patterns in `next` run on from `prev`, as the frame loop does after an edit.
-fn carry(next: &mut Arc<Scene>, prev: Option<&Arc<Scene>>, t: f32) {
+fn carry(next: &mut Arc<Scene>, prev: Option<&Arc<Scene>>, t: f64) {
     let mut scene = (**next).clone();
     if let Some(p) = prev {
         keep_motion(&mut scene, p);
@@ -94,7 +94,7 @@ fn carry(next: &mut Arc<Scene>, prev: Option<&Arc<Scene>>, t: f32) {
 
 impl Canvas {
     /// Bring the lights up to date for `of`.
-    fn update(&mut self, shared: &Shared, project: &Project, of: &DraftOf, t: f32) -> SimLights {
+    fn update(&mut self, shared: &Shared, project: &Project, of: &DraftOf, t: f64) -> SimLights {
         // While the day simulator runs for this scene, its moment is the one to draw.
         let mut next = crate::sim::draft_lights(shared, of).unwrap_or_else(|| {
             let light = with_preview(&shared.light.borrow(), Some(&of.as_preview()), project);
@@ -121,7 +121,7 @@ impl Canvas {
     /// The colour of every pixel with `of` on the strips (see [`Preview::encode`]).
     pub fn pixels(&mut self, shared: &Shared, of: &DraftOf) -> Vec<u8> {
         let project = shared.project.borrow().clone();
-        let t = shared.started.elapsed().as_secs_f32();
+        let t = shared.started.elapsed().as_secs_f64();
         let lights = self.update(shared, &project, of, t);
         if !matches!(&self.frame, Some((p, _)) if Arc::ptr_eq(p, &project)) {
             self.frame = Some((project.clone(), OutputFrame::new(&project)));
@@ -142,7 +142,7 @@ impl Canvas {
     /// The scenes to draw under the LEDs: the house's, and the spaces' with one of their own.
     pub fn scenes(&mut self, shared: &Shared, of: &DraftOf) -> SimLights {
         let project = shared.project.borrow().clone();
-        let t = shared.started.elapsed().as_secs_f32();
+        let t = shared.started.elapsed().as_secs_f64();
         self.update(shared, &project, of, t)
     }
 }
