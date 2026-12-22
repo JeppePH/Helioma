@@ -7,7 +7,6 @@ import type { PlanUnderlay } from "./Plan";
 import {
   areaCorners,
   bounds,
-  dragCorner,
   inArea,
   movePoint,
   rotateFixture,
@@ -17,7 +16,8 @@ import {
   stripLength as fixtureLength,
 } from "../transform";
 import type { Area, DraftOf, Fixture, Layer, Project, ProjectSpace, Shape } from "../types";
-import { spaceBounds } from "../spaces";
+import { inBox, spaceBounds } from "../spaces";
+import { areaBox, boxAround, snapCorner, snapEnds, snapMove, snapPoint, type Box, type Guide, type SnapTarget } from "./snap";
 
 export type Tool = "select" | "strip" | "matrix" | "ring" | "measure" | "space";
 
@@ -26,7 +26,7 @@ export interface SpaceBoxes {
   list: ProjectSpace[];
   /** The picked space; the others are drawn faint. Null: all spaces. */
   current: string | null;
-  /** A click on a space's name tab (or a double-click inside its box) picks it. */
+  /** A click (without a drag) on a space's name tab (or a double-click inside its box) picks it. */
   onPick?: (id: string) => void;
   /** Dragging a space's name tab moves the space and its strips. */
   onMove?: (id: string, dx: number, dy: number, mergeKey: string) => void;
@@ -114,18 +114,20 @@ export interface LayerEdit {
   selected: string | null;
   onSelect: (id: string | null) => void;
   onArea: (id: string, area: Area, mergeKey: string) => void;
+  /** The box of the space the areas are in: dragged areas snap to its edges and centre. */
+  frame: [number, number, number, number];
 }
 
 type Drag =
   | { kind: "pan"; last: Pt; moved: boolean; click?: boolean }
-  | { kind: "move"; ids: string[]; last: Pt; key: string }
+  | { kind: "move"; ids: string[]; start: Pt; box: Box; ends: Pt[]; done: Pt; key: string }
   | { kind: "marquee"; start: Pt; cur: Pt; additive: boolean }
   | { kind: "scale" | "rotate"; orig: Fixture; c: Pt; start: Pt; key: string }
   | { kind: "point"; orig: Fixture; i: number; key: string }
   | { kind: "area-move"; id: string; orig: Area; start: Pt; key: string }
   | { kind: "area-corner"; id: string; orig: Area; i: number; key: string }
   | { kind: "area-rotate"; id: string; orig: Area; start: Pt; key: string }
-  | { kind: "space-move"; id: string; last: Pt; key: string };
+  | { kind: "space-move"; orig: ProjectSpace; start: Pt; done: Pt; key: string };
 
 type Handle = { kind: "rotate" } | { kind: "corner"; i: number } | { kind: "point"; i: number };
 
@@ -133,6 +135,10 @@ const GRID_SNAP = 5; // cm
 /** The view shared by every map canvas: zoom and the stage point (cm) at the middle. */
 let sharedView: { scale: number; cx: number; cy: number } | null = null;
 const SNAP_PX = 12;
+/** Lining up with edges and centres pulls a little less than strip ends, as there are many more of them. */
+const ALIGN_PX = 8;
+/** Strips only line up with strips this near (screen px). */
+const REACH_PX = 150;
 
 /** The stage: live colours, selection, drag, zoom and pan, and draw tools. */
 export function MapCanvas({
@@ -175,6 +181,8 @@ export function MapCanvas({
   const space = useRef(false);
   const drag = useRef<Drag | null>(null);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
+  // Where the dragged thing lines up with something, drawn as lines.
+  const [guides, setGuides] = useState<Guide[]>([]);
   const fitted = useRef(false);
   // Where each space's name tab was drawn (screen px: x, y, w, h), for clicks.
   const spaceTabs = useRef<{ id: string; r: [number, number, number, number] }[]>([]);
@@ -296,6 +304,25 @@ export function MapCanvas({
     const r = canvas.current!.getBoundingClientRect();
     return toCm(e.clientX - r.left, e.clientY - r.top);
   };
+
+  const alignTol = ALIGN_PX / view.scale;
+  /** The spaces as snap targets; without spaces, the whole canvas is one. */
+  const spaceTargets = (keep: (s: ProjectSpace) => boolean): SnapTarget[] => {
+    const list = project.spaces ?? [];
+    if (list.length === 0) return [{ box: [0, 0, project.stage.width, project.stage.height], centre: true }];
+    return list.filter(keep).map((s) => ({ box: spaceBounds(s), centre: true }));
+  };
+  /** A corner of a space being drawn: lines up with the other spaces, else snaps like the other tools. */
+  const spaceCorner = (p: Pt) => {
+    const s = snapPoint(p, (project.spaces ?? []).map((x) => ({ box: spaceBounds(x) })), alignTol);
+    const g = snap(p);
+    const q: Pt = [s.pulled[0] ? s.p[0] : g[0], s.pulled[1] ? s.p[1] : g[1]];
+    return { p: q, guides: s.guides };
+  };
+  const stripEnds = (keep: (id: string) => boolean): Pt[] =>
+    positions
+      .filter(({ f }) => (f.shape?.kind ?? "polyline") === "polyline" && f.points.length > 0 && keep(f.id))
+      .flatMap(({ f }) => [f.points[0], f.points[f.points.length - 1]]);
 
   /** Snap to ends of other strips, else to the grid; with Shift, keep 0/45/90 degrees from `from`. */
   const snap = (p: Pt, from?: Pt, exclude?: string): Pt => {
@@ -422,6 +449,8 @@ export function MapCanvas({
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "Shift") setShift(true);
+      // Alt during a drag turns snapping off; it must not open the window menu on Windows.
+      if (e.key === "Alt" && drag.current) e.preventDefault();
       if (e.key === " " && !(e.target instanceof HTMLInputElement)) {
         space.current = true;
         if (e.target === document.body) e.preventDefault();
@@ -740,6 +769,17 @@ export function MapCanvas({
       ctx.setLineDash([]);
       label(ctx, `${selSet.size} selected`, a[0] - 10, a[1] - 16, "#cfe2ff");
     }
+    // Lines where the dragged box lines up with the space or another box.
+    const drawnGuides = tool === "space" && cursor ? spaceCorner(cursor).guides : guides;
+    if (drawnGuides.length > 0) {
+      ctx.strokeStyle = "#ff5fa2";
+      ctx.lineWidth = 1;
+      for (const g of drawnGuides) {
+        const [a, z] = g.axis === 0 ? [toPx([g.at, g.from]), toPx([g.at, g.to])] : [toPx([g.from, g.at]), toPx([g.to, g.at])];
+        const crisp = (q: Pt): Pt => [Math.round(q[0]) + 0.5, Math.round(q[1]) + 0.5];
+        line(ctx, crisp(a), crisp(z));
+      }
+    }
     const dm = drag.current;
     if (dm?.kind === "marquee") {
       const [a, z] = [toPx(dm.start), toPx(dm.cur)];
@@ -792,7 +832,7 @@ export function MapCanvas({
     }
     // A new space: the box from the first click to the cursor, with its size.
     if (tool === "space" && draft.length === 1 && cursor) {
-      const b = snap(cursor);
+      const b = spaceCorner(cursor).p;
       const [p, q] = [toPx(draft[0]), toPx(b)];
       ctx.strokeStyle = "#f5b041";
       ctx.lineWidth = 1.5;
@@ -811,7 +851,7 @@ export function MapCanvas({
     }
     // Snap target / ghost.
     if (cursor && tool !== "select") {
-      const s = tool === "strip" && draft.length > 0 ? snap(cursor, draft[0]) : snap(cursor);
+      const s = tool === "space" ? spaceCorner(cursor).p : tool === "strip" && draft.length > 0 ? snap(cursor, draft[0]) : snap(cursor);
       const [x, y] = toPx(s);
       ctx.strokeStyle = "#f5b041";
       ctx.lineWidth = 1.5;
@@ -871,9 +911,9 @@ export function MapCanvas({
       return;
     }
     if (tool === "space") {
-      if (draft.length === 0) setDraft([snap(p)]);
+      if (draft.length === 0) setDraft([spaceCorner(p).p]);
       else {
-        const b = snap(p);
+        const b = spaceCorner(p).p;
         if (Math.abs(b[0] - draft[0][0]) >= 10 && Math.abs(b[1] - draft[0][1]) >= 10) spaces?.onDraw?.(draft[0], b);
         setDraft([]);
       }
@@ -893,8 +933,10 @@ export function MapCanvas({
     if (!layerEdit && spaces) {
       const tab = [...spaceTabs.current].reverse().find(({ r }) => sx >= r[0] && sx <= r[0] + r[2] && sy >= r[1] && sy <= r[1] + r[3]);
       if (tab) {
-        spaces.onPick?.(tab.id);
-        if (spaces.onMove) drag.current = { kind: "space-move", id: tab.id, last: snap(p), key: key() };
+        const orig = spaces.list.find((x) => x.id === tab.id);
+        // Picking fits the view to the space, so a click picks on release: the map must not jump under a drag.
+        if (!spaces.onMove || !orig) spaces.onPick?.(tab.id);
+        else drag.current = { kind: "space-move", orig, start: p, done: [0, 0], key: key() };
         return;
       }
     }
@@ -984,15 +1026,25 @@ export function MapCanvas({
     if (id) {
       const ids = selSet.has(id) ? [...selSet] : [id];
       if (!selSet.has(id)) onSelect?.(ids);
-      drag.current = { kind: "move", ids, last: snap(p), key: key() };
+      const moving = new Set(ids);
+      const box = boxAround(allPositions.filter(({ f }) => moving.has(f.id)).flatMap(({ px }) => px));
+      if (box) drag.current = { kind: "move", ids, start: p, box, ends: stripEnds((x) => moving.has(x)), done: [0, 0], key: key() };
     } else drag.current = { kind: "marquee", start: p, cur: p, additive };
   };
+
+  /** What a layer's box lines up with: its space, and the other layers' boxes. */
+  const areaTargets = (id: string): SnapTarget[] =>
+    layerEdit
+      ? [{ box: layerEdit.frame, centre: true }, ...layerEdit.layers.flatMap((l) => (l.area && l.id !== id ? [{ box: areaBox(l.area) }] : []))]
+      : [];
 
   const onMoveMouse = (e: React.MouseEvent) => {
     const p = mouseCm(e);
     setCursor(p);
     const d = drag.current;
     if (!d || e.buttons === 0) return;
+    // Ctrl while dragging moves freely. Alt works too once the drag is on (before it, Alt-drag pans).
+    const free = e.ctrlKey || e.metaKey || e.altKey;
     switch (d.kind) {
       case "pan": {
         const [dx, dy] = [e.clientX - d.last[0], e.clientY - d.last[1]];
@@ -1003,11 +1055,25 @@ export function MapCanvas({
       }
       case "move": {
         if (!onMove) return;
-        const s = snap(p);
-        const [dx, dy] = [s[0] - d.last[0], s[1] - d.last[1]];
+        const raw: Pt = [p[0] - d.start[0], p[1] - d.start[1]];
+        const moving = new Set(d.ids);
+        const reach = REACH_PX / view.scale;
+        const targets: SnapTarget[] = [];
+        if (!free) {
+          targets.push(...spaceTargets((x) => inBox(x, p)));
+          for (const { f, px } of positions) {
+            const box = moving.has(f.id) ? null : boxAround(px);
+            if (box) targets.push({ box, reach });
+          }
+        }
+        // A strip's end on another strip's end wins, so strips join up exactly.
+        const join = free ? null : snapEnds(d.ends, raw, stripEnds((x) => !moving.has(x)), SNAP_PX / view.scale);
+        const s = join ? { d: join, guides: [] } : snapMove(d.box, raw, targets, alignTol, free ? 1 : GRID_SNAP);
+        setGuides(s.guides);
+        const [dx, dy] = [s.d[0] - d.done[0], s.d[1] - d.done[1]];
         if (dx !== 0 || dy !== 0) {
           onMove(d.ids, dx, dy, d.key);
-          d.last = s;
+          d.done = s.d;
         }
         return;
       }
@@ -1033,7 +1099,7 @@ export function MapCanvas({
         return;
       }
       case "point": {
-        const q = snap(p, undefined, d.orig.id);
+        const q: Pt = free ? [Math.round(p[0]), Math.round(p[1])] : snap(p, undefined, d.orig.id);
         const f = movePoint(d.orig, d.i, q);
         const len = fixtureLength(f);
         setDragLabel(`${(len / 100).toFixed(2)} m · ${f.pixel_count} px`);
@@ -1041,23 +1107,26 @@ export function MapCanvas({
         return;
       }
       case "space-move": {
-        const s = snap(p);
-        const [dx, dy] = [s[0] - d.last[0], s[1] - d.last[1]];
+        const targets = free ? [] : (spaces?.list ?? []).filter((x) => x.id !== d.orig.id).map((x) => ({ box: spaceBounds(x) }));
+        const s = snapMove(spaceBounds(d.orig), [p[0] - d.start[0], p[1] - d.start[1]], targets, alignTol, free ? 1 : GRID_SNAP);
+        setGuides(s.guides);
+        const [dx, dy] = [s.d[0] - d.done[0], s.d[1] - d.done[1]];
         if (dx !== 0 || dy !== 0) {
-          spaces?.onMove?.(d.id, dx, dy, d.key);
-          d.last = s;
-          const sp = spaces?.list.find((x) => x.id === d.id);
-          if (sp) setDragLabel(`${sp.name} · ${Math.round(sp.x + dx)}, ${Math.round(sp.y + dy)} cm`);
+          spaces?.onMove?.(d.orig.id, dx, dy, d.key);
+          d.done = s.d;
+          setDragLabel(`${d.orig.name} · ${Math.round(d.orig.x + s.d[0])}, ${Math.round(d.orig.y + s.d[1])} cm`);
         }
         return;
       }
       case "area-move": {
-        const [dx, dy] = [Math.round(p[0] - d.start[0]), Math.round(p[1] - d.start[1])];
-        layerEdit?.onArea(d.id, { ...d.orig, x: d.orig.x + dx, y: d.orig.y + dy }, d.key);
+        const s = snapMove(areaBox(d.orig), [p[0] - d.start[0], p[1] - d.start[1]], free ? [] : areaTargets(d.id), alignTol, 1);
+        setGuides(s.guides);
+        layerEdit?.onArea(d.id, { ...d.orig, x: d.orig.x + s.d[0], y: d.orig.y + s.d[1] }, d.key);
         return;
       }
       case "area-corner": {
-        const a = dragCorner(d.orig, d.i, p, shift);
+        const { area: a, guides: lines } = snapCorner(d.orig, d.i, p, shift, free ? [] : areaTargets(d.id), alignTol);
+        setGuides(lines);
         setDragLabel(`${Math.round(a.w)} × ${Math.round(a.h)} cm`);
         layerEdit?.onArea(d.id, a, d.key);
         return;
@@ -1076,6 +1145,7 @@ export function MapCanvas({
     const d = drag.current;
     // In the layer view, a click on empty canvas (no LEDs, no layer box) drops the strip selection.
     if (d?.kind === "pan" && d.click && !d.moved && layerEdit && selSet.size > 0) onSelect?.([]);
+    if (d?.kind === "space-move" && d.done[0] === 0 && d.done[1] === 0) spaces?.onPick?.(d.orig.id);
     if (d?.kind === "marquee" && !layerEdit && tool === "select") {
       const [x0, x1] = [Math.min(d.start[0], d.cur[0]), Math.max(d.start[0], d.cur[0])];
       const [y0, y1] = [Math.min(d.start[1], d.cur[1]), Math.max(d.start[1], d.cur[1])];
@@ -1088,6 +1158,7 @@ export function MapCanvas({
     }
     drag.current = null;
     setDragLabel(null);
+    setGuides([]);
   };
 
   const onWheel = (e: React.WheelEvent) => {
@@ -1132,10 +1203,10 @@ export function MapCanvas({
             : "Click on the edge · Esc cancels. Set pixels and diameter after."
           : layerEdit
             ? onSelect
-              ? "Click a strip's LEDs to pick it (Shift/Ctrl adds) · drag a layer's box to move it · corners resize · round handle rotates · drag outside to pan"
-              : "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · drag outside to pan"
+              ? "Click a strip's LEDs to pick it (Shift/Ctrl adds) · drag a layer's box to move it · corners resize · round handle rotates · boxes snap, hold Ctrl to move freely · drag outside to pan"
+              : "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · boxes snap, hold Ctrl to move freely · drag outside to pan"
             : selFixture
-              ? "Drag to move · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
+              ? "Drag to move (snaps; press Ctrl while dragging to move freely) · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
               : selSet.size > 1
                 ? "Drag any selected strip to move them all · Shift/Ctrl-click adds or removes · arrows nudge"
                 : "Click to select · Shift/Ctrl-click or drag a box for several · right-drag, Space-drag or Alt-drag pans · wheel zooms";
