@@ -6,7 +6,7 @@ export interface NowPlaying {
   scene: string;
   /** Why, in reading order: the mode, and who is in charge ("set by Live"). */
   parts: string[];
-  /** An editor page has the lights for now. */
+  /** The working scene (or a mode previewed in Modes) has the lights for now. */
   editor: boolean;
 }
 
@@ -18,8 +18,8 @@ export function pickedScene(light: Pick<LightState, "mode" | "scene_id">): strin
 }
 
 /**
- * What plays on `space` (null: the house). Live (or Home Assistant) picks a scene or a mode; an
- * editor page that is open plays its scene on top until it is left.
+ * What plays on `space` (null: the house). Live (or Home Assistant) picks a scene or a mode; the
+ * working scene plays on top while "Show on strips" is on.
  */
 export function nowPlaying(
   project: Project,
@@ -52,12 +52,11 @@ export function nowPlaying(
   // An editor page plays here: the house's preview reaches spaces that follow the house.
   const previewHere = !!editor && editor.scene_id !== null && (editor.space === space || (editor.space === null && follows));
   if (editor && previewHere) {
-    const page = editor.from === "modes" ? "Modes" : "Scenes";
     return {
       scene: sceneName(editor.scene_id),
       parts: [
-        editor.from === "modes" ? `previewing mode ${modeName(editor.mode)} in Modes` : "open in the Scenes editor",
-        `Live's choice (${live()}) comes back when you leave ${page}`,
+        editor.from === "modes" ? `previewing mode ${modeName(editor.mode)} in Modes` : "working scene, not Live's choice",
+        `${live()} comes back after`,
       ],
       editor: true,
     };

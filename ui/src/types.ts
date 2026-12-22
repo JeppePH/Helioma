@@ -202,6 +202,8 @@ export interface SimRequest {
   /** Absent: the mode the lights run. null: no mode. */
   mode?: string | null;
   signals?: Record<string, number>;
+  /** Simulate this scene on the canvas only; absent: on the strips. */
+  draft?: DraftOf;
 }
 
 /** What the lights would show at the simulated moment, and why. */
@@ -364,7 +366,7 @@ export type Generator =
 export interface SkyParams {
   /** How much brighter and warmer the side facing the sun is, 0..1. */
   sun_side: number;
-  /** Night sky brightness, 0..1 (0.5: moonlit blue). */
+  /** Night sky brightness, 0..1 (0.5: moonlit blue, 0: black between dusk and dawn). */
   night: number;
   /** How much clouds grey and soften the light, 0..1. */
   cloud_effect: number;
@@ -460,7 +462,13 @@ export interface LightState {
 /** Who made the last choice of what plays. */
 export type SetBy = "live" | "home_assistant";
 
-/** What the Scenes or Modes page plays while it is open, on top of Live's choice. */
+/** A scene drawn for the canvas only, as the strips would show it (space null: the house). */
+export interface DraftOf {
+  scene_id: string;
+  space: string | null;
+}
+
+/** What Scenes, Mapping or Modes shows on the strips when asked to, on top of Live's choice. */
 export interface EditorPreview {
   /** The space it plays in; null: the house. */
   space: string | null;

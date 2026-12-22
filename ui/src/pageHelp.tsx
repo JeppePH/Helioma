@@ -7,11 +7,15 @@ export const SCENES_HELP: CanvasHelp = {
   content: (
     <ol>
       <li>
-        Pick a scene on the left, or make one with <b>+ Scene</b>. The scene you
-        open plays on the lights while you are here, so edits show at once and
+        Pick a scene on the left, or make one with <b>+ Scene</b>. Edits
         save on their own; <span className="kbd">Ctrl</span>+
-        <span className="kbd">Z</span> undoes. When you leave Scenes, the lights
-        go back to what Live picked.
+        <span className="kbd">Z</span> undoes.
+      </li>
+      <li>
+        The scene shows on the canvas only, and the strips keep playing what
+        Live picked. <b>Show on strips</b> at the top puts it on the strips too,
+        and a blue frame marks the canvas while it is on. Turn it off, or go to
+        another page than Scenes or Mapping, and Live's choice is back.
       </li>
       <li>A scene is a stack of layers, each with a generator.</li>
       <li>
@@ -28,12 +32,11 @@ export const SCENES_HELP: CanvasHelp = {
         weather or a sensor.
       </li>
       <li>
-        <b>Simulate a day</b> shows another time, date or weather, on the map
-        and the lights.
+        <b>Simulate a day</b> shows another time, date or weather, on the
+        strips too while <b>Show on strips</b> is on.
       </li>
       <li>
-        The canvas always shows what the lights send. The eye button shows the
-        generated picture under the LEDs.
+        The eye button shows the generated picture under the LEDs.
       </li>
     </ol>
   ),
@@ -52,8 +55,8 @@ export const LIVE_HELP: CanvasHelp = {
       <li>
         Live decides what plays: a <b>Mode</b> runs scenes by time of day, or
         pick one of the <b>Scenes</b> to keep it on. Live and Home Assistant
-        always win; Scenes and Modes only borrow the lights while you have them
-        open. The line at the top of the canvas says what plays and who set it.
+        always win. Opening Live turns off <b>Show on strips</b>, so the scene
+        you were working on makes way for Live's choice. The line at the top of the canvas says what plays and who set it.
       </li>
       <li>
         <b>Zones</b> turn each zone on or off and dim it on top of the whole

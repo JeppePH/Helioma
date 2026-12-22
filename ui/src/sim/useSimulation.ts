@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { SimRequest, SimTimeline, SimView } from "../types";
+import type { DraftOf, SimRequest, SimTimeline, SimView } from "../types";
 import { advance, minutesPerSecond, startSettings, toRequest, type SimSettings } from "./simulate";
 
 /** Re-send the simulation this often so the engine keeps it (it drops it 10 minutes after the last one). */
@@ -28,9 +28,9 @@ export interface Simulation {
 /**
  * The day simulator for the whole window: one simulation, shown on the canvas of the tabs that
  * have one (`active`). `noMode` simulates the scene on the lights through the day instead of a
- * mode (the Scenes tab, where the scene open is the one on the lights).
+ * mode (the Scenes tab). `draft`: simulate that scene on the canvas only; null: on the strips.
  */
-export function useSimulation(active: boolean, noMode: boolean, engineNow: string | undefined): Simulation {
+export function useSimulation(active: boolean, noMode: boolean, engineNow: string | undefined, draft: DraftOf | null): Simulation {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<SimSettings | null>(null);
   const [view, setView] = useState<SimView | null>(null);
@@ -63,7 +63,7 @@ export function useSimulation(active: boolean, noMode: boolean, engineNow: strin
       });
   }, []);
 
-  const request = settings ? toRequest(noMode ? { ...settings, mode: null } : settings) : null;
+  const request = settings ? { ...toRequest(noMode ? { ...settings, mode: null } : settings), ...(draft ? { draft } : {}) } : null;
   const requestJson = JSON.stringify(request);
   useEffect(() => {
     if (!running || !request) return;

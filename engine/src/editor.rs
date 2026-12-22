@@ -1,9 +1,10 @@
-//! What the Scenes and Modes pages put on the lights while they are open.
+//! What the editor pages put on the lights when asked to.
 //!
 //! Live (or Home Assistant) decides what plays: a fixed scene or a mode, for the house and each
-//! space. The editors only borrow the lights: while a scene is open in Scenes (or a mode is
-//! previewed in Modes) it plays, so edits show on the real strips, and when the page is left the
-//! lights go back to Live's choice. A preview lives in memory only, never in `state.json`, and
+//! space. The editors only borrow the lights: "Show on strips" in Scenes and Mapping plays the
+//! open scene, so edits show on the real strips (and "Preview" in Modes plays a mode). Turning it
+//! off or going to another page gives the lights back to Live's choice. Without it the open scene
+//! shows on the canvas only (see [`crate::draft`]). A preview lives in memory only, never in `state.json`, and
 //! ends by itself when the UI stops renewing it (closed, crashed, network gone).
 
 use crate::model::Project;

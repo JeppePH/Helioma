@@ -17,6 +17,8 @@ interface Props {
   noMode?: boolean;
   /** Scenes tab: the scene open for editing, which is the one simulated and explained. */
   openScene?: SavedScene | null;
+  /** The simulation shows on the canvas only; the strips keep playing Live's choice. */
+  canvasOnly?: boolean;
   children: ReactNode;
 }
 
@@ -30,27 +32,27 @@ const SUN_MARKS: [SunEvent, string][] = [
 
 /**
  * The canvas with the day simulator: a "Simulate a day" button on the map, and when open an amber
- * frame round the map and the Simulate bar under it. The lights show the simulation too (what you
- * see is what they send); closing the bar, or 10 minutes without the window asking, goes back to now.
+ * frame round the map and the Simulate bar under it. The lights show the simulation too, unless it
+ * is of a scene in Scenes that is not on the strips (`canvasOnly`); closing the bar, or 10 minutes without the window asking, goes back to now.
  */
-export function SimStage({ sim, project, light, signals, noMode, openScene, children }: Props) {
+export function SimStage({ sim, project, light, signals, noMode, openScene, canvasOnly, children }: Props) {
   return (
     <div className={`sim-stage ${sim.running ? "on" : ""}`}>
       <div className="sim-canvas">
         {children}
-        {sim.running && sim.settings && <div className="sim-label">Simulated: {frameLabel(sim.settings)} · on the lights too</div>}
-        {!sim.open && (
-          <button className="sim-open" onClick={() => sim.start(undefined)} title="Show on the map and the lights what they do at another time of day, on another date or in other weather">
+        {sim.running && sim.settings && <div className="sim-label">Simulated: {frameLabel(sim.settings)} · {canvasOnly ? "canvas only" : "on the lights too"}</div>}
+        {!sim.open && !(noMode && !openScene) && (
+          <button className="sim-open" onClick={() => sim.start(undefined)} title={`Show on the map${canvasOnly ? "" : " and the lights"} what they do at another time of day, on another date or in other weather`}>
             <Icon name="modes" size={14} /> Simulate a day
           </button>
         )}
       </div>
-      {sim.open && sim.settings && <SimulateBar sim={sim} project={project} light={light} signals={signals} noMode={noMode} openScene={openScene} />}
+      {sim.open && sim.settings && <SimulateBar sim={sim} project={project} light={light} signals={signals} noMode={noMode} openScene={openScene} canvasOnly={canvasOnly} />}
     </div>
   );
 }
 
-function SimulateBar({ sim, project, light, signals, noMode, openScene }: Omit<Props, "children">) {
+function SimulateBar({ sim, project, light, signals, noMode, openScene, canvasOnly }: Omit<Props, "children">) {
   const s = sim.settings!;
   const [more, setMore] = useState(false);
   const [why, setWhy] = useState(true);
@@ -116,7 +118,7 @@ function SimulateBar({ sim, project, light, signals, noMode, openScene }: Omit<P
           <button className={`small ${why ? "on" : "ghost"}`} onClick={() => setWhy(!why)}>
             Why?
           </button>
-          <button className="small" onClick={sim.stop} title="End the simulation; the lights go back to real time">
+          <button className="small" onClick={sim.stop} title="End the simulation and go back to real time">
             <Icon name="close" size={12} /> Back to now
           </button>
         </div>
@@ -182,7 +184,7 @@ function SimulateBar({ sim, project, light, signals, noMode, openScene }: Omit<P
                   {v.next_at ? ` · next at ${v.next_at.slice(11)}` : ""}
                 </div>
               ) : (
-                <div>No mode: the scene on the lights.</div>
+                <div>No mode: {canvasOnly ? "the open scene, on the canvas only" : "the scene on the lights"}.</div>
               )}
               <div>
                 Scene <b>{shownScene?.name ?? (v.scene ?? "free look")}</b>
@@ -207,7 +209,7 @@ function SimulateBar({ sim, project, light, signals, noMode, openScene }: Omit<P
                 </ul>
               )}
               {v.problem && <div className="bad">{v.problem}</div>}
-              {v.off_now && <div className="muted">The lights were off; the simulation lights them until Back to now.</div>}
+              {v.off_now && !canvasOnly && <div className="muted">The lights were off; the simulation lights them until Back to now.</div>}
               <div className="muted">
                 Sun {formatSignal("sun.elevation", v.signals["sun.elevation"]?.value ?? 0, "°")}
                 {v.pretended.length > 0 && ` · set here: ${setHere(v.pretended)}`}

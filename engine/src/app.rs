@@ -85,9 +85,11 @@ pub struct Shared {
     /// else dark; or mark one whole node output in white while everything else keeps playing.
     pub identify: watch::Sender<Option<(IdentifyTarget, Instant)>>,
     pub light: watch::Sender<LightState>,
-    /// What the Scenes or Modes page plays while it is open, on top of Live's choice (memory
+    /// What Scenes, Mapping or Modes shows on the strips when asked to, on top of Live's choice (memory
     /// only; see [`crate::editor`]).
     pub editor: watch::Sender<Option<crate::editor::Preview>>,
+    /// The scene open in Scenes drawn for the canvas only, not on the strips (see [`crate::draft`]).
+    pub draft: Mutex<crate::draft::Canvas>,
     pub settings: Mutex<Settings>,
     pub net: watch::Sender<NetState>,
     pub discovery: Mutex<Discovery>,
@@ -190,6 +192,7 @@ impl Shared {
             project: watch::Sender::new(project),
             light: watch::Sender::new(light),
             editor: watch::Sender::new(None),
+            draft: Mutex::default(),
             settings: Mutex::new(settings),
             net: watch::Sender::new(net),
             discovery: Mutex::new(Discovery::default()),
@@ -216,8 +219,8 @@ impl Shared {
         state::save_json(&self.data_dir.join("state.json"), &s)
     }
 
-    /// Put a scene (or a mode's scene for now) on the lights while an editor page is open, or
-    /// renew the one there. None: the page was left, so Live's choice comes back.
+    /// Put a scene (or a mode's scene for now) on the lights because an editor page asked for
+    /// it, or renew the one there. None: it was turned off, so Live's choice comes back.
     pub fn set_editor(
         &self,
         req: Option<crate::editor::PreviewRequest>,
