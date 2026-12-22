@@ -385,7 +385,7 @@ impl Default for Sparkle {
 pub struct Sky {
     /// How much brighter and warmer the side facing the sun is, 0 (even) ..1.
     pub sun_side: f32,
-    /// Night sky brightness, 0 (dark) ..1; 0.5 is a moonlit blue.
+    /// Night sky brightness, 0 (black between dusk and dawn) ..1; 0.5 is a moonlit blue.
     pub night: f32,
     /// How much the clouds grey and soften the light, 0..1.
     pub cloud_effect: f32,
@@ -433,9 +433,11 @@ impl Default for Sky {
 }
 
 /// Sky colours by sun height: (degrees, colour facing the sun, colour facing away).
-const SKY_KEYS: [(f32, Rgb, Rgb); 7] = [
+const SKY_KEYS: [(f32, Rgb, Rgb); 8] = [
     (-18.0, [0.02, 0.03, 0.09], [0.02, 0.03, 0.09]),
     (-8.0, [0.10, 0.08, 0.22], [0.04, 0.06, 0.16]),
+    // The blue hour, before the pink and orange at the horizon.
+    (-5.0, [0.22, 0.18, 0.42], [0.08, 0.10, 0.28]),
     (-3.0, [0.75, 0.30, 0.35], [0.15, 0.15, 0.40]),
     (2.0, [1.00, 0.50, 0.18], [0.35, 0.40, 0.75]),
     (10.0, [1.00, 0.78, 0.50], [0.50, 0.65, 1.00]),
@@ -512,10 +514,13 @@ impl Sky {
         c = mix(c, [grey * 0.97, grey, grey * 1.04], 0.75 * clouds);
         let day = smoothstep(-2.0, 10.0, self.elevation);
         let dim = 1.0 - 0.35 * clouds * day;
-        // Night brightness: 0.5 keeps the colours above, 0 is dark, 1 twice as bright.
-        let night = 1.0
-            + (self.night.clamp(0.0, 1.0) * 2.0 - 1.0)
-                * (1.0 - smoothstep(-10.0, -2.0, self.elevation));
+        // Night brightness: 0.5 keeps the colours above, 0 is black, 1 twice as bright. Close to 0
+        // the dark also lasts until civil dawn (sun 6 degrees under the horizon), so at 0 the
+        // first blue forms there, then the glow, as at a real sunrise; sunset is the reverse.
+        let level = self.night.clamp(0.0, 1.0) * 2.0 - 1.0;
+        let dark = (-level).max(0.0).powi(3);
+        let (from, to) = (-10.0 + 4.0 * dark, -2.0 + 2.0 * dark);
+        let night = 1.0 + level * (1.0 - smoothstep(from, to, self.elevation));
         // Colour strength, with extra at dawn and dusk (sun within a few degrees of the horizon).
         let twilight = 1.0 - smoothstep(3.0, 10.0, (self.elevation + 1.0).abs());
         let sat =
@@ -1654,6 +1659,36 @@ mod sky_tests {
             ..sky(-20.0, 0.0)
         };
         assert!(sum(darker.sample(&at(UP))) < 1e-6);
+    }
+
+    #[test]
+    fn night_at_zero_is_black_with_a_blue_dawn_and_dusk() {
+        let black = |elevation: f32| Sky {
+            night: 0.0,
+            ..sky(elevation, 130.0)
+        };
+        for e in [-40.0, -18.0, -10.0, -8.0, -6.0] {
+            for p in [UP, DOWN, LEFT, RIGHT] {
+                assert_eq!(black(e).sample(&at(p)), [0.0; 3], "sun at {e}");
+            }
+        }
+        // The first light is blue all round, then the sun side turns orange.
+        for p in [UP, DOWN, LEFT, RIGHT] {
+            let c = black(-5.0).sample(&at(p));
+            assert!(c[2] > 0.01 && c[2] > 1.5 * c[0], "{c:?}");
+        }
+        let glow = black(0.0).sample(&at(DOWN));
+        assert!(glow[0] > glow[2], "{glow:?}");
+        // It fades in without a jump, and the day is as before.
+        let mut last = 0.0;
+        for i in 0..=70 {
+            let now = sum(black(-6.0 + i as f32 * 0.1).sample(&at(DOWN)));
+            assert!(now >= last && now - last < 0.1, "{last} -> {now}");
+            last = now;
+        }
+        for e in [0.0, 10.0, 40.0] {
+            assert_eq!(black(e).sample(&at(DOWN)), sky(e, 130.0).sample(&at(DOWN)));
+        }
     }
 
     #[test]

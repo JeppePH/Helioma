@@ -105,6 +105,8 @@ where it is now.
 
 The **Sky** generator shows the real sky: its colour follows the sun's height, the side of the house facing the
 sun is lit warmer, and clouds soften it. Set where north is on the floor plan for it to know which side is which.
+Turn **Night** down to 0 % for a completely black night: the first blue then forms shortly before sunrise, turns to the
+morning glow, and after sunset the same happens in reverse.
 
 ## Modes
 
