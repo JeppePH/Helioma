@@ -82,7 +82,7 @@ impl SceneFade {
         &'a self,
         to: &'a Look,
         now: Instant,
-    ) -> impl Fn(&PixelCtx, &PixelCtx, f32) -> Rgb + 'a {
+    ) -> impl Fn(&PixelCtx, &PixelCtx, f64) -> Rgb + 'a {
         let k = ease(progress(self.since, self.secs, now));
         move |g, l, t| {
             let b = to.sample(g, l, t);

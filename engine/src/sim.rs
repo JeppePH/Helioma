@@ -72,7 +72,7 @@ impl SimLights {
         si: usize,
         g: &crate::render::PixelCtx,
         l: &crate::render::PixelCtx,
-        t: f32,
+        t: f64,
     ) -> crate::render::Rgb {
         let (c, k) = match self.spaces.get(si) {
             Some((Some(own), k)) => (own.sample(l, t), *k),
