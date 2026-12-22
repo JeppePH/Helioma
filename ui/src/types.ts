@@ -364,7 +364,7 @@ export type Generator =
 export interface SkyParams {
   /** How much brighter and warmer the side facing the sun is, 0..1. */
   sun_side: number;
-  /** Night sky brightness, 0..1 (0.5: moonlit blue). */
+  /** Night sky brightness, 0..1 (0.5: moonlit blue, 0: black between dusk and dawn). */
   night: number;
   /** How much clouds grey and soften the light, 0..1. */
   cloud_effect: number;

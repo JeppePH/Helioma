@@ -691,7 +691,7 @@ export function GeneratorEditor({
           <Row param="sun_side" label="Sun side" hint="How much brighter and warmer the side facing the sun is">
             <Slider defaultValue={dv("sun_side")} value={g.sun_side} min={0} max={1} onChange={(v) => set({ sun_side: v }, "ss")} format={pct} />
           </Row>
-          <Row param="night" label="Night" hint="How bright the night sky stays (50%: moonlit blue)">
+          <Row param="night" label="Night" hint="How bright the night sky stays (50%: moonlit blue, 0%: completely black, with blue only around sunrise and sunset)">
             <Slider defaultValue={dv("night")} value={g.night} min={0} max={1} onChange={(v) => set({ night: v }, "n")} format={pct} />
           </Row>
           <Row param="cloud_effect" label="Clouds" hint="How much clouds grey and soften the light">
