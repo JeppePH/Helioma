@@ -184,7 +184,7 @@ impl Look {
 
     /// Colour of a pixel that is at `g` on the stage and at `l` in its space.
     #[inline]
-    pub fn sample(&self, g: &PixelCtx, l: &PixelCtx, t: f32) -> Rgb {
+    pub fn sample(&self, g: &PixelCtx, l: &PixelCtx, t: f64) -> Rgb {
         self.scene.sample(if self.local { l } else { g }, t)
     }
 }
@@ -230,7 +230,7 @@ impl Scene {
 
     /// The colour at `p` from the layers `include` picks (used to draw the content image, which
     /// leaves out effects that only exist along strips).
-    pub fn sample_where(&self, p: &PixelCtx, t: f32, include: impl Fn(&Layer) -> bool) -> Rgb {
+    pub fn sample_where(&self, p: &PixelCtx, t: f64, include: impl Fn(&Layer) -> bool) -> Rgb {
         let mut out = [0.0; 3];
         for l in self.layers.iter().filter(|l| include(l)) {
             if !l.enabled || l.opacity <= 0.0 {
@@ -252,7 +252,7 @@ impl Scene {
         out
     }
 
-    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+    pub fn sample(&self, p: &PixelCtx, t: f64) -> Rgb {
         let g = self.strip_gain(p.strip);
         if g <= 0.0 {
             return [0.0; 3];
@@ -395,7 +395,7 @@ pub fn hsv(h: f32, s: f32, v: f32) -> Rgb {
 /// the box around every space (the stage when there are none): `u16 cols, u16 rows`, then the
 /// box `f32 x, y, w, h` in cm (all little endian), then RGB bytes row by row. Each image pixel is
 /// sampled at its centre.
-pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f32) -> Vec<u8> {
+pub fn content_image(scene: &Scene, stage: (f32, f32), cols: u32, t: f64) -> Vec<u8> {
     content_image_spaces(scene, &[], stage, cols, t)
 }
 
@@ -407,7 +407,7 @@ pub fn content_image_spaces(
     spaces: &[([f32; 4], Option<std::sync::Arc<Scene>>)],
     stage: (f32, f32),
     cols: u32,
-    t: f32,
+    t: f64,
 ) -> Vec<u8> {
     let (sw, sh) = (stage.0.max(1.0), stage.1.max(1.0));
     let (x0, y0, w, h) = if spaces.is_empty() {
@@ -495,7 +495,7 @@ pub fn keep_motion(next: &mut Scene, prev: &Scene) {
 /// id in `prev` had got to, so a new speed or direction turns the pattern smoothly instead of
 /// making it jump. A new layer starts from zero, and so does every layer without a `prev`: layer
 /// ids are only unique within a scene, so pass None when another scene was on.
-pub fn carry_motion(next: &mut Scene, prev: Option<&Scene>, t: f32) {
+pub fn carry_motion(next: &mut Scene, prev: Option<&Scene>, t: f64) {
     for l in &mut next.layers {
         let old = prev
             .and_then(|p| moving_from(l, p))

@@ -99,16 +99,20 @@ impl Generator {
 /// a speed or a direction changes (a signal link, an edit), the engine starts a new Motion where
 /// the old one had got to ([`crate::render::carry_motion`]), so the pattern turns or speeds up
 /// smoothly instead of jumping. The default (zero at time zero) is plain `rate × t`.
+///
+/// Time and phases are f64: the engine runs for weeks, and an f32 count of seconds is only
+/// good to 1/16 s after a week, which makes moving patterns stutter. Each generator brings its
+/// phase back to a small number (wrapping, or splitting off the whole part) before f32 maths.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Motion {
-    pub at: f32,
-    pub base: [f32; 3],
+    pub at: f64,
+    pub base: [f64; 3],
 }
 
 impl Motion {
-    pub fn phase(&self, rates: [f32; 3], t: f32) -> [f32; 3] {
+    pub fn phase(&self, rates: [f32; 3], t: f64) -> [f64; 3] {
         let dt = t - self.at;
-        std::array::from_fn(|i| self.base[i] + rates[i] * dt)
+        std::array::from_fn(|i| self.base[i] + rates[i] as f64 * dt)
     }
 }
 
@@ -752,7 +756,7 @@ impl Generator {
     }
 
     /// `t` is seconds since start.
-    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+    pub fn sample(&self, p: &PixelCtx, t: f64) -> Rgb {
         match self {
             Generator::Solid { color } => *color,
             Generator::Kelvin { kelvin } => kelvin_to_rgb(*kelvin),
@@ -800,7 +804,7 @@ impl Gradient {
         [self.speed, 0.0, 0.0]
     }
 
-    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+    pub fn sample(&self, p: &PixelCtx, t: f64) -> Rgb {
         let base = match (self.space, self.shape) {
             (Space::Strip, _) | (_, GradientShape::Linear) => along(p, self.angle, self.space),
             (Space::Stage, shape) => {
@@ -818,12 +822,12 @@ impl Gradient {
                 }
             }
         };
-        let pos = base * self.scale + self.offset - self.motion.phase(self.rates(), t)[0];
+        let pos = (base * self.scale + self.offset) as f64 - self.motion.phase(self.rates(), t)[0];
         let pos = match self.repeat {
-            Repeat::Clamp => pos.clamp(0.0, 1.0),
-            Repeat::Repeat => pos.rem_euclid(1.0),
+            Repeat::Clamp => pos.clamp(0.0, 1.0) as f32,
+            Repeat::Repeat => pos.rem_euclid(1.0) as f32,
             Repeat::Mirror => {
-                let m = pos.rem_euclid(2.0);
+                let m = pos.rem_euclid(2.0) as f32;
                 if m > 1.0 {
                     2.0 - m
                 } else {
@@ -853,26 +857,28 @@ impl Noise {
     }
 
     /// Noise value 0..1 at the pixel (before the palette).
-    pub fn value(&self, p: &PixelCtx, t: f32) -> f32 {
+    pub fn value(&self, p: &PixelCtx, t: f64) -> f32 {
         let scale = self.scale.max(0.01);
         let stretch = self.stretch.clamp(0.05, 20.0);
-        let (mut x, mut y) = match self.space {
+        let (x, y) = match self.space {
             Space::Strip => (p.u * scale, 0.0),
             Space::Stage => (p.sx * scale / stretch, p.sy * scale),
         };
+        // Noise coordinates in f64: the drift and evolve phases grow without bound.
         let [px, py, pz] = self.motion.phase(self.rates(), t);
-        x -= px;
-        y -= py;
+        let x = x as f64 - px;
+        let y = y as f64 - py;
         let seed = self.seed as f32 * 17.13;
-        let z = pz + seed;
+        let z = pz + seed as f64;
         let octaves = self.detail.clamp(1, 8);
-        let (mut sum, mut amp, mut freq, mut norm, mut norm2) = (0.0, 1.0, 1.0, 0.0, 0.0);
+        let (mut sum, mut amp, mut freq, mut norm, mut norm2) = (0.0, 1.0, 1.0f32, 0.0, 0.0);
         for i in 0..octaves {
-            let o = i as f32 * 7.31;
+            let o = (i as f32 * 7.31) as f64;
+            let f = freq as f64;
             let n = value_noise(
-                x * freq + o + seed,
-                y * freq - o,
-                z * (1.0 + i as f32 * 0.37),
+                x * f + o + seed as f64,
+                y * f - o,
+                z * (1.0 + i as f32 * 0.37) as f64,
             );
             let n = match self.style {
                 NoiseStyle::Smooth => n,
@@ -915,7 +921,7 @@ impl Noise {
         v
     }
 
-    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+    pub fn sample(&self, p: &PixelCtx, t: f64) -> Rgb {
         palette(&self.palette, self.value(p, t), false)
     }
 }
@@ -925,9 +931,9 @@ impl Chase {
         [self.speed, 0.0, 0.0]
     }
 
-    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+    pub fn sample(&self, p: &PixelCtx, t: f64) -> Rgb {
         let count = self.count.max(1.0);
-        let head = self.motion.phase(self.rates(), t)[0].rem_euclid(1.0);
+        let head = self.motion.phase(self.rates(), t)[0].rem_euclid(1.0) as f32;
         let u = match (self.space, self.shape) {
             (Space::Strip, _) => {
                 if self.reverse {
@@ -964,12 +970,13 @@ impl Sparkle {
         [self.speed.max(0.01), 0.0, 0.0]
     }
 
-    pub fn sample(&self, p: &PixelCtx, t: f32) -> Rgb {
+    pub fn sample(&self, p: &PixelCtx, t: f64) -> Rgb {
         let offset = hash01(p.seed, 7);
-        let clock = self.motion.phase(self.rates(), t)[0] + offset;
-        let slot = clock.floor() as u32;
+        let clock = self.motion.phase(self.rates(), t)[0] + offset as f64;
+        let slot = clock.floor() as i64 as u32;
+        let fract = (clock - clock.floor()) as f32;
         if hash01(p.seed ^ slot.wrapping_mul(2_654_435_761), 3) < self.density.clamp(0.0, 1.0) {
-            let k = (1.0 - clock.fract() / self.decay.clamp(0.05, 1.0)).max(0.0);
+            let k = (1.0 - fract / self.decay.clamp(0.05, 1.0)).max(0.0);
             lerp(self.background, self.color, k * k)
         } else {
             self.background
@@ -1057,10 +1064,12 @@ fn grad(xi: i32, yi: i32, zi: i32, x: f32, y: f32, z: f32) -> f32 {
 }
 
 /// 3D gradient (Perlin) noise mapped to 0..1. Gradient noise has no blocky grid look.
-fn value_noise(x: f32, y: f32, z: f32) -> f32 {
+/// Takes f64 so a far-drifted pattern keeps its detail: only the lattice cell needs the range,
+/// the place inside it is small and done in f32.
+fn value_noise(x: f64, y: f64, z: f64) -> f32 {
     let (xf, yf, zf) = (x.floor(), y.floor(), z.floor());
-    let (xi, yi, zi) = (xf as i32, yf as i32, zf as i32);
-    let (fx, fy, fz) = (x - xf, y - yf, z - zf);
+    let (xi, yi, zi) = (xf as i64 as i32, yf as i64 as i32, zf as i64 as i32);
+    let (fx, fy, fz) = ((x - xf) as f32, (y - yf) as f32, (z - zf) as f32);
     let (u, v, w) = (fade5(fx), fade5(fy), fade5(fz));
     let g = |dx: i32, dy: i32, dz: i32| {
         grad(
@@ -1315,7 +1324,7 @@ mod tests {
             for i in 0..400 {
                 let v = g.value(
                     &px((i % 20) as f32 / 20.0, (i / 20) as f32 / 20.0, 0.0),
-                    i as f32 * 0.1,
+                    i as f64 * 0.1,
                 );
                 assert!((0.0..=1.0).contains(&v));
                 lo = lo.min(v);
@@ -1404,6 +1413,60 @@ mod tests {
             ..Sparkle::default()
         };
         assert_eq!(s.sample(&px(0.0, 0.0, 0.0), 3.0), [0.1; 3]);
+    }
+
+    #[test]
+    fn patterns_still_move_smoothly_after_a_month() {
+        // An f32 count of seconds is only good to 1/4 s after a month: frames would repeat and
+        // then jump. Each 40 fps frame must move the pattern by the same step as on day one.
+        let month = 30.0 * 24.0 * 3600.0;
+        let g = Gradient {
+            repeat: Repeat::Repeat,
+            speed: 0.05,
+            ..Gradient::default()
+        };
+        let n = Noise {
+            drift_speed: 0.05,
+            ..Noise::default()
+        };
+        let p = px(0.3, 0.6, 0.3);
+        let steps = |start: f64| -> (Vec<f32>, Vec<f32>) {
+            let gs: Vec<f32> = (0..40)
+                .map(|f| g.sample(&p, start + f as f64 / 40.0)[0])
+                .collect();
+            let ns: Vec<f32> = (0..40)
+                .map(|f| n.value(&p, start + f as f64 / 40.0))
+                .collect();
+            (gs, ns)
+        };
+        for start in [0.0, month] {
+            let (gs, ns) = steps(start);
+            for w in gs.windows(2).chain(ns.windows(2)) {
+                assert_ne!(w[0], w[1], "frame did not move at t = {start}");
+            }
+        }
+        // The same motion from the same phase, whenever it started.
+        let later = Motion {
+            at: month,
+            base: [0.25, 0.0, 0.0],
+        };
+        let early = Motion {
+            at: 0.0,
+            base: [0.25, 0.0, 0.0],
+        };
+        let a = later.phase([0.05, 0.0, 0.0], month + 0.025)[0];
+        let b = early.phase([0.05, 0.0, 0.0], 0.025)[0];
+        assert!((a - b).abs() < 1e-9);
+        // Sparkle: the decay inside a slot is as fine as on day one.
+        let s = Sparkle {
+            density: 1.0,
+            speed: 1.0,
+            ..Sparkle::default()
+        };
+        let a: Vec<f32> = (0..10)
+            .map(|f| s.sample(&p, month + f as f64 / 40.0)[0])
+            .collect();
+        assert!(a.windows(2).filter(|w| w[0] != w[1]).count() >= 8);
     }
 
     #[test]
@@ -1554,7 +1617,7 @@ mod bench {
                     aspect: 2.0,
                     ..Default::default()
                 };
-                acc += n.sample(&p, f as f32 / 40.0)[0];
+                acc += n.sample(&p, f as f64 / 40.0)[0];
             }
         }
         println!(
@@ -1577,7 +1640,7 @@ mod stats {
         ] {
             let mut v = vec![];
             for i in 0..20000 {
-                let (x, y) = ((i % 200) as f32 * 0.037, (i / 200) as f32 * 0.041);
+                let (x, y) = ((i % 200) as f64 * 0.037, (i / 200) as f64 * 0.041);
                 let n = value_noise(x, y, 0.3);
                 v.push(match style {
                     NoiseStyle::Smooth => n,

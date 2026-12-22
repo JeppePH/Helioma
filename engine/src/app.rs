@@ -861,7 +861,7 @@ pub async fn run_output(shared: Arc<Shared>) {
             if next != *shown {
                 // Patterns carry on from where they are, at their new speed and direction.
                 let from = same_scene.then_some(&*shown);
-                crate::render::carry_motion(&mut next, from, start.elapsed().as_secs_f32());
+                crate::render::carry_motion(&mut next, from, start.elapsed().as_secs_f64());
                 // Edits of the scene on the lights apply at once; another scene crossfades in.
                 let other_scene = !same_scene || light.scene_id.is_none();
                 let prev = std::mem::replace(&mut shown, Arc::new(next));
@@ -879,7 +879,7 @@ pub async fn run_output(shared: Arc<Shared>) {
                 &next_project,
                 &glide.smooth,
                 &house_look,
-                start.elapsed().as_secs_f32(),
+                start.elapsed().as_secs_f64(),
                 now,
             );
             publish_spaces(&shared, &next_project, &space_shows);
@@ -962,7 +962,7 @@ pub async fn run_output(shared: Arc<Shared>) {
                 .map_or(1.0, |r| state::brightness_curve(r.at(now)));
             frame.set_zone_gain(i, g);
         }
-        let t = start.elapsed().as_secs_f32();
+        let t = start.elapsed().as_secs_f64();
         // The day simulator drives the lights while it runs (the map always shows what is sent);
         // going in and out of it blends over SIM_BLEND.
         let sim = crate::sim::on_lights(&shared);
@@ -1061,7 +1061,7 @@ fn step_spaces(
     project: &Project,
     signals: &crate::signals::Signals,
     house: &Look,
-    t: f32,
+    t: f64,
     now: Instant,
 ) {
     let unix = chrono::Utc::now().timestamp();
@@ -1146,7 +1146,7 @@ struct Drawn<'a> {
 
 impl Drawn<'_> {
     /// Colour of a pixel in space `si` (see `OutputFrame::pixel_places`), gains included.
-    fn sample(&self, si: usize, g: &PixelCtx, l: &PixelCtx, t: f32) -> Rgb {
+    fn sample(&self, si: usize, g: &PixelCtx, l: &PixelCtx, t: f64) -> Rgb {
         let gains = self.gains.get(si).copied().unwrap_or([1.0; 2]);
         let (c, k) = match self.shows.get(si).and_then(|s| s.1.as_ref()) {
             Some(sh) => {

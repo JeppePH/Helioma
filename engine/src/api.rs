@@ -706,7 +706,7 @@ async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
             .collect();
         ((p.stage.width, p.stage.height), spaces)
     };
-    let t = s.started.elapsed().as_secs_f32();
+    let t = s.started.elapsed().as_secs_f64();
     let body = tokio::task::spawn_blocking(move || {
         crate::render::content_image_spaces(&scene, &spaces, stage, req.cols, t)
     })

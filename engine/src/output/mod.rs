@@ -418,7 +418,7 @@ impl OutputFrame {
     /// Fill every universe from `scene` at time `t`, scaled by `gain` (0..1).
     /// With `identify` (one flag per fixture, in project order), the flagged fixtures light in
     /// white on top of the scene, which keeps playing everywhere else.
-    pub fn render(&mut self, scene: &Scene, t: f32, gain: f32, identify: Option<&[bool]>) {
+    pub fn render(&mut self, scene: &Scene, t: f64, gain: f32, identify: Option<&[bool]>) {
         self.render_with(|_, p, _, t| scene.sample(p, t), t, gain, identify)
     }
 
@@ -431,9 +431,9 @@ impl OutputFrame {
             usize,
             &crate::render::PixelCtx,
             &crate::render::PixelCtx,
-            f32,
+            f64,
         ) -> crate::render::Rgb,
-        t: f32,
+        t: f64,
         gain: f32,
         identify: Option<&[bool]>,
     ) {
