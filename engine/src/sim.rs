@@ -38,6 +38,10 @@ pub struct SimRequest {
     /// Signal values to pretend, e.g. `weather.cloud_cover: 90` or `sensor.living_lux: 5`.
     #[serde(default)]
     pub signals: BTreeMap<String, f64>,
+    /// Simulate this scene for the canvas only: the strips keep playing Live's choice. Absent:
+    /// the simulation is on the strips.
+    #[serde(default)]
+    pub draft: Option<crate::draft::DraftOf>,
 }
 
 /// A running simulation.
@@ -112,6 +116,7 @@ pub fn sim_lights<Tz: TimeZone>(
             at: String::new(),
             mode: None,
             signals: req.signals.clone(),
+            draft: None,
         };
         let (mut sview, s_light) = evaluate(project, &sl.as_light(light), real, &sreq, local, tz);
         let mut as_house = light.clone();
@@ -467,6 +472,7 @@ pub fn glance<Tz: TimeZone>(
         at: String::new(),
         mode: req.mode.clone(),
         signals: req.signals.clone(),
+        draft: None,
     };
     let mut colors: Vec<String> = vec![String::new(); groups.len()];
     for minute in (0..1440).step_by(GLANCE_STEP_MIN as usize) {
@@ -498,7 +504,13 @@ pub fn glance<Tz: TimeZone>(
 
 /// The lights to simulate: Live's choice, with the scene open in Scenes in its place.
 pub fn light_now(shared: &Shared, project: &Project) -> LightState {
-    let editor = shared.editor.borrow().clone();
+    let draft = shared
+        .sim
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|s| s.request.draft.as_ref().map(|d| d.as_preview()));
+    let editor = draft.or_else(|| shared.editor.borrow().clone());
     crate::editor::for_simulation(&shared.light.borrow(), editor.as_ref(), project)
 }
 
@@ -528,12 +540,20 @@ pub fn set(shared: &Shared, request: SimRequest) -> Result<SimView, String> {
             request.at
         )
     })?;
-    *shared.sim.lock().unwrap() = Some(Sim {
-        request,
-        at,
-        until: Instant::now() + EXPIRES_AFTER,
-        lights: None,
-    });
+    {
+        let mut sim = shared.sim.lock().unwrap();
+        // Keep the last moment on until the new one is worked out, so scrubbing never blinks.
+        let lights = sim
+            .take()
+            .filter(|s| s.request.draft == request.draft)
+            .and_then(|s| s.lights);
+        *sim = Some(Sim {
+            request,
+            at,
+            until: Instant::now() + EXPIRES_AFTER,
+            lights,
+        });
+    }
     let view = refresh(shared);
     shared.sim_on.store(true, Ordering::Relaxed);
     Ok(view.unwrap_or_default())
@@ -553,8 +573,23 @@ pub fn on_lights(shared: &Shared) -> Option<Arc<SimLights>> {
     if !shared.sim_on.load(Ordering::Relaxed) {
         return None;
     }
+    strips_lights(shared)
+}
+
+/// The simulated lights, when the simulation is meant for the strips.
+fn strips_lights(shared: &Shared) -> Option<Arc<SimLights>> {
     let g = shared.sim.lock().unwrap();
-    g.as_ref()?.lights.clone()
+    let s = g.as_ref().filter(|s| s.request.draft.is_none())?;
+    s.lights.clone()
+}
+
+/// The simulated lights of the scene `of`, when it is simulated for the canvas only.
+pub fn draft_lights(shared: &Shared, of: &crate::draft::DraftOf) -> Option<SimLights> {
+    let g = shared.sim.lock().unwrap();
+    let s = g
+        .as_ref()
+        .filter(|s| s.request.draft.as_ref() == Some(of))?;
+    s.lights.as_deref().cloned()
 }
 
 pub fn stop(shared: &Shared) {
@@ -564,13 +599,7 @@ pub fn stop(shared: &Shared) {
 
 /// The scene the map should draw under the LEDs: the simulated one while simulating.
 pub fn content_scene(shared: &Shared) -> Arc<Scene> {
-    if let Some(l) = shared
-        .sim
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|s| s.lights.clone())
-    {
+    if let Some(l) = strips_lights(shared) {
         return l.house.clone();
     }
     shared.shown.lock().unwrap().clone()
@@ -578,13 +607,7 @@ pub fn content_scene(shared: &Shared) -> Arc<Scene> {
 
 /// The spaces the map should draw with scenes of their own: boxes (`x, y, w, h`) and scenes.
 pub fn content_spaces(shared: &Shared) -> Vec<([f32; 4], Arc<Scene>)> {
-    if let Some(l) = shared
-        .sim
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|s| s.lights.clone())
-    {
+    if let Some(l) = strips_lights(shared) {
         return l.boxes.clone();
     }
     shared.shown_spaces.lock().unwrap().clone()

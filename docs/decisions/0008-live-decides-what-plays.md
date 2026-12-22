@@ -1,6 +1,6 @@
 # 0008: Live decides what plays
 
-Date: 2026-12-21 · Decided by: Jay
+Date: 2026-12-21 · Decided by: Jay · "While a scene is open in Scenes it plays" is superseded by 0010
 
 ## Decision
 

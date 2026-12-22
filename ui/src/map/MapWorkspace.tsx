@@ -1526,6 +1526,10 @@ function Help({ draft }: { draft: Project }) {
           <b>Zones</b> (left): group the strips into zones, for example one per room, so a scene layer can light one zone on its own.
         </li>
         <li>
+          <b>Show on strips</b> (top) plays the scene open in Scenes on the strips instead of Live's choice, until you turn it off or open another page than
+          Scenes or Mapping.
+        </li>
+        <li>
           Changes reach the lights as you make them and save on their own; <span className="kbd">Ctrl</span>+<span className="kbd">Z</span> undoes. <b>Patch</b>{" "}
           (<span className="kbd">P</span>) lists every output and any clashes.
         </li>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { nowPlaying, pickedScene } from "./nowPlaying";
+import { previewUrl } from "./preview";
 import type { LightState, Project } from "./types";
 
 const project = {
@@ -52,7 +53,7 @@ describe("now playing", () => {
     });
     expect(np.scene).toBe("Draft");
     expect(np.editor).toBe(true);
-    expect(np.parts[1]).toBe("Live's choice (Warm white) comes back when you leave Scenes");
+    expect(np.parts[1]).toBe("Warm white comes back after");
   });
 
   it("a house preview reaches spaces that follow the house, not ones with their own scene", () => {
@@ -72,5 +73,13 @@ describe("now playing", () => {
     expect(np.editor).toBe(false);
     expect(np.scene).toBe("Warm white");
     expect(nowPlaying(project, house(), null, "garage", null).parts).toEqual(["set by Live"]);
+  });
+});
+
+describe("the picture on the canvas", () => {
+  it("is what the strips show, or the open scene drawn for the canvas only", () => {
+    expect(previewUrl(null)).toBe("/api/preview");
+    expect(previewUrl({ scene_id: "my scene", space: null })).toBe("/api/preview?scene=my+scene");
+    expect(previewUrl({ scene_id: "a", space: "garage" })).toBe("/api/preview?scene=a&space=garage");
   });
 });

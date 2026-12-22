@@ -16,7 +16,7 @@ import {
   stageArea,
   stripLength as fixtureLength,
 } from "../transform";
-import type { Area, Fixture, Layer, Project, ProjectSpace, Shape } from "../types";
+import type { Area, DraftOf, Fixture, Layer, Project, ProjectSpace, Shape } from "../types";
 import { spaceBounds } from "../spaces";
 
 export type Tool = "select" | "strip" | "matrix" | "ring" | "measure" | "space";
@@ -81,8 +81,10 @@ interface Props {
   onReplace?: (f: Fixture, mergeKey: string) => void;
   /** Edit layer areas instead of fixtures (fixtures are locked). */
   layerEdit?: LayerEdit;
-  /** The scene whose generated picture can be shown under the LEDs (the eye button). The LEDs always show the real output. */
+  /** The scene whose generated picture can be shown under the LEDs (the eye button). */
   contentScene?: unknown;
+  /** Draw this scene as the strips would show it, instead of what they show now (Scenes, until "Show on strips"). */
+  draft?: DraftOf | null;
   /** Show the "Now playing" line over the canvas ("low": under a toolbar at the top). */
   nowPlaying?: boolean | "low";
   /** Floor plan pictures under everything, placed in cm (the project's and each space's). */
@@ -153,6 +155,7 @@ export function MapCanvas({
   floorplan,
   contentScene,
   nowPlaying = false,
+  draft: canvasScene = null,
   onMeasure,
   look = "edit",
   help,
@@ -176,7 +179,7 @@ export function MapCanvas({
   // Where each space's name tab was drawn (screen px: x, y, w, h), for clicks.
   const spaceTabs = useRef<{ id: string; r: [number, number, number, number] }[]>([]);
   // The canvas polls the lights itself, so a new frame redraws only the canvas, not the whole app.
-  const preview = usePreview(true);
+  const preview = usePreview(true, canvasScene);
   const [showContent, setShowContent] = useShowContent();
   // The Fit button in the corner; the page can also ask for a fit (F key, new floor plan).
   const [fitLocal, setFitLocal] = useState(0);
@@ -191,7 +194,7 @@ export function MapCanvas({
     localStorage.setItem(help.storageKey, helpOpen ? "0" : "1");
     setHelpOpen(!helpOpen);
   };
-  const content = useContent(contentScene, showContent && contentScene !== undefined);
+  const content = useContent(contentScene, showContent && contentScene !== undefined, canvasScene);
   // The content image as a small canvas, scaled up over the stage when drawing.
   const contentCanvas = useMemo(() => {
     if (!content) return null;
@@ -1197,7 +1200,7 @@ export function MapCanvas({
           <button
             className={showContent ? "on" : ""}
             onClick={() => setShowContent(!showContent)}
-            title={`Content: show the generated picture under the LEDs (${showContent ? "on" : "off"}). The LEDs always show what the lights send.`}
+            title={`Content: show the generated picture under the LEDs (${showContent ? "on" : "off"}).`}
           >
             <Icon name="eye" size={15} />
           </button>

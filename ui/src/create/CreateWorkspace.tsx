@@ -4,7 +4,7 @@ import { MapCanvas } from "../map/MapCanvas";
 import { usePlanUnderlay } from "../map/Plan";
 import { areaAround, stageArea } from "../transform";
 import { fixturesIn, spaceBounds, spaceById, spacesOf, zonesIn } from "../spaces";
-import type { Area, Blend, Fixture, Generator, Layer, LightState, Project, Scene, SignalsView, StripLook } from "../types";
+import type { Area, Blend, DraftOf, Fixture, Generator, Layer, LightState, Project, Scene, SignalsView, StripLook } from "../types";
 import { NumberInput, Slider } from "../ui";
 import { Icon } from "../icons";
 import { signalLabel, signalNames, windFromForPlan, wrapOf } from "../signals";
@@ -31,6 +31,8 @@ interface Props {
   /** The scene the lights show, for the content picture under the LEDs (the same on every tab). */
   lightsScene?: Scene;
   onLight: (patch: Partial<LightState>) => void;
+  /** The open scene drawn on the canvas only; null while the canvas shows the strips. */
+  draft: DraftOf | null;
   signals: SignalsView | null;
   sim: Simulation;
   /** The picked space: the scene goes on its lights and is drawn in its box. Null: the house. */
@@ -42,7 +44,7 @@ export function CreateWorkspace(props: Props) {
   const { project, setProject, editing, setEditing, light, savedProject, onLight } = props;
   // The canvas with the day simulator: the scene open here, through the day and the weather.
   const stage = (canvas: ReactNode) => (
-    <SimStage sim={props.sim} project={savedProject} light={light} signals={props.signals} openScene={cur} noMode>
+    <SimStage sim={props.sim} project={savedProject} light={light} signals={props.signals} openScene={cur} canvasOnly={!!props.draft} noMode>
       {canvas}
     </SimStage>
   );
@@ -106,7 +108,7 @@ export function CreateWorkspace(props: Props) {
               key={s.id}
               className={`scene-chip ${s.id === cur?.id ? "sel" : ""}`}
               onClick={() => setEditing(s.id)}
-              title={light.scene_id === s.id ? "Live's choice: plays when you leave Scenes" : undefined}
+              title={light.scene_id === s.id ? "Live's choice" : undefined}
             >
               {light.scene_id === s.id && <span className="dot ok" />}
               {s.name}
@@ -199,6 +201,7 @@ export function CreateWorkspace(props: Props) {
       }
       signals={shownSignals(props.signals, props.sim.view)}
       stage={stage}
+      draft={props.draft}
       space={props.space ?? null}
     />
   );
@@ -220,6 +223,7 @@ interface EditorProps {
   setScene: (s: Scene | ((s: Scene) => Scene), mergeKey?: string) => void;
   signals: SignalsView | null;
   stage: (canvas: ReactNode) => ReactNode;
+  draft: DraftOf | null;
   /** The picked space: layer boxes are in its own coordinates (its top-left corner is 0, 0). */
   space: string | null;
 }
@@ -227,7 +231,7 @@ interface EditorProps {
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage, space }: EditorProps) {
+function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage, draft, space }: EditorProps) {
   // Every scene is drawn inside each space's box: layer boxes are kept relative to the box's
   // corner, and "whole" means the whole space. On "All spaces" the house scene repeats in every
   // space; its boxes are shown and edited in the first one.
@@ -470,7 +474,8 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             onSelect={setPicked}
             look="show"
             floorplan={plan}
-            contentScene={lightsScene}
+            contentScene={draft ? scene : lightsScene}
+            draft={draft}
             nowPlaying
             spaces={{ list: spacesOf(mapProject), current: space }}
             fitBox={pickedSpace ? spaceBounds(pickedSpace) : null}

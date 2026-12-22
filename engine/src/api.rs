@@ -660,9 +660,31 @@ async fn put_project(State(s): S, Query(q): Query<SaveQuery>, Json(p): Json<Proj
     }
 }
 
-/// What the lights show now, per fixture (see `Preview::encode`), for the map.
-async fn preview(State(s): S) -> Response {
-    let body = s.preview.lock().unwrap().encode();
+/// `?scene=` and `&space=`: draw this scene for the canvas instead of what the strips show.
+#[derive(Deserialize)]
+struct DraftQuery {
+    scene: Option<String>,
+    space: Option<String>,
+}
+
+/// What the lights show now, per fixture (see `Preview::encode`), for the map; or what they
+/// would show with the scene open in Scenes, which stays off the strips.
+async fn preview(State(s): S, Query(q): Query<DraftQuery>) -> Response {
+    let body = match q.scene {
+        Some(scene_id) => {
+            let of = crate::draft::DraftOf {
+                scene_id,
+                space: q.space,
+            };
+            let drawn =
+                tokio::task::spawn_blocking(move || s.draft.lock().unwrap().pixels(&s, &of)).await;
+            match drawn {
+                Ok(b) => b,
+                Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
+            }
+        }
+        None => s.preview.lock().unwrap().encode(),
+    };
     (
         [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
         body,
@@ -672,10 +694,13 @@ async fn preview(State(s): S) -> Response {
 
 #[derive(Deserialize)]
 struct ContentRequest {
-    /// Ignored: the image always shows the scene on the lights (older UIs sent their draft).
+    /// Ignored (older UIs sent their draft).
     #[serde(default)]
     #[allow(dead_code)]
     scene: Option<serde_json::Value>,
+    /// Draw the scene open in Scenes, which is not on the strips.
+    #[serde(default)]
+    draft: Option<crate::draft::DraftOf>,
     #[serde(default = "default_cols")]
     cols: u32,
 }
@@ -685,10 +710,19 @@ fn default_cols() -> u32 {
 }
 
 /// An image of the stage content, drawn under the LEDs on the map: the very scene the frame loop
-/// renders (signal links applied), so the canvas never differs from the strips.
+/// renders (signal links applied), so the canvas never differs from the strips. With `draft`,
+/// the scene open in Scenes, drawn the same way.
 async fn content(State(s): S, Json(req): Json<ContentRequest>) -> Response {
-    let scene = crate::sim::content_scene(&s);
-    let own = crate::sim::content_spaces(&s);
+    let (scene, own) = match &req.draft {
+        Some(of) => {
+            let l = s.draft.lock().unwrap().scenes(&s, of);
+            (l.house, l.boxes)
+        }
+        None => (
+            crate::sim::content_scene(&s),
+            crate::sim::content_spaces(&s),
+        ),
+    };
     let (stage, spaces) = {
         let p = s.project.borrow();
         let spaces: Vec<([f32; 4], Option<std::sync::Arc<crate::render::Scene>>)> = p
