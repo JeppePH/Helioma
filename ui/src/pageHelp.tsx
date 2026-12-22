@@ -21,7 +21,9 @@ export const SCENES_HELP: CanvasHelp = {
       <li>
         A layer can cover every strip or only some zones. Place its content over
         the whole space, around the strips, or as a box you drag, resize and
-        rotate here.
+        rotate here. A box snaps to the edges and centre of the space and to
+        other layers' boxes; hold <span className="kbd">Ctrl</span> while
+        dragging to place it freely.
       </li>
       <li>
         Every space draws the scene inside its own box. On "All spaces" the

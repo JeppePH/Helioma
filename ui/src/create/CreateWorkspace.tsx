@@ -480,6 +480,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             spaces={{ list: spacesOf(mapProject), current: space }}
             fitBox={pickedSpace ? spaceBounds(pickedSpace) : null}
             layerEdit={{
+              frame: sp ? spaceBounds(sp) : [0, 0, mapProject.stage.width, mapProject.stage.height],
               layers: scene.layers
                 .filter((l) => l.enabled)
                 .map((l) =>

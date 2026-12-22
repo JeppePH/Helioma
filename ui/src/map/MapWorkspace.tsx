@@ -1523,6 +1523,10 @@ function Help({ draft }: { draft: Project }) {
           to it. The picker next to the logo switches between spaces; drag a space's name to move it with its strips.
         </li>
         <li>
+          Dragged strips snap to each other's ends and line up with nearby strips and the space; spaces line up with each other. Press{" "}
+          <span className="kbd">Ctrl</span> while dragging to move freely.
+        </li>
+        <li>
           <b>Zones</b> (left): group the strips into zones, for example one per room, so a scene layer can light one zone on its own.
         </li>
         <li>
