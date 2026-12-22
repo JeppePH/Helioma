@@ -6,7 +6,7 @@ import { CurveEditor } from "../CurveEditor";
 import { Icon } from "../icons";
 import { compass, defaultInRange, formatSignal, KNOWN_SIGNALS, lightsValue, fresh, mapBinding, signalGroup, signalLabel, signalUnit, startCurve, wrapOf } from "../signals";
 import type { Follow, Generator, Layer, LinkShape, SignalsView } from "../types";
-import { NumberInput } from "../ui";
+import { NumberInput, SignalValueInput } from "../ui";
 
 /** What a link needs: a signal and how its range maps onto the setting. Follows and brightness bindings both have it. */
 export interface Link {
@@ -491,10 +491,10 @@ export function LinkPanel<L extends Link>({
           <RangeGraph link={link} param={param} now={v} onChange={(c, key) => set(c, key)} />
           <div className="sig-ranges">
             <span className="muted">{signalLabel(link.signal)}</span>
-            <NumberInput value={link.in_min} width={64} onChange={(x) => set({ in_min: x }, "in0")} />
+            <SignalValueInput signal={link.signal} value={link.in_min} onChange={(x) => set({ in_min: x }, "in0")} />
             <span className="muted">to</span>
-            <NumberInput value={link.in_max} width={64} onChange={(x) => set({ in_max: x }, "in1")} />
-            <span className="muted">{unitIn}</span>
+            <SignalValueInput signal={link.signal} value={link.in_max} onChange={(x) => set({ in_max: x }, "in1")} />
+            <span className="muted">{link.signal === "time.hour" ? "" : unitIn}</span>
             <span className="muted">{param.label}</span>
             <NumberInput value={+(link.out_min * sc).toFixed(3)} width={64} onChange={(x) => set({ out_min: x / sc }, "out0")} />
             <span className="muted">to</span>

@@ -1,5 +1,5 @@
 import { compass, curve, wrapOf } from "./signals";
-import { NumberInput } from "./ui";
+import { NumberInput, TimeInput } from "./ui";
 
 /**
  * A curve of points (signal value → setting), e.g. colour temperature through the day:
@@ -59,7 +59,6 @@ export function CurveEditor({
   };
   const clock = wrap === 24;
   const ticks = clock ? [6, 12, 18] : wrap ? [90, 180, 270] : [];
-  const fmtX = (x: number) => (!clock && wrap ? compass(x) : wrap ? `${String(Math.floor(x)).padStart(2, "0")}:${String(Math.round((x % 1) * 60)).padStart(2, "0")}` : `${+x.toFixed(2)}`);
   return (
     <div className="curve">
       <svg width={W} height={H} style={{ display: "block", background: "var(--panel-2, rgba(127,127,127,0.08))", borderRadius: 4 }}>
@@ -73,8 +72,14 @@ export function CurveEditor({
       {order.map(([, i]) => (
         <div key={i} className="row small" style={{ gap: 4, marginTop: 2 }}>
           <span className="muted">at</span>
-          <NumberInput value={points[i][0]} width={56} min={wrap ? 0 : undefined} max={wrap ?? undefined} step={clock ? 0.25 : wrap ? 15 : undefined} onChange={(x) => set(i, [x, points[i][1]], `cx-${i}`)} />
-          <span className="muted" style={{ minWidth: 34 }}>{wrap ? fmtX(points[i][0]) : unitIn}</span>
+          {clock ? (
+            <TimeInput value={Math.round(points[i][0] * 60)} max={1440} onChange={(m) => set(i, [m / 60, points[i][1]], `cx-${i}`)} />
+          ) : (
+            <>
+              <NumberInput value={points[i][0]} width={56} min={wrap ? 0 : undefined} max={wrap ?? undefined} step={wrap ? 15 : undefined} onChange={(x) => set(i, [x, points[i][1]], `cx-${i}`)} />
+              <span className="muted" style={{ minWidth: 34 }}>{wrap ? compass(points[i][0]) : unitIn}</span>
+            </>
+          )}
           <span className="muted">→</span>
           <NumberInput value={+(points[i][1] * scale).toFixed(2)} width={64} onChange={(y) => set(i, [points[i][0], y / scale], `cy-${i}`)} />
           {unitOut}

@@ -593,7 +593,7 @@ function BackupsSection({ onRestore, onError }: { onRestore: (p: Project) => voi
     const m = /project-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(n);
     if (!m) return n;
     const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
-    return d.toLocaleString();
+    return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" });
   };
   const restore = (n: string) =>
     api

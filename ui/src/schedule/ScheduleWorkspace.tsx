@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
 import { Icon } from "../icons";
 import { swatch } from "../create/GeneratorEditor";
-import { addMode, describeStart, hhmm, parseHhmm, removeMode, starterSlots, SUN_EVENTS, timeline, updateMode } from "../library";
-import { fresh, signalLabel, signalNames } from "../signals";
+import { addMode, describeStart, hhmm, removeMode, starterSlots, SUN_EVENTS, timeline, updateMode } from "../library";
+import { fresh, formatSignal, signalLabel, signalNames } from "../signals";
 import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Start, SunEvent } from "../types";
-import { NumberInput } from "../ui";
+import { NumberInput, SignalValueInput, TimeInput } from "../ui";
 import { LocationFinder } from "./LocationFinder";
 import { NowPlayingLine } from "../NowPlayingLine";
 
@@ -294,15 +294,7 @@ function SlotRow({
             ))}
           </select>
           {st.kind === "clock" ? (
-            <input
-              type="time"
-              value={hhmm(st.minute)}
-              onChange={(e) => {
-                const m = parseHhmm(e.target.value);
-                if (m !== null) setStart({ kind: "clock", minute: m }, "time");
-              }}
-              style={{ width: 96 }}
-            />
+            <TimeInput value={st.minute} onChange={(m) => setStart({ kind: "clock", minute: m }, "time")} />
           ) : (
             <span className="row" style={{ gap: 2 }} title="Minutes before (−) or after (+) the sun event">
               <NumberInput value={st.offset} step={5} width={56} onChange={(v) => setStart({ ...st, offset: Math.round(v) }, "offset")} />
@@ -419,8 +411,8 @@ function SlotRow({
               <option value="above">is above</option>
               <option value="below">is below</option>
             </select>
-            <NumberInput value={alt.value} width={64} onChange={(x) => onChange({ ...slot, instead: { ...alt, value: x } }, "alt-value")} />
-            <span className={holds ? "warn" : "muted"}>{v === null ? "(no value yet)" : `now ${Math.round(v * 10) / 10}${holds ? ": showing it" : ""}`}</span>
+            <SignalValueInput signal={alt.signal} value={alt.value} onChange={(x) => onChange({ ...slot, instead: { ...alt, value: x } }, "alt-value")} />
+            <span className={holds ? "warn" : "muted"}>{v === null ? "(no value yet)" : `now ${alt.signal === "time.hour" ? formatSignal(alt.signal, v) : Math.round(v * 10) / 10}${holds ? ": showing it" : ""}`}</span>
             <button
               className="ghost small"
               onClick={() => {

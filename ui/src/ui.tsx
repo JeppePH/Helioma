@@ -1,5 +1,6 @@
 // Small shared controls.
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { hhmm } from "./library";
 import type { ColorOrder, Corner, Rgb } from "./types";
 import { COLOR_ORDERS } from "./templates";
 
@@ -60,20 +61,6 @@ export function NumberInput({
     if (text !== null) setText(showNumber(v));
     if (v !== value) onChange(v);
   };
-  const arrow = (dir: 1 | -1) => (
-    <button
-      type="button"
-      tabIndex={-1}
-      aria-label={dir > 0 ? "Increase" : "Decrease"}
-      // Keep focus (and the typed text) in the box while an arrow is clicked.
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={(e) => nudge(dir, e.shiftKey)}
-    >
-      <svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true">
-        <path d={dir > 0 ? "M0.5 4.5 4 1 7.5 4.5" : "M0.5 0.5 4 4 7.5 0.5"} fill="none" stroke="currentColor" strokeWidth="1.3" />
-      </svg>
-    </button>
-  );
   return (
     <span className="number-box" style={{ width }}>
       <input
@@ -108,12 +95,109 @@ export function NumberInput({
           if ((min === undefined || v >= min) && (max === undefined || v <= max) && v !== value) onChange(v);
         }}
       />
-      <span className="number-steps">
-        {arrow(1)}
-        {arrow(-1)}
-      </span>
+      <StepArrows onStep={nudge} />
     </span>
   );
+}
+
+/** The small up/down arrows inside a number or time box. */
+function StepArrows({ onStep }: { onStep: (dir: 1 | -1, big: boolean) => void }) {
+  const arrow = (dir: 1 | -1) => (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={dir > 0 ? "Increase" : "Decrease"}
+      // Keep focus (and the typed text) in the box while an arrow is clicked.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => onStep(dir, e.shiftKey)}
+    >
+      <svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true">
+        <path d={dir > 0 ? "M0.5 4.5 4 1 7.5 4.5" : "M0.5 0.5 4 4 7.5 0.5"} fill="none" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
+    </button>
+  );
+  return (
+    <span className="number-steps">
+      {arrow(1)}
+      {arrow(-1)}
+    </span>
+  );
+}
+
+/** A typed 24-hour time as minutes of the day: "19:30", "19.30", "1930", "730" or "7". Null if it isn't a time up to `max`. */
+export function readTime(text: string, max = 1439): number | null {
+  const m = /^(\d{1,2})(?:[:.,]?(\d{2}))?$/.exec(text.trim());
+  if (!m) return null;
+  const minutes = Number(m[2] ?? 0);
+  const v = Number(m[1]) * 60 + minutes;
+  return minutes < 60 && v <= max ? v : null;
+}
+
+/** The next whole multiple of `step` minutes up or down, going round midnight (or stopping at 24:00 when `max` is 1440). */
+export function stepTime(minute: number, dir: 1 | -1, step: number, max = 1439): number {
+  const q = minute / step;
+  const next = (dir > 0 ? Math.floor(q) + 1 : Math.ceil(q) - 1) * step;
+  return max >= 1440 ? Math.min(1440, Math.max(0, next)) : (next + 1440) % 1440;
+}
+
+/**
+ * Time of day in minutes, always shown and typed as 24-hour HH:MM. The browser's own time box follows the
+ * PC's language and shows AM/PM on an English (US) one. Up/down step a quarter of an hour, with Shift an hour.
+ */
+export function TimeInput({
+  value,
+  onChange,
+  max = 1439,
+  width = 72,
+}: {
+  value: number;
+  onChange: (minute: number) => void;
+  /** 1440 also allows 24:00, the end of the day. */
+  max?: 1439 | 1440;
+  width?: number;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const nudge = (dir: 1 | -1, big: boolean) => {
+    const v = stepTime((text === null ? null : readTime(text, max)) ?? value, dir, big ? 60 : 15, max);
+    if (text !== null) setText(hhmm(v));
+    if (v !== value) onChange(v);
+  };
+  return (
+    <span className="number-box" style={{ width }}>
+      <input
+        type="text"
+        inputMode="numeric"
+        className="number-input"
+        aria-label="Time, 24-hour"
+        value={text ?? hhmm(value)}
+        onFocus={(e) => {
+          setText(hhmm(value));
+          e.target.select();
+        }}
+        // What could be read is already applied; anything else goes back to the old value.
+        onBlur={() => setText(null)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+          else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            nudge(e.key === "ArrowUp" ? 1 : -1, e.shiftKey);
+          }
+        }}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = readTime(e.target.value, max);
+          if (v !== null && v !== value) onChange(v);
+        }}
+      />
+      <StepArrows onStep={nudge} />
+    </span>
+  );
+}
+
+/** A box for a value of `signal`: a time box for the clock, else a number. */
+export function SignalValueInput({ signal, value, onChange }: { signal: string; value: number; onChange: (v: number) => void }) {
+  if (signal === "time.hour" && value >= 0 && value <= 24) return <TimeInput value={Math.round(value * 60)} max={1440} onChange={(m) => onChange(m / 60)} />;
+  return <NumberInput value={value} width={64} onChange={onChange} />;
 }
 
 export function CornerSelect({ value, onChange }: { value: Corner; onChange: (v: Corner) => void }) {

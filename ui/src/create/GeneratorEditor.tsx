@@ -11,8 +11,8 @@ import type {
   Space,
   Stop,
 } from "../types";
-import { ColorInput, NumberInput, Slider, rgbCss } from "../ui";
-import { hhmm, parseHhmm } from "../library";
+import { ColorInput, NumberInput, TimeInput, Slider, rgbCss } from "../ui";
+import { hhmm } from "../library";
 import { addPoint, barRange, changeSignal, colorAtValue, newColorFollow, sortPoints, stopsNow } from "./colorFollow";
 import { colorAt, GENERATORS, PALETTES, stopsCss } from "./generators";
 import { compass, driftOnPlan, formatSignal, lightsValue, signalLabel, signalUnit, windFromForPlan, wrapOf } from "../signals";
@@ -1110,16 +1110,9 @@ function ColorFollowPanel({
         return (
           <div key={i} className="cf-row">
             {clock ? (
-              <input
-                type="time"
-                value={show(p.at)}
-                onChange={(e) => {
-                  const m = parseHhmm(e.target.value);
-                  if (m !== null) set(i, { at: m / 60 }, "at");
-                }}
-                onBlur={sort}
-                style={{ width: 116 }}
-              />
+              <span onBlur={sort}>
+                <TimeInput value={Math.round(p.at * 60) % 1440} onChange={(m) => set(i, { at: m / 60 }, "at")} />
+              </span>
             ) : (
               <span className="row" style={{ gap: 4 }} onBlur={sort}>
                 <NumberInput value={p.at} width={76} min={wrap ? 0 : undefined} max={wrap ?? undefined} onChange={(v) => set(i, { at: v }, "at")} />
