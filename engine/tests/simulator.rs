@@ -227,6 +227,7 @@ async fn pretended_weather_and_another_time_leave_the_lights_alone() {
         at: "2026-06-21T12:00".into(),
         mode: None,
         signals: BTreeMap::from([("weather.cloud_cover".into(), clouds)]),
+        draft: None,
     };
     let (v, l) = sim::evaluate(
         &project,
@@ -278,6 +279,7 @@ async fn pretended_weather_and_another_time_leave_the_lights_alone() {
             at: String::new(),
             mode: Some(None),
             signals: BTreeMap::new(),
+            draft: None,
         },
         at("2026-12-21T07:30"),
         &tz,
@@ -340,6 +342,7 @@ async fn the_scene_open_in_scenes_is_simulated() {
                 at: "2026-12-21T16:33".into(),
                 mode: Some(None),
                 signals: BTreeMap::from([("weather.cloud_cover".into(), clouds)]),
+                draft: None,
             },
         )
         .unwrap()
@@ -417,6 +420,66 @@ async fn simulation_drives_the_lights_and_hands_them_back() {
     sim::stop(&shared);
     wait().await;
     assert!(sent()[2] > 0, "{:?}", sent());
+}
+
+/// The scene open in Scenes shows on the canvas only: what the strips get does not change, also
+/// not while it is simulated.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_scene_is_drawn_for_the_canvas_and_stays_off_the_strips() {
+    use helioma_engine::draft::DraftOf;
+    let dir = tempfile::tempdir().unwrap();
+    let shared = load(dir.path());
+    tokio::spawn(app::run_output(shared.clone()));
+    tokio::spawn(sim::run_simulation(shared.clone()));
+    let wait = || tokio::time::sleep(std::time::Duration::from_millis(1700));
+    wait().await;
+    // The first pixel's colour, at the end of the encoded preview.
+    let first = |all: Vec<u8>, pixels: usize| all[all.len() - pixels * 3..][..3].to_vec();
+    let n = shared.preview.lock().unwrap().rgb.len() / 3;
+    let strips = || shared.preview.lock().unwrap().rgb[..3].to_vec();
+    let of = DraftOf {
+        scene_id: "night".into(),
+        space: None,
+    };
+    let canvas = || first(shared.draft.lock().unwrap().pixels(&shared, &of), n);
+    let before = strips();
+    assert!(before[2] > 0, "{before:?}");
+    // The night scene is red-orange: no blue.
+    let drawn = canvas();
+    assert!(drawn[0] > 0 && drawn[2] == 0, "{drawn:?}");
+
+    // The same scene on the strips looks as the canvas said it would.
+    shared
+        .set_editor(Some(helioma_engine::editor::PreviewRequest {
+            scene_id: Some("night".into()),
+            ..Default::default()
+        }))
+        .unwrap();
+    wait().await;
+    assert_eq!(strips(), drawn);
+    shared.set_editor(None).unwrap();
+    wait().await;
+    assert_eq!(strips(), before);
+
+    // Simulated for the canvas only: the strips and the picture of them stay as they are.
+    sim::set(
+        &shared,
+        SimRequest {
+            at: "2026-12-21T12:00".into(),
+            mode: Some(None),
+            draft: Some(of.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(sim::on_lights(&shared).is_none());
+    assert_eq!(
+        sim::view_now(&shared).unwrap().0.scene.as_deref(),
+        Some("night")
+    );
+    wait().await;
+    assert_eq!(strips(), before);
+    assert_eq!(canvas(), drawn);
 }
 
 #[test]
@@ -659,6 +722,7 @@ fn a_space_with_its_own_mode_is_simulated_with_it() {
         at: String::new(),
         mode: None,
         signals: BTreeMap::new(),
+        draft: None,
     };
     let (view, lights) = sim::sim_lights(&p, &light, &Signals::default(), &req, at, &tz);
     assert_eq!(view.scene.as_deref(), Some("night"));

@@ -11,10 +11,10 @@ import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
 import { SpacePicker } from "./SpacePicker";
 import { nowPlaying } from "./nowPlaying";
-import { NowPlayingContext } from "./NowPlayingLine";
+import { NowPlayingContext, OnStripsContext } from "./NowPlayingLine";
 import { mergeLight, spaceById, spaceLight, spaceSchedule, toSpacePatch, type LightPatch } from "./spaces";
 import { useSimulation } from "./sim/useSimulation";
-import type { EditorPreview, Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
+import type { DraftOf, EditorPreview, Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
 
 type Workspace = "map" | "create" | "schedule" | "inputs" | "live" | "system";
@@ -52,8 +52,6 @@ export function App() {
   const health = usePoll<Health>("/api/health", 1000);
   const session = useSession();
   useSessionTitle(session.data);
-  // The day simulator: shown on the canvas in Scenes and Live (Scenes: the scene being edited through the day).
-  const sim = useSimulation(ws === "create" || ws === "live", ws === "create", schedule.data?.now);
   // Bumped when another session is opened, so every workspace starts fresh.
   const [generation, setGeneration] = useState(0);
 
@@ -65,6 +63,20 @@ export function App() {
   // Bumped to start drawing a new space on the Mapping canvas.
   const [newSpaceAsk, setNewSpaceAsk] = useState(0);
   useEffect(() => localStorage.setItem("editingScene", editing ?? ""), [editing]);
+  // "Show on strips" in Scenes and Mapping: the open scene takes the strips from Live while it is on.
+  // Never remembered, and off again on every other page.
+  const [onStrips, setOnStrips] = useState(false);
+  const openScene = (saved?.project.scenes ?? []).find((s) => s.id === editing) ?? null;
+  // Until then the open scene is drawn on the Scenes canvas only.
+  const draft: DraftOf | null = ws === "create" && openScene && !onStrips ? { scene_id: openScene.id, space } : null;
+  // The day simulator: shown on the canvas in Scenes and Live (Scenes: the scene being edited through the day).
+  const sim = useSimulation(ws === "live" || (ws === "create" && openScene !== null), ws === "create", schedule.data?.now, draft);
+  const goTo = (w: Workspace) => {
+    if (w !== "create" && w !== "map") setOnStrips(false);
+    // A scene simulated in Scenes must not move to the strips by opening Live.
+    if (ws === "create" && w !== "create") sim.stop();
+    setWs(w);
+  };
 
   const loadSaved = useCallback(
     () =>
@@ -130,46 +142,55 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.value, saved, projectDirty]);
 
-  // Live (or Home Assistant) decides what plays. Scenes and Modes only borrow the lights while open:
-  // the scene open in Scenes (or the mode previewed in Modes) plays, so edits show on the strips, and
-  // leaving the page gives the lights back to Live's choice. Nothing here changes Live's choice or
-  // ends its mode. The engine ends the preview by itself when the renewals stop.
+  // Live (or Home Assistant) decides what plays. The other pages only borrow the lights when asked to:
+  // "Show on strips" in Scenes and Mapping plays the open scene, so edits show on the strips, and
+  // "Preview" in Modes plays a mode. Turning it off or leaving gives the lights back to Live's choice.
+  // Nothing here changes that choice or ends its mode. The engine ends the preview by itself when the
+  // renewals stop.
   const [previewMode, setPreviewMode] = useState<string | null>(null);
   useEffect(() => {
     if (ws !== "schedule") setPreviewMode(null);
   }, [ws]);
-  const sceneJson = JSON.stringify(editingScene);
   const savedIds = saved?.project;
   const editorAsk: {
     space: string | null;
     scene_id?: string;
     mode?: string;
   } | null =
-    ws === "create" && editingScene && (savedIds?.scenes ?? []).some((s) => s.id === editingScene.id)
-      ? { space, scene_id: editingScene.id }
+    (ws === "create" || ws === "map") && onStrips && openScene
+      ? { space, scene_id: openScene.id }
       : ws === "schedule" && previewMode && (savedIds?.modes ?? []).some((m) => m.id === previewMode)
         ? { space, mode: previewMode }
         : null;
   const editorKey = JSON.stringify(editorAsk);
   const editorOn = useRef(false);
+  const editorAsked = useRef(false);
+  editorAsked.current = editorAsk !== null;
   useEffect(() => {
     if (!editorAsk) {
       if (editorOn.current) void api.del("/api/editor").then(schedule.reload, () => undefined);
       editorOn.current = false;
       return;
     }
-    // Opening (or editing) claims the lights; the renewals only keep the same preview going, so a
+    // Turning it on (or picking another scene) claims the lights; the renewals only keep the same preview going, so a
     // change from Live or Home Assistant in the meantime is not undone.
     let renew = false;
+    let ended = false;
     const send = () =>
       api
         .put<EditorPreview | null>("/api/editor", { ...editorAsk, renew })
         .then((p) => {
+          if (ended) {
+            // Turned off while the answer was on its way.
+            if (p !== null && !editorAsked.current) void api.del("/api/editor").then(schedule.reload, () => undefined);
+            return;
+          }
           renew = true;
           editorOn.current = p !== null;
           if (p === null) {
             // Live or Home Assistant took the lights back: stop asking.
             window.clearInterval(t);
+            setOnStrips(false);
             if (editorAsk.mode) setPreviewMode(null);
             schedule.reload();
           }
@@ -177,9 +198,12 @@ export function App() {
         .catch(() => undefined);
     void send().then(schedule.reload);
     const t = window.setInterval(() => void send(), 4000);
-    return () => window.clearInterval(t);
+    return () => {
+      ended = true;
+      window.clearInterval(t);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorKey, ws === "create" ? sceneJson : ""]);
+  }, [editorKey]);
   // Closing the window gives the lights back at once (the engine also would, a few seconds later).
   useEffect(() => {
     const off = () => {
@@ -221,6 +245,17 @@ export function App() {
   const setScopedLight = (p: LightPatch) => setLightNow(space ? toSpacePatch(space, p) : p);
   // The line over the canvas: what plays on the picked space (or the house) and who set it.
   const playing = saved && light && !sim.running ? nowPlaying(saved.project, light, schedule.data, space, schedule.data?.editor) : null;
+
+  const strips =
+    ws === "create" || ws === "map"
+      ? {
+          on: onStrips && openScene !== null,
+          toggle: () => setOnStrips(!onStrips),
+          scene: openScene?.name ?? null,
+          canvasOnly: draft !== null,
+          simulating: sim.running,
+        }
+      : null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -264,7 +299,7 @@ export function App() {
             space={space}
             onPick={setSpace}
             onNew={() => {
-              setWs("map");
+              goTo("map");
               setNewSpaceAsk((n) => n + 1);
             }}
           />
@@ -285,7 +320,7 @@ export function App() {
           // Setting up and running the lights first; what drives them over the day in a group of its own.
           <nav key={gi} className="tabs">
             {group.map(([w, label, icon]) => (
-              <button key={w} className={ws === w ? "active" : ""} onClick={() => setWs(w)}>
+              <button key={w} className={ws === w ? "active" : ""} onClick={() => goTo(w)}>
                 <Icon name={icon} size={15} />
                 {label}
               </button>
@@ -332,7 +367,7 @@ export function App() {
         </button>
         <button
           className={`settings-tab ${ws === "system" ? "active" : ""}`}
-          onClick={() => setWs("system")}
+          onClick={() => goTo("system")}
           title="System: power and output, remote access, backups"
         >
           <Icon name="settings" size={15} />
@@ -365,6 +400,7 @@ export function App() {
       {check.warnings.length > 0 && ws === "map" && <div className="banner warn">{check.warnings.join(" · ")}</div>}
 
       <NowPlayingContext.Provider value={playing}>
+        <OnStripsContext.Provider value={strips}>
         <div
           key={generation}
           style={{
@@ -401,6 +437,7 @@ export function App() {
               savedProject={saved.project}
               lightsScene={lightsScene}
               onLight={setScopedLight}
+              draft={draft}
               space={space}
               signals={signals.data}
               sim={sim}
@@ -421,7 +458,7 @@ export function App() {
               onPreviewMode={setPreviewMode}
               onSimulate={(mode) => {
                 sim.start(mode);
-                setWs("live");
+                goTo("live");
               }}
             />
           )}
@@ -477,6 +514,7 @@ export function App() {
             </div>
           )}
         </div>
+        </OnStripsContext.Provider>
       </NowPlayingContext.Provider>
     </div>
   );

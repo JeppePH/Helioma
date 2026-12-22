@@ -136,8 +136,9 @@ real colours the engine sends (polled from `/api/preview`).
 
 **Saving.** Map changes (nodes, strips, zones, floor plan) wait for **Save** (Ctrl+S); **Preview on lights** sends them to the
 lights at once before you save, and **Revert** drops them. Scenes, modes and settings save on their own half a second after a
-change; Ctrl+Z / Ctrl+Y undo and redo everywhere. While you edit a scene it is shown on the lights (switch off **Show on the
-lights while editing** to only see it on the map); leaving Scenes gives them back to what Live picked.
+change; Ctrl+Z / Ctrl+Y undo and redo everywhere. A scene open in Scenes shows on the canvas only, while the strips keep
+playing what Live picked. **Show on strips** (at the top of the canvas in Scenes and Mapping) plays it on the strips too, with
+a blue frame round the canvas; turning it off, or opening another page, gives the strips back to Live's choice.
 
 ### Map: nodes, outputs and fixtures
 
@@ -210,7 +211,7 @@ a scene is picked, and a picked scene ends the mode (**Manual**) and stays until
 ### Day simulator
 
 **Simulate a day** (on the map in Live and Scenes, and next to a mode in Modes) shows what the lights would do at any
-date, time and weather, on the map and on the lights alike (what you see is what the lights send). An amber frame
+date, time and weather, on the map and on the lights alike (in Scenes on the lights only with **Show on strips**). An amber frame
 marks the map while it simulates; **Back to now** returns the lights to real time with a short blend.
 The bar under the map has a date, a 24-hour scrubber (night, twilight and day from the site's sun times, with the
 mode's slots under it), Play at 1, 2 or 5 minutes per day, weather presets (clear, cloudy, rain, storm, snow, windy),

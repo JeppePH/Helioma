@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { DraftOf } from "./types";
 
 /** What the lights show: fixture id -> RGB bytes in wiring order. */
 export type PreviewMap = Map<string, Uint8Array>;
@@ -29,9 +30,21 @@ export function parsePreview(buf: ArrayBuffer): PreviewMap {
 /** Frames per second the map shows the lights at. */
 export const PREVIEW_FPS = 30;
 
-/** Poll the live preview PREVIEW_FPS times a second while `enabled` (paused while the window is hidden). */
-export function usePreview(enabled: boolean): PreviewMap | null {
+/** Where the engine gives the pixels: what the strips show, or a scene drawn for the canvas only. */
+export function previewUrl(draft: DraftOf | null): string {
+  if (!draft) return "/api/preview";
+  const q = new URLSearchParams({ scene: draft.scene_id });
+  if (draft.space) q.set("space", draft.space);
+  return `/api/preview?${q.toString()}`;
+}
+
+/**
+ * Poll the live preview PREVIEW_FPS times a second while `enabled` (paused while the window is hidden).
+ * With `draft`, that scene as the strips would show it, while they keep playing Live's choice.
+ */
+export function usePreview(enabled: boolean, draft: DraftOf | null = null): PreviewMap | null {
   const [data, setData] = useState<PreviewMap | null>(null);
+  const url = previewUrl(draft);
   useEffect(() => {
     if (!enabled) return;
     let stop = false;
@@ -41,7 +54,7 @@ export function usePreview(enabled: boolean): PreviewMap | null {
     const tick = async () => {
       if (!document.hidden) {
         try {
-          const r = await fetch("/api/preview");
+          const r = await fetch(url);
           if (r.ok && !stop) setData(parsePreview(await r.arrayBuffer()));
         } catch {
           // engine away; keep the last frame
@@ -57,7 +70,7 @@ export function usePreview(enabled: boolean): PreviewMap | null {
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [enabled, url]);
   return data;
 }
 
@@ -86,11 +99,11 @@ export function parseContent(buf: ArrayBuffer): ContentImage | null {
 /**
  * Poll the content image about 8 times a second while `enabled`. The engine draws the scene its
  * frame loop renders (signal links applied), so the canvas shows exactly what the strips get;
- * `scene` (the draft) only makes it fetch again at once after an edit.
+ * `scene` only makes it fetch again at once after an edit. With `draft`, that scene is drawn instead.
  */
-export function useContent(scene: unknown, enabled: boolean): ContentImage | null {
+export function useContent(scene: unknown, enabled: boolean, draft: DraftOf | null = null): ContentImage | null {
   const [img, setImg] = useState<ContentImage | null>(null);
-  const body = enabled ? JSON.stringify({ cols: 200 }) : "";
+  const body = enabled ? JSON.stringify({ cols: 200, draft }) : "";
   const changed = enabled ? JSON.stringify(scene) : "";
   useEffect(() => {
     if (!enabled) {
