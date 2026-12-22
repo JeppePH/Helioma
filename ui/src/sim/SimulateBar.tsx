@@ -4,7 +4,7 @@ import { swatch } from "../create/GeneratorEditor";
 import { Icon } from "../icons";
 import { formatSignal, signalLabel } from "../signals";
 import type { LightState, Project, SavedScene, SignalsView, SimGlance, SunEvent } from "../types";
-import { Slider } from "../ui";
+import { Slider, TimeInput } from "../ui";
 import { frameLabel, hm, minuteOf, skyGradient, SPEEDS, WEATHER_PRESETS, WEATHER_SLIDERS, whyLinks } from "./simulate";
 import type { Simulation } from "./useSimulation";
 
@@ -81,14 +81,7 @@ function SimulateBar({ sim, project, light, signals, noMode, openScene, canvasOn
             <Icon name="modes" size={14} /> Simulate
           </b>
           <input type="date" value={s.date} onChange={(e) => e.target.value && sim.change((x) => ({ ...x, date: e.target.value }))} />
-          <input
-            type="time"
-            value={hm(Math.floor(s.minute))}
-            onChange={(e) => {
-              const m = minuteOf(e.target.value);
-              if (m !== null) sim.change((x) => ({ ...x, minute: m }));
-            }}
-          />
+          <TimeInput value={Math.floor(s.minute)} onChange={(m) => sim.change((x) => ({ ...x, minute: m }))} />
           <button className={`icon-btn ${sim.playing ? "on" : ""}`} onClick={() => sim.play(sim.playing ? null : (SPEEDS[0] as number))} title={sim.playing ? "Pause" : "Play the day"}>
             <Icon name={sim.playing ? "pause" : "play"} size={13} />
           </button>
