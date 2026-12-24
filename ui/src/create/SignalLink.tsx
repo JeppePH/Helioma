@@ -162,7 +162,7 @@ export function SignalButton({ linked, open, paused, title, onClick }: { linked:
   );
 }
 
-const ICON: Record<string, string> = {
+const ICON: Record<string, ReactNode> = {
   "sun.elevation": "☀",
   "time.hour": "◷",
   "weather.cloud_cover": "☁",
@@ -171,7 +171,8 @@ const ICON: Record<string, string> = {
   "weather.wind_speed": "≋",
   "weather.wind_gusts": "≋",
   "weather.wind_direction": "➚",
-  "weather.humidity": "💧",
+  // Drawn, because the 💧 character always shows in colour.
+  "weather.humidity": <Icon name="drop" size={13} style={{ margin: "0 auto" }} />,
 };
 
 /** A searchable list of every signal, grouped, each with its live value. */
