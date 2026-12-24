@@ -75,6 +75,10 @@ fn opens_a_0_4_project_with_the_same_house() {
     assert_eq!(gusts.value, 20.0);
     assert_eq!(p.bindings[0].in_max, 25.0);
 
+    // Brightness links gave a share of the light before version 3: 70% of it is seen as 85%.
+    assert_eq!(p.bindings[0].out_min, 1.0);
+    assert_eq!(p.bindings[0].out_max, 0.85);
+
     // Every pixel finds its node and universe.
     let frame = helioma_engine::output::OutputFrame::new(&p);
     assert_eq!(frame.pixel_count(), 240 + 64 + 60 + 120);

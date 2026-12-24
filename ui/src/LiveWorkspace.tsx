@@ -1,4 +1,5 @@
 import { swatch } from "./create/GeneratorEditor";
+import { dimming } from "./dimming";
 import { Icon } from "./icons";
 import { MapCanvas } from "./map/MapCanvas";
 import { usePlanUnderlay } from "./map/Plan";
@@ -46,6 +47,8 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
   const schedule = sp ? spaceSchedule(houseSchedule, house, sp.id) : houseSchedule;
   const picked = pickedScene(light);
   const zones = zonesIn(project, space);
+  // While a day is simulated, its bar explains the brightness instead.
+  const dimmed = sim.running ? null : dimming(project, house, sp?.id ?? null, signals);
   return (
     <div className="workspace">
       <aside className="side live-side">
@@ -93,6 +96,11 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
             style={{ width: "100%", marginTop: 14 }}
             aria-label="Brightness"
           />
+          {dimmed && (
+            <div className="small muted" title={dimmed.why}>
+              {dimmed.text}
+            </div>
+          )}
           <label
             className="row small muted"
             style={{ gap: 6, marginTop: 10 }}

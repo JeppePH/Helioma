@@ -101,7 +101,8 @@ pub fn sim_lights<Tz: TimeZone>(
         &view.signals,
         view.unix,
     ));
-    let gain = crate::state::brightness_curve(sim_light.brightness) * view.bound_brightness;
+    let bound = crate::state::brightness_curve(view.bound_brightness);
+    let gain = crate::state::brightness_curve(sim_light.brightness) * bound;
     let mut spaces = Vec::with_capacity(project.spaces.len());
     let mut boxes = Vec::new();
     for sp in &project.spaces {
@@ -131,7 +132,7 @@ pub fn sim_lights<Tz: TimeZone>(
             Some(scene) => {
                 let scene = Arc::new(scene);
                 boxes.push(([sp.x, sp.y, sp.w, sp.h], scene.clone()));
-                let k = crate::state::brightness_curve(s_light.brightness) * view.bound_brightness;
+                let k = crate::state::brightness_curve(s_light.brightness) * bound;
                 spaces.push((Some(scene), k));
             }
             None => spaces.push((None, gain * own_level)),
@@ -168,7 +169,7 @@ pub struct SimView {
     pub instead: bool,
     /// Master brightness, 0..1, before signal links.
     pub brightness: f32,
-    /// Factor from signal links on master brightness.
+    /// Factor from signal links on master brightness, on the same perceptual scale.
     pub bound_brightness: f32,
     /// Every signal as the simulated moment sees it.
     pub signals: Signals,

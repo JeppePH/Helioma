@@ -254,7 +254,7 @@ export function whyLinks(project: Project, scene: Scene | null, view: SimView): 
     const v = value(b.signal);
     out.push({
       label: "Master brightness",
-      detail: `${v === undefined ? "×1" : `×${mapBinding(b, v).toFixed(2)}`} ← ${show(b.signal)}`,
+      detail: `${v === undefined ? "×100%" : `×${Math.round(Math.min(1, Math.max(0, mapBinding(b, v))) * 100)}%`} ← ${show(b.signal)}`,
     });
   }
   return out;

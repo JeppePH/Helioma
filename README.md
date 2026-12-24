@@ -247,7 +247,10 @@ Signals steer the light in three places:
   The look **White through the day** starts a scene with this curve.
 - **Master brightness follows** in Settings: a signal's range onto the master brightness (eased over about 1.5 s), for
   example "more daylight in the room, dimmer LEDs". Brightness can use a **Curve** too; the preset **Dimmer late in the
-  evening** is full in the day, 60 % at 21:00 and 25 % at night.
+  evening** is full in the day, 60 % at 21:00 and 25 % at night. The link multiplies with the brightness set in Live, on
+  the same perceptual scale, and Live says so under the fader: "Dimmed to 48% by sun height (60%)". Links saved before
+  project version 3 gave a share of the light; they are converted when a project loads (50 % becomes 73 %), so the
+  lights stay as bright at the ends and points of each link.
 - A mode slot can show **another scene while a signal is above or below a value** ("if cloud cover is above 80 %, show
   Cozy").
 

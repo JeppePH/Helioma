@@ -294,7 +294,8 @@ export function SettingsWorkspace({ project, setProject, signals, onError, healt
               </select>
             </div>
             <div className="small muted" style={{ margin: "4px 0 8px" }}>
-              The master brightness can follow a signal, for example "dimmer when the room is bright". Values outside the range stay at the ends; a missing
+              The master brightness can follow a signal, for example "dimmer when the room is bright". It dims from the brightness set in Live, on the same
+              scale: 50% looks half as bright. Values outside the range stay at the ends; a missing
               signal leaves the brightness as it is. A layer's own settings (colour temperature, speed, opacity…) follow signals in Scenes, under the layer. To
               switch scenes on a signal, use "otherwise" on a slot in Modes.
             </div>

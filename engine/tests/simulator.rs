@@ -734,6 +734,20 @@ fn a_space_with_its_own_mode_is_simulated_with_it() {
     );
     assert!((gain - brightness_curve(0.5)).abs() < 1e-6);
     assert_eq!(lights.boxes.len(), 1);
+
+    // A brightness link multiplies with the brightness settings on their own scale, for the
+    // house and for a space with its own look.
+    let mut linked = p.clone();
+    linked.bindings = serde_json::from_value(serde_json::json!([{
+        "id": "b", "signal": "time.hour", "target": {"kind": "brightness"},
+        "in_min": 0, "in_max": 24, "out_min": 0.6, "out_max": 0.6,
+    }]))
+    .unwrap();
+    let (v, dimmed) = sim::sim_lights(&linked, &light, &Signals::default(), &req, at, &tz);
+    assert!((v.bound_brightness - 0.6).abs() < 1e-6);
+    assert!((dimmed.gain - brightness_curve(v.brightness * 0.6)).abs() < 1e-6);
+    assert!((dimmed.spaces[0].1 - brightness_curve(0.5 * 0.6)).abs() < 1e-6);
+
     // Every pixel of the strip is in the garage, so it shows the garage's scene.
     let frame = OutputFrame::new(&p);
     let (si, g, l) = frame.pixel_places().next().unwrap();
