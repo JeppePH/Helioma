@@ -54,7 +54,11 @@ pub fn lights_now(
     signals: &Signals,
     unix: i64,
 ) -> SimLights {
-    let bound = crate::signals::brightness_factor(&project.bindings, signals, unix);
+    let bound = brightness_curve(crate::signals::brightness_factor(
+        &project.bindings,
+        signals,
+        unix,
+    ));
     let gain = brightness_curve(light.level()) * bound;
     let own_base = if light.on { bound } else { 0.0 };
     let mut spaces = Vec::with_capacity(project.spaces.len());

@@ -130,7 +130,9 @@ and **Back to now** ends it at once.
   Open-Meteo every 10 minutes, with MET Norway as a backup. Needs internet.
 - **Sensors over MQTT**: set the broker, then add sensors by topic (wildcards `+` and `#`) and an optional JSON
   field. Each becomes a signal.
-- **Master brightness** can follow a signal too, with the same link panel as a scene setting.
+- **Master brightness** can follow a signal too, with the same link panel as a scene setting. It only dims, from the
+  brightness set in Live and on the same scale: Live at 80 % and a signal at 60 % gives 48 %. Live shows this under the
+  fader.
 
 **Signals now** shows every signal with its age. A signal older than 3 hours is ignored. New readings glide in:
 weather over about 2 minutes, sensors over about 4 seconds.

@@ -190,7 +190,7 @@ function SimulateBar({ sim, project, light, signals, noMode, openScene, canvasOn
                 )}
               </div>
               <div>
-                Brightness {Math.round(v.brightness * 100)}%{v.bound_brightness !== 1 ? ` × ${v.bound_brightness.toFixed(2)} from signals` : ""}
+                Brightness {Math.round(v.brightness * 100)}%{v.bound_brightness !== 1 ? ` × ${Math.round(v.bound_brightness * 100)}% from signals` : ""}
               </div>
               {links.length > 0 && (
                 <ul className="sim-links">

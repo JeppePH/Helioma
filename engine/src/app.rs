@@ -771,8 +771,8 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut power = LevelRamp::new(if light_rx.borrow().on { 1.0 } else { 0.0 }, Instant::now());
     // Per space (and one more for strips in none): [gain following the house, own gain].
     let mut space_gains: Vec<[f32; 2]> = vec![[1.0; 2]; project.spaces.len() + 1];
-    // Brightness factor from bindings, eased so sensor jumps don't flicker.
-    let mut bound_gain = 1.0f32;
+    // Brightness factor from bindings (perceived), eased so sensor jumps don't flicker.
+    let mut bound_level = 1.0f32;
     let mut fading: Option<SceneFade> = None;
     // On/off and brightness, faded (perceived level; 0 when off).
     let mut level = LevelRamp::new(light_rx.borrow().level(), Instant::now());
@@ -948,7 +948,8 @@ pub async fn run_output(shared: Arc<Shared>) {
             &glide.smooth,
             chrono::Utc::now().timestamp(),
         );
-        bound_gain += (target - bound_gain) * (period.as_secs_f32() / 1.5).min(1.0);
+        bound_level += (target - bound_level) * (period.as_secs_f32() / 1.5).min(1.0);
+        let bound_gain = state::brightness_curve(bound_level);
         let gain = state::brightness_curve(level.at(now)) * fade * bound_gain;
         let own_base = power.at(now) * fade * bound_gain;
         for (i, g) in space_gains.iter_mut().enumerate() {

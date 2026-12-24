@@ -199,9 +199,12 @@ impl Default for LightState {
 /// Longest fade, in seconds.
 pub const MAX_FADE: f32 = 600.0;
 
+/// How the eye sees light: output = perceived brightness to this power.
+pub const BRIGHTNESS_GAMMA: f32 = 2.2;
+
 /// Perceived brightness (0..1) to light output (0..1).
 pub fn brightness_curve(b: f32) -> f32 {
-    b.clamp(0.0, 1.0).powf(2.2)
+    b.clamp(0.0, 1.0).powf(BRIGHTNESS_GAMMA)
 }
 
 impl LightState {

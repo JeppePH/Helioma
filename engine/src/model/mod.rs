@@ -145,7 +145,8 @@ fn default_fps() -> u32 {
 }
 
 /// 2: wind speed and gusts in m/s (were km/h).
-pub const PROJECT_VERSION: u32 = 2;
+/// 3: master brightness links give perceived brightness (was a share of the light).
+pub const PROJECT_VERSION: u32 = 3;
 
 /// A file without a version is from before versions were counted.
 fn default_version() -> u32 {

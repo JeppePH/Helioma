@@ -345,6 +345,8 @@ impl Binding {
 }
 
 /// Master brightness factor from all brightness bindings (multiplied; 1 when there are none).
+/// On the same perceptual scale as the brightness setting: put it through
+/// [`crate::state::brightness_curve`] to get light.
 pub fn brightness_factor(bindings: &[Binding], signals: &Signals, now: i64) -> f32 {
     bindings
         .iter()
@@ -520,6 +522,9 @@ pub fn migrate_project(project: &mut crate::model::Project) {
     if project.version < 2 {
         wind_to_metres_per_second(project);
     }
+    if project.version < 3 {
+        brightness_links_to_perceived(project);
+    }
     project.version = project.version.max(crate::model::PROJECT_VERSION);
 }
 
@@ -553,6 +558,27 @@ fn wind_to_metres_per_second(project: &mut crate::model::Project) {
         .filter(|i| is_wind(&i.signal));
     for i in insteads {
         i.value = round(i.value);
+    }
+}
+
+/// What a brightness link gives was a share of the light before version 3 and is perceived
+/// brightness now, like the brightness slider. The saved ends and points are converted, so the
+/// lights stay as bright there: 50% of the light becomes 73%.
+fn brightness_links_to_perceived(project: &mut crate::model::Project) {
+    let perceived = |v: f64| {
+        if (0.0..=1.0).contains(&v) {
+            (v.powf(1.0 / crate::state::BRIGHTNESS_GAMMA as f64) * 100.0).round() / 100.0
+        } else {
+            v
+        }
+    };
+    for b in &mut project.bindings {
+        if b.target != Target::Brightness {
+            continue;
+        }
+        b.out_min = perceived(b.out_min);
+        b.out_max = perceived(b.out_max);
+        b.points.iter_mut().for_each(|p| p[1] = perceived(p[1]));
     }
 }
 
@@ -778,6 +804,28 @@ mod tests {
         migrate_layer_bindings(&mut p);
         assert_eq!(p.bindings.len(), 1);
         assert_eq!(p.scenes[0].scene.layers[0].follow[0].param, "kelvin");
+    }
+
+    #[test]
+    fn old_brightness_links_keep_their_light() {
+        let mut p: crate::model::Project = serde_json::from_value(serde_json::json!({
+            "version": 2, "name": "t", "stage": {"width": 100.0, "height": 100.0},
+            "bindings": [{"id": "b", "signal": "time.hour", "target": {"kind": "brightness"},
+                "in_min": 0, "in_max": 10, "out_min": 1, "out_max": 0.5,
+                "points": [[6, 0], [12, 1], [22, 0.25]]}],
+        }))
+        .unwrap();
+        migrate_project(&mut p);
+        let b = p.bindings[0].clone();
+        assert_eq!((b.out_min, b.out_max), (1.0, 0.73));
+        assert_eq!(b.points, vec![[6.0, 0.0], [12.0, 1.0], [22.0, 0.53]]);
+        for (now, before) in [(b.out_max, 0.5), (b.points[2][1], 0.25)] {
+            let light = crate::state::brightness_curve(now as f32);
+            assert!((light - before).abs() < 0.01, "{light} was {before}");
+        }
+        // Already converted: left alone.
+        migrate_project(&mut p);
+        assert_eq!(p.bindings[0], b);
     }
 
     #[test]
