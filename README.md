@@ -178,7 +178,8 @@ a blue frame round the canvas; turning it off, or opening another page, gives th
   spreads (even, or a fixed gap), turns the group, sets zone, colour order and LED type, makes **copies in a row**,
   and **Auto-patch…**: strips one after another on outputs and nodes, in map order, filling each output or one
   strip per output, after what is already there. Pan with right-drag, Space-drag or Alt-drag.
-- **Zones** (left tab): each strip is in one zone, shown in its colour on the map. Hide or lock a zone to work on
+- **Zones**: each strip is in one zone, shown in its colour on the map. **Zone** in the toolbar (or Z) puts the selected
+  strips in a new or existing zone, or makes an empty one when nothing is selected. The **Zones** tab (left) lists them. Hide or lock a zone to work on
   the rest. In a scene, a layer can cover only some zones (**Zones** chips under Covers).
 - **Patch** (toolbar, or P): every node and output with pixel ranges, universes and load, plus a list of problems
   (overlaps, strips past the end of an output, missing nodes, duplicate IPs). Click a row to select, double-click

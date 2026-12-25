@@ -51,6 +51,13 @@ export function addZone(p: Project, name?: string): { project: Project; id: stri
   return { project: { ...p, zones: [...zones, zone] }, id };
 }
 
+/** A new zone holding `ids` (none: an empty zone), tied to `space` when one is picked. */
+export function zoneFrom(p: Project, ids: string[], space: string | null): { project: Project; id: string } {
+  const r = addZone(p);
+  const project = space ? updateZone(r.project, r.id, { space }) : r.project;
+  return { project: ids.length > 0 ? setZone(project, ids, r.id) : project, id: r.id };
+}
+
 export function updateZone(p: Project, id: string, change: Partial<Omit<Zone, "id">>): Project {
   return {
     ...p,

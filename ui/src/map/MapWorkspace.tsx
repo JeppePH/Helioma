@@ -25,8 +25,8 @@ import {
 import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transform";
 import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, ProjectSpace, Scene, Shape } from "../types";
 import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput, Slider } from "../ui";
-import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
-import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zonesOf } from "./layout";
+import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZoneButton, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
+import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zoneFrom, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
 import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
@@ -249,6 +249,25 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
     selectFixtures(r.ids);
   };
 
+  // Zone in the toolbar: put the selected strips in a zone, or make an empty one.
+  const [zoneMenu, setZoneMenu] = useState(false);
+  const [namingZone, setNamingZone] = useState<string | null>(null);
+  useEffect(() => {
+    if (live.length === 0) setZoneMenu(false);
+  }, [live.length]);
+  const newZone = () => {
+    const r = zoneFrom(draft, live, space);
+    setDraft(r.project);
+    setZoneMenu(false);
+    // The list opens with the new zone's name ready to type over.
+    setLeftTab("zones");
+    setNamingZone(r.id);
+  };
+  const pressZone = () => {
+    if (live.length > 0) setZoneMenu(!zoneMenu);
+    else newZone();
+  };
+
   // Keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -291,11 +310,16 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       else if (e.key === "m") setTool("matrix");
       else if (e.key === "c") setTool("ring");
       else if (e.key === "b") setTool("space");
-      else if (e.key === "p") setView(view === "map" ? "patch" : "map");
+      else if (e.key === "z") {
+        // Not the key that opened it: the new zone's name field would get it.
+        e.preventDefault();
+        if (!e.repeat) pressZone();
+      } else if (e.key === "p") setView(view === "map" ? "patch" : "map");
       else if (e.key === "f") setFit((n) => n + 1);
       else if (e.key === "r" && live.length > 0) setDraft((p) => reverseMany(p, live));
       else if (e.key === "Escape") {
-        if (tool !== "select") setTool("select");
+        if (zoneMenu) setZoneMenu(false);
+        else if (tool !== "select") setTool("select");
         else selectFixtures([]);
       }
     };
@@ -350,6 +374,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             setDraft={setDraft}
             space={space}
             onSpace={setSpace}
+            naming={namingZone}
+            onNamed={() => setNamingZone(null)}
             selIds={live}
             onSelect={selectFixtures}
             hidden={hiddenZones}
@@ -360,7 +386,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
         )}
       </aside>
 
-      <div className="center">
+      <div className="center map-center">
         <div className="toolbar">
           <div className="seg-choice">
             <button className={view === "map" ? "on" : ""} onClick={() => setView("map")} title="Map (P switches)">
@@ -380,13 +406,27 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             </>
           )}
           <button className="ghost" onClick={() => setDialog({ kind: "rows" })} title="Add many strips at once, patched for you">
-            <Icon name="rows" size={15} /> Strips…
+            <Icon name="rows" size={15} />
+            <span className="lbl-draw">Strips…</span>
           </button>
+          <span className="sep" />
+          {/* The building or floor, its zones, and the picture under it: set up together. */}
+          {view === "map" && <ToolButton tool="space" cur={tool} set={setTool} label="Space" k="B" icon="building" group="place" />}
+          <ZoneButton
+            draft={draft}
+            space={space}
+            selIds={live}
+            open={zoneMenu}
+            setOpen={setZoneMenu}
+            onPress={pressZone}
+            onNew={newZone}
+            onAssign={(z) => {
+              setDraft((p) => setZone(p, live, z));
+              setZoneMenu(false);
+            }}
+          />
           {view === "map" && (
             <>
-              <span className="sep" />
-              {/* The building or floor, and the picture under it: set up together. */}
-              <ToolButton tool="space" cur={tool} set={setTool} label="Space" k="B" icon="building" />
               <button
                 className={showPlan ? "on" : "ghost"}
                 onClick={() => {
@@ -396,10 +436,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 title="Floor plan: a picture of the room under the map, with its real scale"
               >
                 <Icon name="image" size={15} />
-                Floor plan
+                <span className="lbl-place">Floor plan</span>
               </button>
-              <span className="sep" />
+              <span className="sep for-output" />
               <select
+                className="for-output"
                 title="New strips drawn on the map go to this node output"
                 value={active ? `${active.node}|${active.output}` : ""}
                 onChange={(e) => {
@@ -629,11 +670,28 @@ function useStoredSet(key: string): [Set<string>, (f: (s: Set<string>) => Set<st
   return [s, update];
 }
 
-function ToolButton({ tool, cur, set, label, k, icon }: { tool: Tool; cur: Tool; set: (t: Tool) => void; label: string; k: string; icon: IconName }) {
+function ToolButton({
+  tool,
+  cur,
+  set,
+  label,
+  k,
+  icon,
+  group = "draw",
+}: {
+  tool: Tool;
+  cur: Tool;
+  set: (t: Tool) => void;
+  label: string;
+  k: string;
+  icon: IconName;
+  /** Which labels go together when the toolbar runs out of room (styles.css). */
+  group?: "draw" | "place";
+}) {
   return (
     <button className={cur === tool ? "on" : "ghost"} onClick={() => set(tool)} title={`${label} (${k})`}>
       <Icon name={icon} size={15} />
-      {label}
+      <span className={`lbl-${group}`}>{label}</span>
     </button>
   );
 }
@@ -1527,7 +1585,8 @@ function Help({ draft }: { draft: Project }) {
           <span className="kbd">Ctrl</span> while dragging to move freely.
         </li>
         <li>
-          <b>Zones</b> (left): group the strips into zones, for example one per room, so a scene layer can light one zone on its own.
+          <b>Zone</b> (next to Space): select strips and press it to put them in a new or existing zone, for example one per room, so a scene layer can light
+          one zone on its own. The <b>Zones</b> tab on the left lists them.
         </li>
         <li>
           <b>Show on strips</b> (top) plays the scene open in Scenes on the strips instead of Live's choice, until you turn it off or open another page than
@@ -1543,7 +1602,7 @@ function Help({ draft }: { draft: Project }) {
       </div>
       <div className="small muted" style={{ marginTop: 8, lineHeight: 1.8 }}>
         <span className="kbd">V</span> select · <span className="kbd">S</span> strip · <span className="kbd">M</span> matrix · <span className="kbd">C</span>{" "}
-        circle · <span className="kbd">B</span> space · <span className="kbd">P</span> patch · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">A</span>{" "}
+        circle · <span className="kbd">B</span> space · <span className="kbd">Z</span> zone · <span className="kbd">P</span> patch · <span className="kbd">F</span> fit · <span className="kbd">Ctrl</span>+<span className="kbd">A</span>{" "}
         all · <span className="kbd">Ctrl</span>+<span className="kbd">D</span> duplicate · <span className="kbd">R</span> reverse ·{" "}
         <span className="kbd">Del</span> delete · right-drag or <span className="kbd">Space</span>-drag pans
       </div>
