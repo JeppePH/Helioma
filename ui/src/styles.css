@@ -605,3 +605,20 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .strips-btn.on { background: var(--accent-2); border-color: var(--accent-2); color: #0c1a2e; font-weight: 600; }
 /* The working scene is on the strips instead of Live's choice. */
 .strips-frame { position: absolute; inset: 0; z-index: 1; pointer-events: none; border: 3px solid var(--accent-2); box-shadow: inset 0 0 24px rgba(106, 168, 255, 0.35); }
+
+/* Zone in the Mapping toolbar */
+.toolbar:has(.menu) { z-index: 5; }
+.zone-menu .menu { min-width: 230px; max-width: 320px; }
+.zone-menu-list { max-height: 45vh; overflow: auto; display: flex; flex-direction: column; }
+.zone-menu-name { overflow: hidden; text-overflow: ellipsis; }
+
+/* The Mapping toolbar stays on one row: as the canvas narrows (a small window, or the right-hand
+   panel open) the output list shrinks, the drawing tools' labels go (icons keep their tooltips),
+   then the output list (Wiring sets it too), and last the labels of Space, Zone and Floor plan.
+   Each width is the toolbar's own at that step, plus its margins; check them when adding a button. */
+.map-center { container-type: inline-size; }
+@container (max-width: 1270px) { .toolbar select { max-width: 120px; } }
+@container (max-width: 1190px) { .toolbar .lbl-draw { display: none; } }
+@container (max-width: 965px) { .toolbar .for-output { display: none; } }
+@container (max-width: 835px) { .toolbar .lbl-place { display: none; } }
+@container (max-width: 690px) { .toolbar .sep { margin: 0 1px; } }

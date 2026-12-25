@@ -5,6 +5,7 @@ import type { Project } from "../types";
 import {
   addStripRow,
   addZone,
+  zoneFrom,
   align,
   arrayCopies,
   autoPatch,
@@ -173,6 +174,17 @@ describe("layout", () => {
     expect(p.fixtures.filter((f) => f.zone)).toHaveLength(5);
     r = { project: p, id: r.id };
     expect(patchReport(p).noZone).toBe(35);
+  });
+
+  it("makes a zone from the selection, or an empty one, in the picked space", () => {
+    const { project, ids } = install();
+    const a = zoneFrom(project, ids.slice(0, 3), "space1");
+    expect(a.project.zones?.at(-1)).toMatchObject({ id: a.id, space: "space1" });
+    expect(a.project.fixtures.filter((f) => f.zone === a.id).map((f) => f.id)).toEqual(ids.slice(0, 3));
+    const b = zoneFrom(a.project, [], null);
+    expect(b.project.zones).toHaveLength((project.zones?.length ?? 0) + 2);
+    expect(b.project.zones?.at(-1)).not.toHaveProperty("space");
+    expect(b.project.fixtures).toEqual(a.project.fixtures);
   });
 
   it("copies a group in an array with names counting on", () => {
