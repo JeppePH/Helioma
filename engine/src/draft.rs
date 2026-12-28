@@ -133,10 +133,7 @@ impl Canvas {
         let Some((_, frame)) = self.frame.as_mut() else {
             return Vec::new();
         };
-        for i in 0..frame.zone_ids.len() {
-            let level = shared.light.borrow().zone(&frame.zone_ids[i]).level();
-            frame.set_zone_gain(i, brightness_curve(level));
-        }
+        // Zones that are on are left out: this is the scene as it is made.
         frame.render_with(|si, g, l, t| lights.sample(si, g, l, t), t, 1.0, None);
         let mut out = Preview::default();
         out.update(frame);

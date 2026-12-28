@@ -26,7 +26,7 @@ import { bounds, replaceFixture, rotateFixture, setStripLength } from "../transf
 import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, ProjectSpace, Scene, Shape } from "../types";
 import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput, Slider } from "../ui";
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZoneButton, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
-import { arrayCopies, moveMany, removeMany, reverseMany, setZone, zoneFrom, zonesOf } from "./layout";
+import { arrayCopies, moveMany, removeMany, reverseMany, setZone, updateZone, zoneFrom, zonesOf } from "./layout";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
 import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
@@ -263,6 +263,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
     setLeftTab("zones");
     setNamingZone(r.id);
   };
+  // The zone whose area is drawn on the canvas; its box has the handles, and strips stay put.
+  const [areaZone, setAreaZone] = useState<string | null>(null);
+  const areaZones = zonesIn(draft, space).filter((z) => z.area && !hiddenZones.has(z.id));
+  const editingArea = view === "map" && leftTab === "zones" && tool === "select" && areaZones.some((z) => z.id === areaZone);
+  const frame: [number, number, number, number] = curSpace ? spaceBounds(curSpace) : [0, 0, draft.stage.width, draft.stage.height];
   const pressZone = () => {
     if (live.length > 0) setZoneMenu(!zoneMenu);
     else newZone();
@@ -319,6 +324,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       else if (e.key === "r" && live.length > 0) setDraft((p) => reverseMany(p, live));
       else if (e.key === "Escape") {
         if (zoneMenu) setZoneMenu(false);
+        else if (editingArea) setAreaZone(null);
         else if (tool !== "select") setTool("select");
         else selectFixtures([]);
       }
@@ -376,6 +382,16 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             onSpace={setSpace}
             naming={namingZone}
             onNamed={() => setNamingZone(null)}
+            editing={editingArea ? areaZone : null}
+            onEditArea={(id) => {
+              setAreaZone(id);
+              if (id) {
+                selectFixtures([]);
+                setTool("select");
+                setView("map");
+              }
+            }}
+            frame={frame}
             selIds={live}
             onSelect={selectFixtures}
             hidden={hiddenZones}
@@ -510,7 +526,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             <MapCanvas
               project={draft}
               selected={live}
-              onSelect={selectFixtures}
+              onSelect={editingArea ? undefined : selectFixtures}
               onMove={(ids, dx, dy, key) => setDraft((p) => moveMany(p, ids, dx, dy), key)}
               hidden={hidden}
               locked={locked}
@@ -523,6 +539,18 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               pending={pending}
               capacityLeft={capacityLeft}
               onReplace={(f, key) => setDraft((p) => replaceFixture(p, f), key)}
+              zoneAreas={areaZones}
+              layerEdit={
+                editingArea
+                  ? {
+                      layers: areaZones,
+                      selected: areaZone,
+                      onSelect: setAreaZone,
+                      onArea: (id, area, key) => setDraft((p) => updateZone(p, id, { area: { ...zonesOf(p).find((z) => z.id === id)?.area, ...area } }), key),
+                      frame,
+                    }
+                  : undefined
+              }
               contentScene={contentScene}
               nowPlaying="low"
               floorplan={plans.underlays}
@@ -1585,8 +1613,9 @@ function Help({ draft }: { draft: Project }) {
           <span className="kbd">Ctrl</span> while dragging to move freely.
         </li>
         <li>
-          <b>Zone</b> (next to Space): select strips and press it to put them in a new or existing zone, for example one per room, so a scene layer can light
-          one zone on its own. The <b>Zones</b> tab on the left lists them.
+          <b>Zone</b> (next to Space): select strips and press it to put them in a new or existing zone, for example the lights around a desk. A zone
+          is a light of its own over the scene: turn it on in <b>Live</b>. In the <b>Zones</b> tab on the left it can cover an area you draw instead of whole
+          strips, with a soft edge.
         </li>
         <li>
           <b>Show on strips</b> (top) plays the scene open in Scenes on the strips instead of Live's choice, until you turn it off or open another page than

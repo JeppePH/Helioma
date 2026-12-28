@@ -28,3 +28,4 @@ pub mod sun;
 pub mod ui;
 pub mod update;
 pub mod weather;
+pub mod zones;

@@ -58,6 +58,15 @@ export interface Zone {
   color: string;
   /** The space the zone was made in (lists only). */
   space?: string;
+  /** Its light covers this part of the canvas, on every strip that runs through it. Absent: the strips in the zone, whole. */
+  area?: ZoneArea;
+  /** How far its light fades out past the area or strips, in cm. Absent: a hard edge. */
+  soft_edge?: number;
+}
+
+/** A zone's mask on the stage: a box, or the ellipse that fills it. */
+export interface ZoneArea extends Area {
+  round?: boolean;
 }
 
 /** A building or floor: a named box on the stage (cm, top-left corner and size). */
@@ -450,8 +459,8 @@ export interface LightState {
   fade: number;
   /** Fade for changes that give none (buttons, Home Assistant without a transition), in seconds. */
   default_fade: number;
-  /** Each zone's own on/off and brightness, on top of the whole house's. A zone not listed is on at full. */
-  zones?: Record<string, ZoneLight>;
+  /** Each zone's own light, laid over what its space shows. A zone not listed is off. */
+  zone_lights?: Record<string, ZoneLight>;
   /** Each space's own light. A space not listed follows the house at full. */
   spaces?: Record<string, SpaceLight>;
   /** Who last picked the scene, mode or on/off. Absent: Live. */
@@ -496,11 +505,21 @@ export interface SpacePatch {
   mode?: string | null;
 }
 
+/** A zone's own light. Off: its strips show the space's scene. */
 export interface ZoneLight {
   on: boolean;
   /** Perceived brightness, 0..1. */
   brightness: number;
+  /** White of this colour temperature, when no scene is picked. */
+  kelvin: number;
+  scene_id?: string | null;
+  /** How it meets the scene under it; "normal": instead of it. */
+  blend: Blend;
+  fade?: number;
 }
+
+/** A change to one zone (PUT /api/state `zone_lights`). `kelvin` drops the scene. */
+export type ZonePatch = Partial<Omit<ZoneLight, "fade">>;
 
 export interface NodeHealth {
   id: string;

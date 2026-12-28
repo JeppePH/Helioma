@@ -1,3 +1,4 @@
+import { zoneLight, zonesIn } from "./spaces";
 import type { EditorPreview, LightState, Project, ScheduleStatus } from "./types";
 
 /** What plays now on the house or one space, and who decided it, for the line on the canvas. */
@@ -44,6 +45,8 @@ export function nowPlaying(
       : house;
   const sched = space && own ? (schedule?.spaces?.[space] ?? null) : schedule;
   const follows = !!space && !own;
+  const lit = zonesIn(project, space).filter((z) => zoneLight(house, z.id).on);
+  const zones = lit.length > 0 ? [`${lit.length === 1 ? "zone" : "zones"} ${lit.map((z) => z.name).join(", ")} on`] : [];
   const live = (): string => {
     if (!light.on) return "off";
     return light.mode ? `mode ${modeName(light.mode)}` : sceneName(light.scene_id);
@@ -57,6 +60,7 @@ export function nowPlaying(
       parts: [
         editor.from === "modes" ? `previewing mode ${modeName(editor.mode)} in Modes` : "working scene, not Live's choice",
         `${live()} comes back after`,
+        ...zones,
       ],
       editor: true,
     };
@@ -65,7 +69,7 @@ export function nowPlaying(
   if (!light.on) {
     return {
       scene: "Lights off",
-      parts: [!house.on && own ? `the house is off, set by ${byLabel(house)}` : setBy],
+      parts: [!house.on && own ? `the house is off, set by ${byLabel(house)}` : setBy, ...zones],
       editor: false,
     };
   }
@@ -76,7 +80,7 @@ export function nowPlaying(
   }
   return {
     scene: sceneName(light.scene_id),
-    parts: [...notes, setBy],
+    parts: [...notes, setBy, ...zones],
     editor: false,
   };
 }

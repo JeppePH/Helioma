@@ -157,6 +157,17 @@ pub fn fit_light(mut light: LightState, project: &Project) -> LightState {
     light
         .spaces
         .retain(|id, _| project.spaces.iter().any(|s| &s.id == id));
+    light
+        .zones
+        .retain(|id, _| project.zones.iter().any(|z| &z.id == id));
+    for z in light.zones.values_mut() {
+        if z.scene_id
+            .as_deref()
+            .is_some_and(|id| project.scene(id).is_none())
+        {
+            z.scene_id = None;
+        }
+    }
     for sp in light.spaces.values_mut() {
         if sp
             .scene_id

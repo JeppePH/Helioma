@@ -20,10 +20,12 @@ import {
   importLayout,
   patchReport,
   removeMany,
+  raiseZone,
   removeZone,
   reverseMany,
   rotateMany,
   setZone,
+  setZoneCover,
   updateZone,
   zonesOf,
   type AutoPatch,
@@ -53,6 +55,9 @@ export function ZonesPanel({
   onSpace,
   naming = null,
   onNamed,
+  editing = null,
+  onEditArea,
+  frame,
 }: {
   draft: Project;
   setDraft: SetDraft;
@@ -62,6 +67,11 @@ export function ZonesPanel({
   /** A zone just made: its name is focused, ready to type over. */
   naming?: string | null;
   onNamed?: () => void;
+  /** The zone whose area is being drawn on the canvas. */
+  editing?: string | null;
+  onEditArea: (zone: string | null) => void;
+  /** The picked space's box, for a new area. */
+  frame: [number, number, number, number];
   selIds: string[];
   onSelect: (ids: string[]) => void;
   hidden: Set<string>;
@@ -74,7 +84,7 @@ export function ZonesPanel({
   const members = (zone: string) => draft.fixtures.filter((f) => (f.zone ?? NO_ZONE) === zone && (zone !== NO_ZONE || !inSpace || inSpace.has(f.id)));
   const curSpace = spacesOf(draft).find((s) => s.id === space);
   const others = spacesOf(draft).filter((s) => s.id !== space);
-  const row = (id: string, name: React.ReactNode, color: string | null, assign?: React.ReactNode, remove?: React.ReactNode) => {
+  const row = (id: string, name: React.ReactNode, color: string | null, assign?: React.ReactNode, remove?: React.ReactNode, cover?: React.ReactNode) => {
     const fs = members(id);
     const px = fs.reduce((s, f) => s + f.pixel_count, 0);
     const allSel = fs.length > 0 && fs.every((f) => selIds.includes(f.id));
@@ -120,6 +130,7 @@ export function ZonesPanel({
             {locked.has(id) ? "🔒" : "🔓"}
           </button>
         </div>
+        {cover}
       </div>
     );
   };
@@ -131,9 +142,10 @@ export function ZonesPanel({
         </h3>
       </div>
       <div className="small muted" style={{ marginBottom: 8 }}>
-        Each strip is in one zone. Make one with <b>Zone</b> in the toolbar. Layers in a scene can cover only some zones. Hide or lock zones to work on the rest.
+        A zone is a light of its own over the scene, turned on in <b>Live</b> or Home Assistant. It covers its strips, or an area you draw, with a soft edge if
+        you like. Make one with <b>Zone</b> in the toolbar.
       </div>
-      {zones.map((z) =>
+      {zones.map((z, i) =>
         row(
           z.id,
           <input
@@ -163,6 +175,38 @@ export function ZonesPanel({
           <button className="ghost small" title="Remove the zone (its strips stay, without a zone)" onClick={() => setDraft((p) => removeZone(p, z.id))}>
             ✕
           </button>,
+          <div className="row zone-cover">
+            <select
+              value={z.area ? (z.area.round ? "ellipse" : "box") : "strips"}
+              title="What the zone's light covers: its strips, or every strip where it runs through an area"
+              aria-label={`${z.name} covers`}
+              onChange={(e) => {
+                const cover = e.target.value === "strips" ? null : (e.target.value as "box" | "ellipse");
+                setDraft((p) => setZoneCover(p, z.id, cover, frame));
+                onEditArea(cover ? z.id : null);
+              }}
+            >
+              <option value="strips">Its strips</option>
+              <option value="box">Area: box</option>
+              <option value="ellipse">Area: ellipse</option>
+            </select>
+            {z.area && (
+              <button className={`small ${editing === z.id ? "on" : ""}`} aria-pressed={editing === z.id} title="Move, resize and turn the area on the canvas" onClick={() => onEditArea(editing === z.id ? null : z.id)}>
+                {editing === z.id ? "Done" : "Edit"}
+              </button>
+            )}
+            <span className="grow" />
+            <label className="row small muted" style={{ gap: 4 }} title="How far the light fades out past the edge, onto the strips around it">
+              Soft edge
+              <NumberInput value={z.soft_edge ?? 0} min={0} max={1000} step={5} width={52} onChange={(v) => setDraft((p) => updateZone(p, z.id, { soft_edge: v }), `ze-${z.id}`)} />
+              cm
+            </label>
+            {i > 0 && (
+              <button className="ghost small" title={`Move up. Where zones overlap, the upper one lies on top`} aria-label={`Move ${z.name} up`} onClick={() => setDraft((p) => raiseZone(p, z.id, zones[i - 1].id))}>
+                ▲
+              </button>
+            )}
+          </div>,
         ),
       )}
       {row(NO_ZONE, <i className="muted">No zone</i>, null)}

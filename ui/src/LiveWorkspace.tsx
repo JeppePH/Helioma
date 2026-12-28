@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { swatch } from "./create/GeneratorEditor";
 import { dimming } from "./dimming";
 import { Icon } from "./icons";
@@ -7,10 +8,10 @@ import { pickedScene } from "./nowPlaying";
 import { RunningCard } from "./schedule/ScheduleWorkspace";
 import { SimStage } from "./sim/SimulateBar";
 import type { Simulation } from "./sim/useSimulation";
-import type { Health, LightState, Project, SavedScene, Scene, ScheduleStatus, SignalsView, ZoneLight } from "./types";
+import type { Blend, Health, LightState, Project, SavedScene, Scene, ScheduleStatus, SignalsView, Zone, ZoneLight, ZonePatch } from "./types";
 import { Dot, EditableValue, NumberInput } from "./ui";
 import { LIVE_HELP } from "./pageHelp";
-import { ownLook, spaceBounds, spaceById, spaceLight, spaceSchedule, spacesOf, toSpacePatch, zonesIn, type LightPatch } from "./spaces";
+import { ownLook, spaceBounds, spaceById, spaceLight, spaceSchedule, spacesOf, toSpacePatch, zoneLight, zonesIn, type LightPatch } from "./spaces";
 
 interface Props {
   project: Project;
@@ -243,47 +244,90 @@ function SpacesCard({ project, light, onLight, onPick }: { project: Project; lig
   );
 }
 
-/** Each zone on its own: on/off and brightness, on top of the whole house (also a light in Home Assistant). */
+const BLENDS: [Blend, string, string][] = [
+  ["normal", "Replace", "The zone's light instead of the scene"],
+  ["add", "Add", "The zone's light on top of the scene: the scene stays, and gets brighter"],
+  ["multiply", "Multiply", "The zone's light as a filter over the scene: tints and dims it. Dark parts stay dark"],
+];
+
+/** Each zone's own light, laid over what the space shows (also a light in Home Assistant). */
 function ZonesCard({ project, light, onLight }: { project: Project; light: LightState; onLight: (p: LightPatch) => void }) {
-  const zoneOf = (id: string): ZoneLight => light.zones?.[id] ?? { on: true, brightness: 1 };
-  const set = (id: string, z: Partial<ZoneLight>, fade?: number) =>
-    onLight({ zones: { ...(light.zones ?? {}), [id]: { ...zoneOf(id), ...z } }, ...(fade !== undefined ? { fade } : {}) });
   return (
     <div className="live-card">
       <div className="section-title">Zones</div>
-      {(project.zones ?? []).map((zone) => {
-        const z = zoneOf(zone.id);
-        return (
-          <div key={zone.id} className="row" style={{ gap: 8, marginTop: 6 }}>
-            <button
-              className={`small ${z.on ? "on" : ""}`}
-              onClick={() => set(zone.id, { on: !z.on })}
-              title={z.on ? `Turn ${zone.name} off` : `Turn ${zone.name} on`}
-              aria-pressed={z.on}
-            >
-              <Icon name="power" size={13} />
-            </button>
-            <span className="zone-dot" style={{ background: zone.color }} />
-            <span style={{ minWidth: 80 }}>{zone.name}</span>
-            <input
-              type="range"
-              className="grow"
-              min={0}
-              max={1}
-              step={0.01}
-              value={z.brightness}
-              disabled={!z.on}
-              onChange={(e) => set(zone.id, { brightness: Number(e.target.value), on: true }, 0.15)}
-              onDoubleClick={() => set(zone.id, { brightness: 1, on: true }, 0.15)}
-              title="Double-click for full brightness"
-              aria-label={`${zone.name} brightness`}
-            />
-            <span className="small muted" style={{ width: 34, textAlign: "right" }}>
-              {z.on ? `${Math.round(z.brightness * 100)}%` : "Off"}
-            </span>
+      <div className="small muted">A zone that is on lies over the scene. Off, the scene is back.</div>
+      {(project.zones ?? []).map((zone) => (
+        <ZoneCard key={zone.id} zone={zone} scenes={project.scenes ?? []} light={zoneLight(light, zone.id)} onChange={(z, fade) => onLight({ zone_lights: { [zone.id]: z }, ...(fade !== undefined ? { fade } : {}) })} />
+      ))}
+    </div>
+  );
+}
+
+function ZoneCard({ zone, scenes, light: z, onChange }: { zone: Zone; scenes: SavedScene[]; light: ZoneLight; onChange: (z: ZonePatch, fade?: number) => void }) {
+  // Settings show while the zone is on; its name opens them to set it up while off.
+  const [open, setOpen] = useState(false);
+  const scene = z.scene_id ? scenes.find((s) => s.id === z.scene_id) : undefined;
+  return (
+    <div className="zone-light">
+      <div className="row" style={{ gap: 8 }}>
+        <button className={`small ${z.on ? "on" : ""}`} onClick={() => onChange({ on: !z.on })} title={z.on ? `Turn ${zone.name} off: the scene is back` : `Turn ${zone.name} on, over the scene`} aria-pressed={z.on}>
+          <Icon name="power" size={13} />
+        </button>
+        <span className="zone-dot" style={{ background: zone.color }} />
+        <button className="ghost grow zone-light-name" onClick={() => setOpen(!open)} disabled={z.on} title={z.on ? undefined : "Set up its light before turning it on"}>
+          {zone.name}
+        </button>
+        <span className="small muted">{z.on ? `${Math.round(z.brightness * 100)}%` : "Off"}</span>
+      </div>
+      {(z.on || open) && (
+        <div className="zone-light-set">
+          <label className="small muted">Brightness</label>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={z.brightness}
+            onChange={(e) => onChange({ brightness: Number(e.target.value) }, 0.15)}
+            onDoubleClick={() => onChange({ brightness: 1 }, 0.15)}
+            title="Its own: the brightness of the house and the space do not change it. Double-click for full"
+            aria-label={`${zone.name} brightness`}
+          />
+          <label className="small muted">Light</label>
+          <select value={scene?.id ?? ""} onChange={(e) => onChange({ scene_id: e.target.value || null })} aria-label={`${zone.name} light`}>
+            <option value="">White</option>
+            {scenes.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          {!scene && (
+            <>
+              <label className="small muted">{Math.round(z.kelvin)} K</label>
+              <input
+                type="range"
+                className="kelvin-range"
+                min={2000}
+                max={6500}
+                step={100}
+                value={z.kelvin}
+                onChange={(e) => onChange({ kelvin: Number(e.target.value) }, 0.15)}
+                title="Warm to cold white"
+                aria-label={`${zone.name} colour temperature`}
+              />
+            </>
+          )}
+          <label className="small muted">Blend</label>
+          <div className="seg-choice">
+            {BLENDS.map(([id, label, title]) => (
+              <button key={id} className={`small ${z.blend === id ? "on" : ""}`} onClick={() => onChange({ blend: id })} title={title} aria-pressed={z.blend === id}>
+                {label}
+              </button>
+            ))}
           </div>
-        );
-      })}
+        </div>
+      )}
     </div>
   );
 }
