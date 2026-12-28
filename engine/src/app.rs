@@ -122,7 +122,7 @@ pub struct Shared {
     pub artnet_port: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdentifyTarget {
     Fixtures(Vec<String>),
@@ -132,6 +132,8 @@ pub enum IdentifyTarget {
         node: String,
         output: u16,
     },
+    /// The LEDs under a line drawn on the map, whichever strips they are on.
+    Line(crate::output::TestLine),
 }
 
 pub struct Options {
@@ -956,6 +958,10 @@ pub async fn run_output(shared: Arc<Shared>) {
             }
             _ => None,
         });
+        frame.light_line(match (&identify, identify_now) {
+            (Some((IdentifyTarget::Line(line), _)), Some(_)) => Some(*line),
+            _ => None,
+        });
         let fade = (start.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0);
         let target = crate::signals::brightness_factor(
             &project.bindings,
@@ -1355,6 +1361,8 @@ fn identify_mask(project: &Project, target: &IdentifyTarget) -> Vec<bool> {
             IdentifyTarget::Output { node, output } => {
                 f.patch.node == *node && f.patch.output == *output
             }
+            // Lit LED by LED (see `OutputFrame::light_line`).
+            IdentifyTarget::Line(_) => false,
         })
         .collect()
 }

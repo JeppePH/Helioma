@@ -931,6 +931,9 @@ struct Identify {
     /// With `node`: light only this output (1 to 8), every pixel it carries, wired or not.
     #[serde(default)]
     output: Option<u16>,
+    /// Or: the LEDs under a line on the map.
+    #[serde(default)]
+    line: Option<crate::output::TestLine>,
     #[serde(default = "identify_seconds")]
     seconds: f32,
 }
@@ -947,7 +950,7 @@ async fn identify(State(s): S, Json(i): Json<Identify>) -> Response {
         (false, _, _) => Some(IdentifyTarget::Fixtures(fixtures)),
         (true, Some(node), Some(output)) => Some(IdentifyTarget::Output { node, output }),
         (true, Some(n), None) => Some(IdentifyTarget::Node(n)),
-        (true, None, _) => None,
+        (true, None, _) => i.line.map(IdentifyTarget::Line),
     };
     s.identify.send_replace(target.map(|t| (t, until)));
     StatusCode::NO_CONTENT.into_response()

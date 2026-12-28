@@ -88,6 +88,11 @@ select several and align, spread or **Auto-patch** them. **Walk the strips** lig
 click where it really is. **Patch** (P) lists every output with its pixel ranges and universes, and the problems:
 overlaps, strips past the end of an output, missing nodes.
 
+**Test line** (T) checks that the strips hang where they are drawn. Draw a line across them on the map: the LEDs
+under it light white on the real strips, so in the room the light should run in the same straight line. Drag the line
+or its ends to try other spots; the strips follow as you drag. **Width** sets how wide the line is, and **Other lights
+off** keeps everything else dark meanwhile (untick it to let the scene play on). **Done** or Esc brings the lights back.
+
 ## Scenes
 
 A scene is a stack of layers. Each layer is a generator (solid colour, colour temperature, gradient, noise,
