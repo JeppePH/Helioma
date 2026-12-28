@@ -556,16 +556,12 @@ fn sky_layers_follow_the_simulated_sun_and_north() {
         mode: Some("home".into()),
         ..Default::default()
     };
-    let sky_at = |at: &str, clouds: f64| {
-        let req = SimRequest {
-            signals: BTreeMap::from([("weather.cloud_cover".into(), clouds)]),
-            ..Default::default()
-        };
+    let sky_at = |at: &str| {
         let (v, l) = sim::evaluate(
             &p,
             &light,
             &Signals::new(),
-            &req,
+            &SimRequest::default(),
             sim::parse_at(at).unwrap(),
             &tz,
         );
@@ -576,8 +572,8 @@ fn sky_layers_follow_the_simulated_sun_and_north() {
             g => panic!("{g:?}"),
         }
     };
-    let morning = sky_at("2026-06-21T07:00", 10.0);
-    let evening = sky_at("2026-06-21T20:00", 90.0);
+    let morning = sky_at("2026-06-21T07:00");
+    let evening = sky_at("2026-06-21T20:00");
     assert!(
         (60.0..120.0).contains(&morning.azimuth),
         "{}",
@@ -589,7 +585,6 @@ fn sky_layers_follow_the_simulated_sun_and_north() {
         evening.azimuth
     );
     assert!(morning.elevation > 10.0 && evening.elevation < morning.elevation + 20.0);
-    assert_eq!((morning.clouds, evening.clouds), (10.0, 90.0));
     assert_eq!(morning.north, 30.0);
 }
 

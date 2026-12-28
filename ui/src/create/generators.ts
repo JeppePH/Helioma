@@ -76,7 +76,6 @@ export const SKY: SkyParams = {
   sun_side: 0.7,
   night_side: 1,
   night: 0.5,
-  cloud_effect: 0.7,
   contrast: 1,
   sun_width: 0.5,
   saturation: 1,
@@ -130,7 +129,7 @@ export const GENERATORS: {
   {
     kind: "sky",
     label: "Sky",
-    help: "The real sky: follows the sun and the clouds, brighter on the side facing the sun",
+    help: "The real sky: follows the sun, brighter on the side facing the sun",
     make: () => ({ kind: "sky", ...SKY }),
   },
 ];
@@ -248,7 +247,7 @@ export const PRESETS: {
   {
     group: "Sky",
     label: "Soft sky",
-    make: () => ({ kind: "sky", ...SKY, sun_side: 0.35, night: 0.3, cloud_effect: 0.9, contrast: 0.7, saturation: 0.8 }),
+    make: () => ({ kind: "sky", ...SKY, sun_side: 0.35, night: 0.3, contrast: 0.7, saturation: 0.8 }),
   },
   {
     group: "Sky",

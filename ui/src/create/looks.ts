@@ -46,7 +46,7 @@ export const LOOKS: Look[] = [
   {
     // Needs a location (Inputs) and north on the floor plan.
     name: "Living sky",
-    about: "The real sky: follows the sun and the clouds",
+    about: "The real sky: follows the sun through the day",
     kind: "simple",
     scene: { layers: [layer("Sky", gen("Real sky"))] },
   },

@@ -333,12 +333,14 @@ opacity. There are seven generators, each with many settings; **+ Layer** offers
 - **Chase**: colour, background, speed, width, count, softness, direction.
 - **Sparkle**: colour, background, density, speed, decay.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
-  the side of the house facing the sun is brighter and warmer, and clouds grey and soften it. Settings: sun side,
+  the side of the house facing the sun is brighter and warmer. Settings: sun side,
   night side (brightness of the side facing away from the sun; at night every side),
-  night brightness (0 %: completely black, with blue only around sunrise and sunset), cloud effect, contrast (sun side vs shade side), sun width (narrow patch to all round),
-  colour strength, dawn and dusk glow, warmth and brightness; all of them can follow a signal. It needs the location (Inputs) for the sun, weather for the clouds, and
+  night brightness (0 %: completely black, with blue only around sunrise and sunset), contrast (sun side vs shade side), sun width (narrow patch to all round),
+  colour strength, dawn and dusk glow, warmth and brightness; all of them can follow a signal. It needs the location (Inputs) for the sun and
   **north on the plan** (Mapping › Floor plan: drag the dial so N points north). Signal `sun.azimuth` gives the
   sun's direction (degrees from north). The look **Living sky** is a scene with just this layer.
+  For clouds, put a Noise layer on top: colours from dark grey to white, blend Multiply, and its opacity following
+  the cloud cover.
 
 Projects saved with the old generators (rainbow, clouds, fire, breathe) still load, converted to the new ones.
 

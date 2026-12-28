@@ -362,7 +362,7 @@ export type Generator =
   | ({ kind: "sparkle" } & SparkleParams)
   | ({ kind: "sky" } & SkyParams);
 
-/** The sky outside. The engine fills in the sun, clouds and north; see Sky in engine/src/generators.rs. */
+/** The sky outside. The engine fills in the sun and north; see Sky in engine/src/generators.rs. */
 export interface SkyParams {
   /** How much brighter and warmer the side facing the sun is, 0..1. */
   sun_side: number;
@@ -370,8 +370,6 @@ export interface SkyParams {
   night_side: number;
   /** Night sky brightness, 0..1 (0.5: moonlit blue, 0: black between dusk and dawn). */
   night: number;
-  /** How much clouds grey and soften the light, 0..1. */
-  cloud_effect: number;
   /** Difference between sun side and shade side, 0..2 (1: as the sky is). */
   contrast: number;
   /** How far the sun side reaches round the room, 0 (narrow) ..1 (all round); 0.5 natural. */
@@ -384,10 +382,9 @@ export interface SkyParams {
   warmth: number;
   /** Overall brightness, 0..2. */
   brightness: number;
-  /** Live: sun height (°), direction (° from north), cloud cover (%), north on the plan (°). */
+  /** Live: sun height (°), direction (° from north), north on the plan (°). */
   elevation?: number;
   azimuth?: number;
-  clouds?: number;
   north?: number;
 }
 

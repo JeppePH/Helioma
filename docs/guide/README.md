@@ -104,10 +104,12 @@ fading from the one before (or at once), and holds past the ends. The bar shows 
 where it is now.
 
 The **Sky** generator shows the real sky: its colour follows the sun's height, the side of the house facing the
-sun is lit warmer, and clouds soften it. Set where north is on the floor plan for it to know which side is which.
+sun is lit warmer. Set where north is on the floor plan for it to know which side is which.
 **Sun side** sets how much the side facing the sun stands out, **Night side** how bright the side facing away is.
 Turn **Night** down to 0 % for a completely black night: the first blue then forms shortly before sunrise, turns to the
 morning glow, and after sunset the same happens in reverse.
+For clouds, add a **Noise** layer on top of the sky: give it two colours, dark grey and
+white, set the blend to Multiply, and let its opacity follow the cloud cover if you want them to come and go with the weather.
 
 ## Modes
 

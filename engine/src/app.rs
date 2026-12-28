@@ -1356,7 +1356,7 @@ fn look_scene(
     out
 }
 
-/// Sky layers follow the real sun, clouds and the plan's north.
+/// Sky layers follow the real sun and the plan's north.
 pub fn live_sky(scene: &mut Scene, north: f32, signals: &crate::signals::Signals, now: i64) {
     use crate::generators::Generator;
     if !scene
@@ -1367,14 +1367,10 @@ pub fn live_sky(scene: &mut Scene, north: f32, signals: &crate::signals::Signals
         return;
     }
     let get = |name| crate::signals::fresh(signals, name, now);
-    let (e, a, c) = (
-        get("sun.elevation"),
-        get("sun.azimuth"),
-        get("weather.cloud_cover"),
-    );
+    let (e, a) = (get("sun.elevation"), get("sun.azimuth"));
     for l in &mut scene.layers {
         if let Generator::Sky(s) = &mut l.generator {
-            s.live(e, a, c, north);
+            s.live(e, a, north);
         }
     }
 }
