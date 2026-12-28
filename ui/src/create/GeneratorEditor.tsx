@@ -681,17 +681,27 @@ export function GeneratorEditor({
         </div>
       );
     }
-    case "sky":
+    case "sky": {
+      // The engine fills these in; the saved layer only holds placeholders.
+      const now = (name: string) => links?.signals?.signals[name]?.value;
+      const [sun, from, clouds] = [now("sun.elevation"), now("sun.azimuth"), now("weather.cloud_cover")];
+      const sunText =
+        sun === undefined
+          ? " (no sun position: set the location in Inputs)"
+          : ` (now: sun ${Math.abs(Math.round(sun))}° ${sun < 0 ? "below the horizon" : "high"}${from === undefined ? "" : `, ${compassOf(from)}`}${clouds === undefined ? "" : `, clouds ${Math.round(clouds)}%`})`;
       return (
         <div className="grid2">
           <div className="small muted" style={{ gridColumn: "1 / -1" }}>
-            Follows the real sun and clouds{g.elevation !== undefined ? ` (now: sun ${Math.round(g.elevation)}° high, ${compassOf(g.azimuth ?? 180)}, clouds ${Math.round(g.clouds ?? 0)}%)` : ""}.
+            Follows the real sun and clouds{links?.signals ? sunText : ""}.
             Set north on the floor plan (Mapping › Floor plan) so the sun side is right. Use Simulate a day to see it at any hour.
           </div>
           <Row param="sun_side" label="Sun side" hint="How much brighter and warmer the side facing the sun is">
             <Slider defaultValue={dv("sun_side")} value={g.sun_side} min={0} max={1} onChange={(v) => set({ sun_side: v }, "ss")} format={pct} />
           </Row>
-          <Row param="night" label="Night" hint="How bright the night sky stays (50%: moonlit blue, 0%: completely black, with blue only around sunrise and sunset)">
+          <Row param="night_side" label="Night side" hint="How bright the side facing away from the sun is (100%: as the sky is, 0%: black). At night that is every side">
+            <Slider defaultValue={dv("night_side")} value={g.night_side ?? 1} min={0} max={2} onChange={(v) => set({ night_side: v }, "ns")} format={pct} />
+          </Row>
+          <Row param="night" label="Night" hint="Only while the sun is down: how bright the night sky stays (50%: moonlit blue, 0%: completely black, with blue only around sunrise and sunset)">
             <Slider defaultValue={dv("night")} value={g.night} min={0} max={1} onChange={(v) => set({ night: v }, "n")} format={pct} />
           </Row>
           <Row param="cloud_effect" label="Clouds" hint="How much clouds grey and soften the light">
@@ -717,6 +727,7 @@ export function GeneratorEditor({
           </Row>
         </div>
       );
+    }
     case "sparkle":
       return (
         <div className="grid2">

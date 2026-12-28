@@ -389,6 +389,9 @@ impl Default for Sparkle {
 pub struct Sky {
     /// How much brighter and warmer the side facing the sun is, 0 (even) ..1.
     pub sun_side: f32,
+    /// Brightness of the side facing away from the sun, 0 (black) ..2; 1 as the sky is. With the
+    /// sun well under the horizon every side is the night side.
+    pub night_side: f32,
     /// Night sky brightness, 0 (black between dusk and dawn) ..1; 0.5 is a moonlit blue.
     pub night: f32,
     /// How much the clouds grey and soften the light, 0..1.
@@ -419,6 +422,7 @@ impl Default for Sky {
     fn default() -> Self {
         Self {
             sun_side: 0.7,
+            night_side: 1.0,
             night: 0.5,
             cloud_effect: 0.7,
             contrast: 1.0,
@@ -533,7 +537,10 @@ impl Sky {
         c = c.map(|v| (grey + (v - grey) * sat).max(0.0));
         let warm = self.warmth.clamp(-1.0, 1.0) * 0.25;
         let tint = [1.0 + warm, 1.0, 1.0 - warm];
-        let gain = dim * night * self.brightness.clamp(0.0, 2.0);
+        // The night side: how far the pixel lies from the sun, everywhere once the sun is gone.
+        let sunlit = facing * smoothstep(-10.0, -4.0, self.elevation);
+        let shade = 1.0 + (self.night_side.clamp(0.0, 2.0) - 1.0) * (1.0 - sunlit);
+        let gain = dim * night * shade * self.brightness.clamp(0.0, 2.0);
         [0, 1, 2].map(|i| (c[i] * tint[i] * gain).max(0.0))
     }
 }
@@ -1751,6 +1758,29 @@ mod sky_tests {
         }
         for e in [0.0, 10.0, 40.0] {
             assert_eq!(black(e).sample(&at(DOWN)), sky(e, 130.0).sample(&at(DOWN)));
+        }
+    }
+
+    #[test]
+    fn night_side_dims_only_the_side_away_from_the_sun() {
+        let with = |night_side: f32, elevation: f32| Sky {
+            night_side,
+            ..sky(elevation, 180.0)
+        };
+        for e in [0.0, 25.0] {
+            // The sun is in the south: down on the plan.
+            let (dark, plain) = (with(0.0, e), with(1.0, e));
+            assert!(sum(dark.sample(&at(UP))) < 1e-4);
+            let (a, b) = (sum(dark.sample(&at(DOWN))), sum(plain.sample(&at(DOWN))));
+            assert!((a - b).abs() < 1e-4, "{a} {b}");
+            // In between it fades, and above 1 the night side gets brighter.
+            let side = sum(dark.sample(&at(LEFT))) / sum(plain.sample(&at(LEFT)));
+            assert!((0.3..0.7).contains(&side), "{side}");
+            assert!(sum(with(1.5, e).sample(&at(UP))) > sum(plain.sample(&at(UP))) * 1.4);
+        }
+        // At night there is no sun side left.
+        for p in [UP, DOWN, LEFT, RIGHT] {
+            assert!(sum(with(0.0, -15.0).sample(&at(p))) < 1e-6);
         }
     }
 
