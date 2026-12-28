@@ -1,10 +1,9 @@
 // Panels for mapping at full scale: zones, the multi-selection inspector, bulk dialogs, the patch
 // overview and layout import/export.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "../icons";
+import { useMemo, useState } from "react";
 import { freeSpot, outputCapacity, repackOutput } from "../edit";
 import { bounds } from "../transform";
-import { fixturesIn, spaceById, spacesOf, zoneSpace, zonesIn } from "../spaces";
+import { fixturesIn, spacesOf, zonesIn } from "../spaces";
 import type { Fixture, Project } from "../types";
 import { ColorOrderSelect, Modal, NumberInput } from "../ui";
 import {
@@ -52,9 +51,10 @@ export function ZonesPanel({
   toggleHidden,
   toggleLocked,
   space = null,
-  onSpace,
   naming = null,
   onNamed,
+  onNew,
+  onClose,
   editing = null,
   onEditArea,
   frame,
@@ -63,10 +63,12 @@ export function ZonesPanel({
   setDraft: SetDraft;
   /** The picked space: only its zones are listed. Null: every zone. */
   space?: string | null;
-  onSpace?: (id: string | null) => void;
   /** A zone just made: its name is focused, ready to type over. */
   naming?: string | null;
   onNamed?: () => void;
+  /** Make a zone of the selected strips, or an empty one. */
+  onNew: () => void;
+  onClose: () => void;
   /** The zone whose area is being drawn on the canvas. */
   editing?: string | null;
   onEditArea: (zone: string | null) => void;
@@ -83,7 +85,6 @@ export function ZonesPanel({
   const inSpace = space === null ? null : new Set(fixturesIn(draft, space).map((f) => f.id));
   const members = (zone: string) => draft.fixtures.filter((f) => (f.zone ?? NO_ZONE) === zone && (zone !== NO_ZONE || !inSpace || inSpace.has(f.id)));
   const curSpace = spacesOf(draft).find((s) => s.id === space);
-  const others = spacesOf(draft).filter((s) => s.id !== space);
   const row = (id: string, name: React.ReactNode, color: string | null, assign?: React.ReactNode, remove?: React.ReactNode, cover?: React.ReactNode) => {
     const fs = members(id);
     const px = fs.reduce((s, f) => s + f.pixel_count, 0);
@@ -106,7 +107,7 @@ export function ZonesPanel({
             {name}
           </div>
           <span className="small muted" style={{ whiteSpace: "nowrap" }} title={`${px.toLocaleString()} px`}>
-            {fs.length} strips
+            {plural(fs.length, "strip")}
           </span>
           {remove}
         </div>
@@ -138,12 +139,25 @@ export function ZonesPanel({
     <div className="section">
       <div className="row" style={{ marginBottom: 6 }}>
         <h3 className="grow" style={{ margin: 0 }}>
-          {curSpace ? `${curSpace.name} · zones` : "Zones"}
+          Zones{curSpace ? ` · ${curSpace.name}` : ""}
         </h3>
+        <button className="ghost small" onClick={onClose} title="Close">
+          ✕
+        </button>
       </div>
       <div className="small muted" style={{ marginBottom: 8 }}>
         A zone is a light of its own over the scene, turned on in <b>Live</b> or Home Assistant. It covers its strips, or an area you draw, with a soft edge if
-        you like. Make one with <b>Zone</b> in the toolbar.
+        you like.
+      </div>
+      <button onClick={onNew}>+ New zone{selIds.length > 0 ? ` with ${plural(selIds.length, "strip")}` : ""}</button>
+      <div className="small muted" style={{ margin: "6px 0 8px" }}>
+        {selIds.length > 0 ? (
+          <>
+            <b>Add sel.</b> puts {selIds.length === 1 ? "the selected strip" : `the ${selIds.length} selected strips`} in a zone. Close this panel for {selIds.length === 1 ? "its" : "their"} settings.
+          </>
+        ) : (
+          "Select strips on the map to put them in a zone."
+        )}
       </div>
       {zones.map((z, i) =>
         row(
@@ -209,99 +223,13 @@ export function ZonesPanel({
           </div>,
         ),
       )}
-      {row(NO_ZONE, <i className="muted">No zone</i>, null)}
-      {space !== null && others.length > 0 && (
-        <>
-          <div className="space-group">Other spaces</div>
-          {others.map((s) => (
-            <button key={s.id} className="ghost row" style={{ width: "100%", gap: 8, justifyContent: "flex-start" }} onClick={() => onSpace?.(s.id)}>
-              <span className="space-swatch" style={{ background: s.color }} />
-              <span className="grow" style={{ textAlign: "left" }}>
-                {s.name}
-              </span>
-              <span className="small muted">{plural(zonesIn(draft, s.id).length, "zone")}</span>
-            </button>
-          ))}
-          <button className="ghost small" onClick={() => onSpace?.(null)}>
-            Show all spaces
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Toolbar button. With strips selected it opens a menu to put them in a zone; otherwise it makes an empty one. */
-export function ZoneButton({
-  draft,
-  space,
-  selIds,
-  open,
-  setOpen,
-  onPress,
-  onNew,
-  onAssign,
-}: {
-  draft: Project;
-  space: string | null;
-  selIds: string[];
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  /** The button (or its key) was pressed: opens the menu, or makes an empty zone. */
-  onPress: () => void;
-  onNew: () => void;
-  onAssign: (zone: string | null) => void;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("pointerdown", close, true);
-    return () => window.removeEventListener("pointerdown", close, true);
-  }, [open, setOpen]);
-  const n = selIds.length;
-  const ids = new Set(selIds);
-  const inZones = new Set(draft.fixtures.filter((f) => ids.has(f.id)).map((f) => f.zone ?? NO_ZONE));
-  const all = (zone: string) => inZones.size === 1 && inZones.has(zone);
-  return (
-    <div className="file-menu zone-menu" ref={box}>
-      <button
-        className={open ? "on" : "ghost"}
-        onClick={onPress}
-        title={n > 0 ? `Zone (Z): put the ${plural(n, "selected strip")} in a new or existing zone` : "Zone (Z): make a new empty zone. Select strips first to put them in it"}
-      >
-        <Icon name="zone" size={15} />
-        <span className="lbl-place">Zone</span>
-        {n > 0 && <span className="muted">▾</span>}
-      </button>
-      {open && n > 0 && (
-        <div className="menu">
-          <div className="menu-label">Put {plural(n, "strip")} in</div>
-          <button className="accent-text" onClick={onNew}>
-            + New zone
-          </button>
-          <div className="zone-menu-list">
-            {zonesIn(draft, space).map((z) => (
-              <button key={z.id} className={all(z.id) ? "on" : ""} onClick={() => onAssign(z.id)}>
-                <span className="row" style={{ gap: 8, minWidth: 0 }}>
-                  <span className="space-swatch" style={{ background: z.color }} />
-                  <span className="zone-menu-name">{z.name}</span>
-                </span>
-                <span className="small muted">
-                  {(space === null && spaceById(draft, zoneSpace(draft, z))?.name) || plural(draft.fixtures.filter((f) => f.zone === z.id).length, "strip")}
-                </span>
-              </button>
-            ))}
-          </div>
-          {!all(NO_ZONE) && (
-            <>
-              <div className="menu-sep" />
-              <button onClick={() => onAssign(null)}>No zone</button>
-            </>
-          )}
-        </div>
+      {row(
+        NO_ZONE,
+        <i className="muted">No zone</i>,
+        null,
+        <button className="ghost small" disabled={selIds.length === 0} title="Take the selected strips out of their zone" onClick={() => setDraft((p) => setZone(p, selIds, null))}>
+          Add sel.
+        </button>,
       )}
     </div>
   );

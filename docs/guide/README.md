@@ -54,13 +54,20 @@ Helioma then restores what the lights were doing (on/off, brightness, scene, mod
 **Mapping** is where the strips go. Every change reaches the lights at once and is saved on its own. Ctrl+Z and
 Ctrl+Y undo and redo.
 
-The left side has three tabs:
+The left side is the wiring, in two tabs:
 
-- **Rooms**: make a zone per room or area first. Each strip is in exactly one zone. A zone can be hidden or
-  locked while you work on the rest, and it becomes its own light on the Live page and in Home Assistant.
-- **Wiring**: pick the network card, **Scan now**, and **Add** the nodes that answer. **+ Node by IP** adds one
-  that doesn't answer. Each node lists its 8 outputs with how full they are; click an output to send new strips
-  there. Clicking an output also lights it white on the real LEDs, so you can find where it hangs.
+- **Network**: pick the network card, **Scan now**, and **Add** the nodes that answer.
+- **Nodes**: the nodes in the project. Each lists its 8 outputs with how full they are; click an output to send new
+  strips there. Clicking an output also lights it white on the real LEDs, so you can find where it hangs.
+  **+ Node by IP** adds a node that doesn't answer.
+
+Three toolbar buttons each open a panel on the right. Press the button again to close it:
+
+- **Spaces** (B): the buildings or floors. **+ New space**, then click two corners on the map. Strips inside the box
+  belong to it. Pick a space to rename, move or resize it.
+- **Zones** (Z): lights of their own over the scene, on the Live page and in Home Assistant. Select strips, then
+  **+ New zone**, or **Add sel.** on an existing one. Each strip is in at most one zone. A zone can be hidden or
+  locked while you work on the rest.
 - **Floor plan**: put a drawing or photo of the room under the map, then measure a wall you know to set the
   scale (mm, cm or m).
 
@@ -72,7 +79,7 @@ Select a strip to move it, turn it or change its length. The panel on the right 
 start pixel), colour order, LED type, white balance and shape. **Pixel 0 at the other end** (R) flips its
 direction. While a strip is selected it lights on the real LEDs: pixel 0 green, fading to white.
 
-**Light** in the strip panel (or the ON/OFF pill on its row under Wiring) switches a strip off: it stays dark in
+**Light** in the strip panel (or the ON/OFF pill on its row under Nodes) switches a strip off: it stays dark in
 every scene and is left out of the power count, for a strip that is broken or not finished. Identify still lights
 it. **Max brightness** caps one strip in every scene, to match a strip that is brighter than the others.
 
@@ -207,7 +214,7 @@ passwords or PC settings.
 
 | What you see | What to check |
 | --- | --- |
-| A node shows offline | Its power and network cable; that the network card picked under Wiring is the one on the node network; that the firewall rule exists (run the installer again). |
+| A node shows offline | Its power and network cable; that the network card picked under Network is the one on the node network; that the firewall rule exists (run the installer again). |
 | Nothing found on **Scan now** | The network card, and that the PC has an address on the nodes' network. |
 | A strip shows the wrong colours | Its colour order (Mapping, the strip, **More**). |
 | A strip starts in the wrong place or overlaps another | **Patch** (P) lists overlaps and strips past the end of an output. |
