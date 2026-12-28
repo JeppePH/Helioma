@@ -90,7 +90,8 @@ overlaps, strips past the end of an output, missing nodes.
 
 **Test line** (T) checks that the strips hang where they are drawn. Draw a line across them on the map: the LEDs
 under it light white on the real strips, so in the room the light should run in the same straight line. Drag the line
-or its ends to try other spots; the strips follow as you drag. **Width** sets how wide the line is, and **Other lights
+or its ends to try other spots; the strips follow as you drag. If a strip's light is out of line, drag that strip on
+the map until it fits: it moves in 1 cm steps without snapping, and the arrow keys nudge it. **Width** sets how wide the line is, and **Other lights
 off** keeps everything else dark meanwhile (untick it to let the scene play on). **Done** or Esc brings the lights back.
 
 ## Scenes

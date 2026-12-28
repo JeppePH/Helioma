@@ -171,8 +171,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const selectFixtures = (ids: string[]) => {
     setSelIds(ids);
     setSelNode(null);
-    // Picked strips light up by themselves, which ends the line test.
-    if (ids.length > 0) setTool((t) => (t === "test" ? "select" : t));
     // Picking something shows its settings on the right. The zones stay, to put the picked strips in one.
     if (ids.length > 0) setPanel((p) => (p === "zones" ? p : null));
   };
@@ -206,7 +204,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const sel: Selection = selectedNode ? { kind: "node", id: selectedNode.id } : selectedFixture ? { kind: "fixture", id: selectedFixture.id } : null;
 
   // Light the selected fixtures on the real LEDs.
-  const identifyKey = live.filter((id) => !pending.has(id)).join(",");
+  // Not during the line test: there the line shows where a picked strip is.
+  const identifyKey = tool === "test" ? "" : live.filter((id) => !pending.has(id)).join(",");
   useEffect(() => {
     if (!identifyOnSelect || !identifyKey) return;
     // Stays lit until another strip is picked or Identify is turned off: renewed before the engine's 10-minute limit.
@@ -653,7 +652,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                     ? "Draw a line across the strips. The LEDs under it light white on the real strips."
                     : testHits.leds === 0
                       ? "No LEDs under the line."
-                      : `${testHits.leds} LED${testHits.leds === 1 ? "" : "s"} on ${testHits.strips} strip${testHits.strips === 1 ? "" : "s"} lit. If the light in the room isn't in one straight line, a strip is out of place on the map.`}
+                      : `${testHits.leds} LED${testHits.leds === 1 ? "" : "s"} on ${testHits.strips} strip${testHits.strips === 1 ? "" : "s"} lit. Is one out of line in the room? Drag that strip on the map until it fits.`}
                 </span>
                 <span className="grow" />
                 <label className="row small" style={{ gap: 6 }}>
@@ -1764,7 +1763,7 @@ function Help({ draft }: { draft: Project }) {
         </li>
         <li>
           <b>Test line</b> (<span className="kbd">T</span>): draw a line across the strips and the LEDs under it light on the real ones. If the light in the
-          room isn't in one straight line, a strip is out of place on the map. Drag the line to try other spots.
+          room isn't in one straight line, a strip is out of place on the map: drag it until its light fits. Drag the line to try other spots.
         </li>
         <li>
           <b>Spaces</b> (several buildings or floors): open <b>Spaces</b> in the toolbar, press <b>+ New space</b> and click two corners to draw a box per building or floor. Strips inside a box belong
