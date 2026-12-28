@@ -363,7 +363,7 @@ On/off, brightness, what runs now and why, the mode, the saved scenes and the en
 | `PUT /api/project` | Validate, apply and save a project (`?save=false`: live edit, apply without saving) |
 | `GET /api/project/saved`, `POST /api/project/revert` | The saved project; drop live-edit changes |
 | `POST /api/project/check` | Errors and warnings (overlaps, pixels past an output) for a draft, without applying it |
-| `POST /api/identify` | `{"fixture": "strip1"}`, `{"fixtures": ["strip1", "strip2"]}` or `{"node": "node1"}`, optional `"seconds"`: light it white, everything else dark |
+| `POST /api/identify` | `{"fixture": "strip1"}`, `{"fixtures": ["strip1", "strip2"]}` or `{"node": "node1"}`, optional `"seconds"`: light it white while the rest keeps playing. `{"line": {"from": [0, 50], "to": [300, 50], "width": 5, "others_off": true}}` (cm) lights the LEDs under a line on the map |
 | `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
 | `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `fade` (s); `zone_lights` (per zone id: `on`, `brightness`, `kelvin` or `scene_id`, `blend`: `normal`, `add`, `multiply`); PUT takes any subset and saves at once |

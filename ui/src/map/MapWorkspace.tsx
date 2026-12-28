@@ -27,6 +27,8 @@ import type { DiscoveredNode, Fixture, Health, NetInterface, Node, Project, Proj
 import { BalanceInput, ColorOrderSelect, CornerSelect, Dot, NumberInput, Slider } from "../ui";
 import { ArrayDialog, AutoPatchDialog, FilesDialog, MultiInspector, NO_ZONE, PatchView, RowsDialog, ZonesPanel, ZoneSelect, type Dialog } from "./BulkPanels";
 import { arrayCopies, moveMany, removeMany, reverseMany, setZone, updateZone, zoneFrom, zonesOf } from "./layout";
+import { underLine, type TestLine } from "./testLine";
+import { pixelPositions } from "../geometry";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
 import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
@@ -59,10 +61,22 @@ type Target = { node: string; output: number };
 const LIT_OUTPUT_SECONDS = 10;
 
 // Identify requests go out one after another, so a "stop" from one panel can't overtake the
-// "light this" from the next.
-let identifyChain: Promise<unknown> = Promise.resolve();
+// "light this" from the next. Each replaces the one before, so while one is on its way only the
+// latest waits (dragging the test line makes many).
+let identifyNext: Record<string, unknown> | null = null;
+let identifyBusy = false;
 function identify(body: Record<string, unknown>) {
-  identifyChain = identifyChain.then(() => api.post("/api/identify", body).catch(() => undefined));
+  identifyNext = body;
+  if (!identifyBusy) void sendIdentify();
+}
+async function sendIdentify() {
+  identifyBusy = true;
+  while (identifyNext) {
+    const next = identifyNext;
+    identifyNext = null;
+    await api.post("/api/identify", next).catch(() => undefined);
+  }
+  identifyBusy = false;
 }
 let answeredSpaceAsk = 0;
 
@@ -157,6 +171,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const selectFixtures = (ids: string[]) => {
     setSelIds(ids);
     setSelNode(null);
+    // Picked strips light up by themselves, which ends the line test.
+    if (ids.length > 0) setTool((t) => (t === "test" ? "select" : t));
     // Picking something shows its settings on the right. The zones stay, to put the picked strips in one.
     if (ids.length > 0) setPanel((p) => (p === "zones" ? p : null));
   };
@@ -221,6 +237,41 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       if (!identifyKeyRef.current) identify({ fixture: null });
     };
   }, [litOut, identifyOnSelect]);
+
+  // The test line: the LEDs under it light on the real strips, to compare with the room.
+  const [testAt, setTestAt] = useState<Pick<TestLine, "a" | "b"> | null>(null);
+  const [testWidth, setTestWidth] = useState(() => Number(localStorage.getItem("testLineWidth")) || 5);
+  const [testOthersOff, setTestOthersOff] = useState(() => localStorage.getItem("testLineOthersOff") !== "0");
+  useEffect(() => localStorage.setItem("testLineWidth", String(testWidth)), [testWidth]);
+  useEffect(() => localStorage.setItem("testLineOthersOff", testOthersOff ? "1" : "0"), [testOthersOff]);
+  const testing = tool === "test";
+  const testLine = useMemo(() => (testing && testAt ? { ...testAt, width: testWidth } : null), [testing, testAt, testWidth]);
+  const allPixels = useMemo(() => (testing ? draft.fixtures.map((f) => ({ px: pixelPositions(f) })) : []), [testing, draft.fixtures]);
+  const testHits = useMemo(() => testLine && underLine(testLine, allPixels), [testLine, allPixels]);
+  const startTest = () => {
+    selectFixtures([]);
+    setLitOut(null);
+    setWalk(null);
+    setTestAt(null);
+    setView("map");
+    setTool("test");
+  };
+  useEffect(() => {
+    if (!testLine) return;
+    // Renewed while it is up, so the lights come back by themselves if the window goes away.
+    const send = () => identify({ line: { from: testLine.a, to: testLine.b, width: testLine.width, others_off: testOthersOff }, seconds: 90 });
+    send();
+    const t = window.setInterval(send, 30_000);
+    return () => window.clearInterval(t);
+  }, [testLine, testOthersOff]);
+  const testLit = testLine !== null;
+  useEffect(() => {
+    if (!testLit) return;
+    return () => {
+      // A picked strip takes over by itself.
+      if (!identifyKeyRef.current) identify({ fixture: null });
+    };
+  }, [testLit]);
 
   // While walking, light the current strip (for 2 minutes, or until the next one).
   useEffect(() => {
@@ -295,8 +346,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const frame: [number, number, number, number] = curSpace ? spaceBounds(curSpace) : [0, 0, draft.stage.width, draft.stage.height];
   const showView = (v: "map" | "patch") => {
     setView(v);
-    // Spaces and the floor plan are set up on the map.
-    if (v === "patch") setPanel((p) => (p === "zones" ? p : null));
+    // Spaces, the floor plan and the test line are on the map.
+    if (v === "patch") {
+      setPanel((p) => (p === "zones" ? p : null));
+      setTool((t) => (t === "test" ? "select" : t));
+    }
   };
 
   // For the Network tab's label: nodes that answer but aren't added, or are set up differently.
@@ -344,6 +398,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       else if (e.key === "s") setTool("strip");
       else if (e.key === "m") setTool("matrix");
       else if (e.key === "c") setTool("ring");
+      else if (e.key === "t") startTest();
       else if (e.key === "b") togglePanel("spaces");
       else if (e.key === "z") togglePanel("zones");
       else if (e.key === "p") showView(view === "map" ? "patch" : "map");
@@ -397,6 +452,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             onActive={(t) => {
               setTarget(t);
               selectFixtures([]);
+              setTool((x) => (x === "test" ? "select" : x));
               if (identifyOnSelect) setLitOut({ ...t, at: Date.now() });
             }}
             lit={identifyOnSelect ? litOut : null}
@@ -477,6 +533,15 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 title="Walk the strips: light each strip in turn on the real LEDs and draw where it is"
               >
                 <Icon name="walk" />
+              </button>
+              <button
+                className={`icon-btn ${testing ? "on" : ""}`}
+                aria-pressed={testing}
+                disabled={draft.fixtures.length === 0}
+                onClick={() => (testing ? setTool("select") : startTest())}
+                title="Test line (T): draw a line on the map and the LEDs under it light on the real strips, to check that they hang where they are drawn"
+              >
+                <Icon name="testline" />
               </button>
             </>
           )}
@@ -561,6 +626,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                   openPanel("spaces");
                 },
               }}
+              testLine={testLine}
+              onTestLine={(a, b) => setTestAt({ a, b })}
               onMeasure={(a, b) => {
                 setMeasured({ a, b });
                 setTool("select");
@@ -578,7 +645,29 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 onDone={() => setWalk(null)}
               />
             )}
-            {activeNode && active && tool !== "select" && (
+            {testing && (
+              <div className="banner walk test-line">
+                <b>Test line</b>
+                <span className="small">
+                  {!testLine || !testHits
+                    ? "Draw a line across the strips. The LEDs under it light white on the real strips."
+                    : testHits.leds === 0
+                      ? "No LEDs under the line."
+                      : `${testHits.leds} LED${testHits.leds === 1 ? "" : "s"} on ${testHits.strips} strip${testHits.strips === 1 ? "" : "s"} lit. If the light in the room isn't in one straight line, a strip is out of place on the map.`}
+                </span>
+                <span className="grow" />
+                <label className="row small" style={{ gap: 6 }}>
+                  Width <NumberInput value={testWidth} min={1} max={500} width={52} onChange={setTestWidth} /> cm
+                </label>
+                <label className="row small" style={{ gap: 4 }} title="Everything not under the line goes dark while you test. Off: the scene keeps playing">
+                  <input type="checkbox" checked={testOthersOff} onChange={(e) => setTestOthersOff(e.target.checked)} /> Other lights off
+                </label>
+                <button className="small primary" onClick={() => setTool("select")}>
+                  Done
+                </button>
+              </div>
+            )}
+            {activeNode && active && tool !== "select" && !testing && (
               <div className="hud" style={{ bottom: 40 }}>
                 New fixtures go to{" "}
                 <b style={{ color: "var(--accent)" }}>
@@ -1672,6 +1761,10 @@ function Help({ draft }: { draft: Project }) {
         </li>
         <li>
           <b>Walk the strips</b>: each strip lights white on the real LEDs in turn; draw where you see it on the plan.
+        </li>
+        <li>
+          <b>Test line</b> (<span className="kbd">T</span>): draw a line across the strips and the LEDs under it light on the real ones. If the light in the
+          room isn't in one straight line, a strip is out of place on the map. Drag the line to try other spots.
         </li>
         <li>
           <b>Spaces</b> (several buildings or floors): open <b>Spaces</b> in the toolbar, press <b>+ New space</b> and click two corners to draw a box per building or floor. Strips inside a box belong

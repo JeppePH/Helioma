@@ -17,9 +17,10 @@ import {
 } from "../transform";
 import type { Area, DraftOf, Fixture, Project, ProjectSpace, Shape, Zone } from "../types";
 import { inBox, spaceBounds } from "../spaces";
+import { distToSegment, straighten, type TestLine } from "./testLine";
 import { areaBox, boxAround, snapCorner, snapEnds, snapMove, snapPoint, type Box, type Guide, type SnapTarget } from "./snap";
 
-export type Tool = "select" | "strip" | "matrix" | "ring" | "measure" | "space";
+export type Tool = "select" | "strip" | "matrix" | "ring" | "measure" | "space" | "test";
 
 /** Spaces (buildings, floors) drawn as boxes on the map. */
 export interface SpaceBoxes {
@@ -95,6 +96,10 @@ interface Props {
   look?: "edit" | "show";
   /** Measure tool: two clicks give a distance (cm). */
   onMeasure?: (a: [number, number], b: [number, number]) => void;
+  /** The line the test tool lights the LEDs under, if one is drawn. */
+  testLine?: TestLine | null;
+  /** The test line was drawn or moved. */
+  onTestLine?: (a: Pt, b: Pt) => void;
   /** What the ? button in the top-right corner shows: help for this page. */
   help?: CanvasHelp;
   /** Buildings and floors as boxes. */
@@ -129,6 +134,8 @@ type Drag =
   | { kind: "area-move"; id: string; orig: Area; start: Pt; key: string }
   | { kind: "area-corner"; id: string; orig: Area; i: number; key: string }
   | { kind: "area-rotate"; id: string; orig: Area; start: Pt; key: string }
+  | { kind: "test-end"; other: Pt; grab: Pt }
+  | { kind: "test-move"; a: Pt; b: Pt; start: Pt }
   | { kind: "space-move"; orig: ProjectSpace; start: Pt; done: Pt; key: string };
 
 type Handle = { kind: "rotate" } | { kind: "corner"; i: number } | { kind: "point"; i: number };
@@ -166,6 +173,8 @@ export function MapCanvas({
   nowPlaying = false,
   draft: canvasScene = null,
   onMeasure,
+  testLine,
+  onTestLine,
   look = "edit",
   help,
   spaces,
@@ -880,8 +889,28 @@ export function MapCanvas({
       line(ctx, a, b);
       label(ctx, `${Math.hypot(cursor[0] - draft[0][0], cursor[1] - draft[0][1]).toFixed(0)} cm on the map`, b[0] + 12, b[1] + 18);
     }
+    // The test line: as wide as it lights, with an end to drag on each side.
+    if (tool === "test" && testLine) {
+      const [a, b] = [toPx(testLine.a), toPx(testLine.b)];
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(79,195,247,0.22)";
+      ctx.lineWidth = Math.max(2, testLine.width * view.scale);
+      line(ctx, a, b);
+      ctx.strokeStyle = "#4fc3f7";
+      ctx.lineWidth = 1.5;
+      line(ctx, a, b);
+      ctx.fillStyle = "#0b0c0e";
+      for (const q of [a, b]) {
+        ctx.beginPath();
+        ctx.arc(q[0], q[1], 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     // Snap target / ghost.
-    if (cursor && tool !== "select") {
+    if (cursor && tool !== "select" && tool !== "test") {
       const s = tool === "space" ? spaceCorner(cursor).p : tool === "strip" && draft.length > 0 ? snap(cursor, draft[0]) : snap(cursor);
       const [x, y] = toPx(s);
       ctx.strokeStyle = "#f5b041";
@@ -956,6 +985,22 @@ export function MapCanvas({
         onMeasure?.(draft[0], p);
         setDraft([]);
       }
+      return;
+    }
+    if (tool === "test") {
+      if (draft.length > 0) {
+        onTestLine?.(draft[0], shift ? straighten(draft[0], p) : p);
+        setDraft([]);
+        return;
+      }
+      // On the line there already: an end moves that end, the rest moves the whole line.
+      const l = testLine;
+      const near = (q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) * view.scale <= 10;
+      if (l && near(l.b)) drag.current = { kind: "test-end", other: l.a, grab: [l.b[0] - p[0], l.b[1] - p[1]] };
+      else if (l && near(l.a)) drag.current = { kind: "test-end", other: l.b, grab: [l.a[0] - p[0], l.a[1] - p[1]] };
+      else if (l && distToSegment(p, l.a, l.b) <= Math.max(l.width / 2, 8 / view.scale)) drag.current = { kind: "test-move", a: l.a, b: l.b, start: p };
+      // Anywhere else starts a new line: drag it out, or click where it ends.
+      else setDraft([p]);
       return;
     }
     const [sx, sy] = screen(e);
@@ -1072,6 +1117,8 @@ export function MapCanvas({
   const onMoveMouse = (e: React.MouseEvent) => {
     const p = mouseCm(e);
     setCursor(p);
+    // A new test line follows the mouse, so the strips light while it is drawn.
+    if (tool === "test" && draft.length > 0 && !drag.current) onTestLine?.(draft[0], e.shiftKey ? straighten(draft[0], p) : p);
     const d = drag.current;
     if (!d || e.buttons === 0) return;
     // Ctrl while dragging moves freely. Alt works too once the drag is on (before it, Alt-drag pans).
@@ -1135,6 +1182,16 @@ export function MapCanvas({
         const len = fixtureLength(f);
         setDragLabel(`${(len / 100).toFixed(2)} m · ${f.pixel_count} px`);
         onReplace?.(f, d.key);
+        return;
+      }
+      case "test-end": {
+        const q: Pt = [p[0] + d.grab[0], p[1] + d.grab[1]];
+        onTestLine?.(d.other, e.shiftKey ? straighten(d.other, q) : q);
+        return;
+      }
+      case "test-move": {
+        const [dx, dy] = [p[0] - d.start[0], p[1] - d.start[1]];
+        onTestLine?.([d.a[0] + dx, d.a[1] + dy], [d.b[0] + dx, d.b[1] + dy]);
         return;
       }
       case "space-move": {
@@ -1220,6 +1277,12 @@ export function MapCanvas({
       ? draft.length === 0
         ? "Click one corner of the new space (a building or a floor)"
         : "Click the opposite corner · Esc cancels. Strips inside the box belong to the space."
+      : tool === "test"
+      ? draft.length > 0
+        ? "Click where the line ends · Shift keeps 45° steps"
+        : testLine
+          ? "Drag the line or one of its ends · draw elsewhere for a new one · Shift keeps 45° steps · Esc ends the test"
+          : "Draw a line across the strips: the LEDs under it light on the real strips · Shift keeps 45° steps"
       : tool === "strip"
       ? draft.length === 0
         ? "Click where the strip starts (data in). Snaps to 5 cm and to other strips' ends."
@@ -1266,7 +1329,14 @@ export function MapCanvas({
         }}
         onMouseDown={onDown}
         onMouseMove={onMoveMouse}
-        onMouseUp={endDrag}
+        onMouseUp={(e) => {
+          // A test line dragged out ends on release; after a click only, the next click ends it.
+          if (tool === "test" && e.button === 0 && draft.length > 0) {
+            const p = mouseCm(e);
+            if (Math.hypot(p[0] - draft[0][0], p[1] - draft[0][1]) * view.scale > 5) setDraft([]);
+          }
+          endDrag();
+        }}
         onDoubleClick={(e) => {
           if (!spaces?.onPick || tool !== "select" || layerEdit) return;
           const p = mouseCm(e);
@@ -1366,13 +1436,6 @@ function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
   ctx.fillRect(x - 4, y - 13, w + 8, 18);
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
-}
-
-function distToSegment(p: Pt, a: Pt, b: Pt): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const len2 = dx * dx + dy * dy;
-  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
-  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
 export type { Fixture };

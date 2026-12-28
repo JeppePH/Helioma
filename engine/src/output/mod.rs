@@ -40,6 +40,36 @@ struct LitOutput {
     linger: u32,
 }
 
+/// A line drawn on the map to check where strips really hang: the LEDs under it light white.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+pub struct TestLine {
+    /// Its ends on the stage, in cm.
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    /// How wide it is, in cm.
+    pub width: f32,
+    /// Everything not under the line goes dark, instead of playing on.
+    #[serde(default)]
+    pub others_off: bool,
+}
+
+impl TestLine {
+    /// Is this place on the stage (cm) under the line? Its ends are round.
+    fn covers(&self, x: f32, y: f32) -> bool {
+        let [ax, ay] = self.from;
+        let (dx, dy) = (self.to[0] - ax, self.to[1] - ay);
+        let len2 = dx * dx + dy * dy;
+        let k = if len2 > 0.0 {
+            (((x - ax) * dx + (y - ay) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (ex, ey) = (x - (ax + k * dx), y - (ay + k * dy));
+        let r = self.width / 2.0;
+        ex * ex + ey * ey <= r * r
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Slot {
     pub universe: u16,
@@ -114,6 +144,7 @@ pub struct OutputFrame {
     packet: Vec<u8>,
     sync_packet: Vec<u8>,
     lit: Option<LitOutput>,
+    test_line: Option<TestLine>,
 }
 
 impl OutputFrame {
@@ -340,6 +371,7 @@ impl OutputFrame {
             packet: Vec::with_capacity(18 + 512),
             sync_packet: artnet::art_sync(),
             lit: None,
+            test_line: None,
         }
     }
 
@@ -396,6 +428,11 @@ impl OutputFrame {
             on: true,
             linger: 0,
         });
+    }
+
+    /// Light the LEDs under a line on the next renders, or stop with None.
+    pub fn light_line(&mut self, line: Option<TestLine>) {
+        self.test_line = line;
     }
 
     pub fn slots_of(&self, node: &NodeTarget) -> &[Slot] {
@@ -470,10 +507,16 @@ impl OutputFrame {
         // 1. Colour of every pixel after brightness, and the load per node.
         let mut load = vec![0.0f32; self.nodes.len()];
         // Identified pixels are marked on top of the running show; everything else keeps playing.
+        let line = self.test_line;
         for (i, p) in self.pixels.iter().enumerate() {
+            let on_line = line.is_some_and(|l| l.covers(p.ctx.cx, p.ctx.cy));
             let marked = identify.is_some_and(|m| m.get(p.fixture as usize) == Some(&true));
             let (c, gain) = if marked {
                 (identify_color(p.ctx.index), 1.0)
+            } else if on_line {
+                (IDENTIFY_COLOR, 1.0)
+            } else if line.is_some_and(|l| l.others_off) {
+                ([0.0; 3], 0.0)
             } else {
                 let c = sample(p.space as usize, &p.ctx, &p.local, t);
                 let covers = &self.covers[p.covers.0 as usize..p.covers.1 as usize];
@@ -1097,6 +1140,46 @@ mod tests {
         let p1 = &f.slots[0].data[9..12];
         assert_eq!(p1[1], 128);
         assert!(p1[0] > 0 && p1[0] < 128 && p1[0] == p1[2], "{p1:?}");
+    }
+
+    #[test]
+    fn a_test_line_lights_the_leds_under_it() {
+        // 5 LEDs from x = 0 to 100, one every 25 cm, and a line across the middle one.
+        let mut p = project(vec![node("a", 1, 0, false)], vec![strip("s", "a", 1, 0, 5)]);
+        p.fixtures[0].points = vec![[0.0, 10.0], [100.0, 10.0]];
+        p.power.dither = false;
+        let mut f = OutputFrame::new(&p);
+        let lit = |f: &OutputFrame| -> Vec<[u8; 3]> {
+            f.slots[0].data[..15]
+                .chunks(3)
+                .map(|c| [c[0], c[1], c[2]])
+                .collect()
+        };
+        let (red, white) = ([255, 0, 0], [128, 128, 128]);
+        let mut line = TestLine {
+            from: [50.0, 0.0],
+            to: [50.0, 20.0],
+            width: 5.0,
+            others_off: false,
+        };
+        f.light_line(Some(line));
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(lit(&f), [red, red, white, red, red]);
+        // A wider line reaches the neighbours; the rest can go dark.
+        line.width = 60.0;
+        line.others_off = true;
+        f.light_line(Some(line));
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(lit(&f), [[0; 3], white, white, white, [0; 3]]);
+        // It ends where it was drawn to: this one stops short of the strip.
+        line.width = 5.0;
+        line.to = [50.0, 5.0];
+        f.light_line(Some(line));
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(lit(&f), [[0; 3]; 5]);
+        f.light_line(None);
+        f.render(&solid([1.0, 0.0, 0.0]), 0.0, 1.0, None);
+        assert_eq!(lit(&f), [red; 5]);
     }
 
     #[test]

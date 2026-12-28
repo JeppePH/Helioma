@@ -435,6 +435,9 @@ code { background: #1b1e24; padding: 0 4px; border-radius: 3px; font-size: 11px;
 }
 
 .banner.walk { position: absolute; top: 64px; box-shadow: var(--shadow); backdrop-filter: blur(10px); left: 12px; right: 12px; z-index: 3; display: flex; gap: 10px; align-items: center; background: rgba(17, 40, 64, 0.92); border: 1px solid #2f6f9f; border-radius: 12px; }
+/* Under the "Now playing" line. */
+.banner.test-line { top: 104px; }
+.banner.test-line b, .banner.test-line label { white-space: nowrap; }
 
 /* File menu (sessions) */
 .file-menu { position: relative; display: flex; align-items: center; gap: 6px; }
@@ -610,11 +613,11 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
    then the output list (Wiring sets it too), and last the labels of Space, Zone and Floor plan.
    Each width is the toolbar's own at that step, plus its margins; check them when adding a button. */
 .map-center { container-type: inline-size; }
-@container (max-width: 1270px) { .toolbar select { max-width: 120px; } }
-@container (max-width: 1190px) { .toolbar .lbl-draw { display: none; } }
-@container (max-width: 965px) { .toolbar .for-output { display: none; } }
-@container (max-width: 835px) { .toolbar .lbl-place { display: none; } }
-@container (max-width: 690px) { .toolbar .sep { margin: 0 1px; } }
+@container (max-width: 1304px) { .toolbar select { max-width: 120px; } }
+@container (max-width: 1224px) { .toolbar .lbl-draw { display: none; } }
+@container (max-width: 999px) { .toolbar .for-output { display: none; } }
+@container (max-width: 869px) { .toolbar .lbl-place { display: none; } }
+@container (max-width: 724px) { .toolbar .sep { margin: 0 1px; } }
 
 /* A zone's own light in Live, and what it covers in Mapping */
 .zone-light { margin-top: 8px; }
