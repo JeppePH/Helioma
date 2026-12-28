@@ -519,6 +519,7 @@ pub fn glide_links(project: &crate::model::Project, extra: Option<&Scene>) -> Ve
 /// Bring a project file from an older engine up to [`crate::model::PROJECT_VERSION`].
 pub fn migrate_project(project: &mut crate::model::Project) {
     migrate_layer_bindings(project);
+    drop_sky_cloud_links(project);
     if project.version < 2 {
         wind_to_metres_per_second(project);
     }
@@ -526,6 +527,21 @@ pub fn migrate_project(project: &mut crate::model::Project) {
         brightness_links_to_perceived(project);
     }
     project.version = project.version.max(crate::model::PROJECT_VERSION);
+}
+
+/// Sky layers had a Clouds setting up to 0.9.10. The setting itself is ignored when a file loads;
+/// links to it are removed here, as nothing in the app shows them any more. No version step is
+/// needed: older engines open the result with their default.
+fn drop_sky_cloud_links(project: &mut crate::model::Project) {
+    for l in project
+        .scenes
+        .iter_mut()
+        .flat_map(|s| s.scene.layers.iter_mut())
+    {
+        if matches!(l.generator, crate::generators::Generator::Sky(_)) {
+            l.follow.retain(|f| f.param != "cloud_effect");
+        }
+    }
 }
 
 /// Wind speed and gusts were km/h before version 2 and are m/s now: every value a link or a
@@ -826,6 +842,33 @@ mod tests {
         // Already converted: left alone.
         migrate_project(&mut p);
         assert_eq!(p.bindings[0], b);
+    }
+
+    #[test]
+    fn sky_layers_lose_their_cloud_setting_and_its_links() {
+        let mut p: crate::model::Project = serde_json::from_value(serde_json::json!({
+            "version": 3, "name": "t", "stage": {"width": 100.0, "height": 100.0},
+            "scenes": [{"id": "s", "name": "S", "layers": [{
+                "id": "l", "name": "Sky",
+                "generator": {"kind": "sky", "sun_side": 0.4, "cloud_effect": 0.9, "clouds": 80},
+                "follow": [
+                    {"param": "cloud_effect", "signal": "weather.cloud_cover",
+                     "in_min": 0, "in_max": 100, "out_min": 0, "out_max": 1},
+                    {"param": "warmth", "signal": "weather.cloud_cover",
+                     "in_min": 0, "in_max": 100, "out_min": 0, "out_max": -0.5}]}]}],
+        }))
+        .unwrap();
+        migrate_project(&mut p);
+        let l = &p.scenes[0].scene.layers[0];
+        assert_eq!(l.follow.len(), 1);
+        assert_eq!(l.follow[0].param, "warmth");
+        assert_eq!(
+            l.generator,
+            crate::generators::Generator::Sky(crate::generators::Sky {
+                sun_side: 0.4,
+                ..Default::default()
+            })
+        );
     }
 
     #[test]

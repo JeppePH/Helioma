@@ -232,9 +232,8 @@ export function whyLinks(project: Project, scene: Scene | null, view: SimView): 
     if (l.generator.kind === "sky") {
       const e = value("sun.elevation");
       const a = value("sun.azimuth");
-      const c = value("weather.cloud_cover");
       const sun = e === undefined ? "no location set" : `sun ${Math.round(e)}° ${e < 0 ? "below the horizon" : "high"}${a === undefined ? "" : `, ${compass(a)}`}`;
-      out.push({ label: `${l.name}: sky`, detail: `${sun}, clouds ${c === undefined ? "unknown" : `${Math.round(c)}%`}, north ${project.north ?? 0}°` });
+      out.push({ label: `${l.name}: sky`, detail: `${sun}, north ${project.north ?? 0}°` });
     }
     for (const f of l.follow ?? []) {
       if (f.enabled === false) continue;
