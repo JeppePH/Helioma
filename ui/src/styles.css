@@ -157,7 +157,6 @@ button.status-pill:hover:not(:disabled) { background: rgba(245, 197, 66, 0.14); 
 button.fold, button.fold-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; }
 button.fold-btn { margin-left: -4px; color: var(--muted); }
 .icon-svg.folded { transform: rotate(-90deg); }
-.fold-summary { margin-top: 4px; cursor: pointer; }
 .new-tag { color: var(--accent); font-weight: 600; }
 .found-added { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text-2); }
 .found-added:hover { background: var(--panel-2); }
@@ -565,7 +564,6 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .space-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
 .menu button.on { background: var(--panel-3); }
 .accent-text { color: var(--accent) !important; }
-.space-group { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; display: flex; align-items: center; gap: 6px; }
 
 /* Scene: per-strip opacity, mute and solo */
 .strip-looks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-top: 8px; }
@@ -606,11 +604,6 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 /* The working scene is on the strips instead of Live's choice. */
 .strips-frame { position: absolute; inset: 0; z-index: 1; pointer-events: none; border: 3px solid var(--accent-2); box-shadow: inset 0 0 24px rgba(106, 168, 255, 0.35); }
 
-/* Zone in the Mapping toolbar */
-.toolbar:has(.menu) { z-index: 5; }
-.zone-menu .menu { min-width: 230px; max-width: 320px; }
-.zone-menu-list { max-height: 45vh; overflow: auto; display: flex; flex-direction: column; }
-.zone-menu-name { overflow: hidden; text-overflow: ellipsis; }
 
 /* The Mapping toolbar stays on one row: as the canvas narrows (a small window, or the right-hand
    panel open) the output list shrinks, the drawing tools' labels go (icons keep their tooltips),
@@ -630,3 +623,8 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .zone-light-set { display: grid; grid-template-columns: 70px 1fr; gap: 6px 8px; align-items: center; margin: 6px 0 12px; }
 .zone-light-set input[type="range"], .zone-light-set select { width: 100%; }
 .zone-cover { gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+
+/* Spaces in the right-hand panel of Mapping */
+.space-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.space-list button { width: 100%; gap: 8px; }
+.space-list .name { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
