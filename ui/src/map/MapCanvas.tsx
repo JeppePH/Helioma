@@ -15,7 +15,7 @@ import {
   stageArea,
   stripLength as fixtureLength,
 } from "../transform";
-import type { Area, DraftOf, Fixture, Layer, Project, ProjectSpace, Shape } from "../types";
+import type { Area, DraftOf, Fixture, Project, ProjectSpace, Shape, Zone } from "../types";
 import { inBox, spaceBounds } from "../spaces";
 import { areaBox, boxAround, snapCorner, snapEnds, snapMove, snapPoint, type Box, type Guide, type SnapTarget } from "./snap";
 
@@ -81,6 +81,8 @@ interface Props {
   onReplace?: (f: Fixture, mergeKey: string) => void;
   /** Edit layer areas instead of fixtures (fixtures are locked). */
   layerEdit?: LayerEdit;
+  /** Zones whose areas are drawn: the outline, and dashed where their soft edge ends. */
+  zoneAreas?: Zone[];
   /** The scene whose generated picture can be shown under the LEDs (the eye button). */
   contentScene?: unknown;
   /** Draw this scene as the strips would show it, instead of what they show now (Scenes, until "Show on strips"). */
@@ -110,7 +112,7 @@ export interface CanvasHelp {
 }
 
 export interface LayerEdit {
-  layers: Layer[];
+  layers: { id: string; name: string; area?: Area }[];
   selected: string | null;
   onSelect: (id: string | null) => void;
   onArea: (id: string, area: Area, mergeKey: string) => void;
@@ -158,6 +160,7 @@ export function MapCanvas({
   pending,
   onReplace,
   layerEdit,
+  zoneAreas,
   floorplan,
   contentScene,
   nowPlaying = false,
@@ -552,6 +555,34 @@ export function MapCanvas({
       ctx.fillText(sp.name, tab[0] + 8, tab[1] + 15);
       ctx.restore();
       spaceTabs.current.push({ id: sp.id, r: tab });
+    }
+
+    for (const z of zoneAreas ?? []) {
+      if (!z.area) continue;
+      const { w, h, rotation, round } = z.area;
+      const c = toPx([z.area.x, z.area.y]);
+      const outline = (grow: number) => {
+        const [rx, ry] = [(w / 2 + grow) * view.scale, (h / 2 + grow) * view.scale];
+        ctx.beginPath();
+        if (round) ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        else ctx.roundRect(-rx, -ry, rx * 2, ry * 2, grow * view.scale);
+      };
+      ctx.save();
+      ctx.translate(c[0], c[1]);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.strokeStyle = z.color;
+      ctx.lineWidth = 1.5;
+      outline(0);
+      ctx.fillStyle = z.color + "14";
+      ctx.fill();
+      ctx.stroke();
+      if (z.soft_edge) {
+        ctx.globalAlpha = 0.6;
+        ctx.setLineDash([4, 5]);
+        outline(z.soft_edge);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // Layer areas: all faint, the selected one bright.
@@ -1204,7 +1235,7 @@ export function MapCanvas({
           : layerEdit
             ? onSelect
               ? "Click a strip's LEDs to pick it (Shift/Ctrl adds) · drag a layer's box to move it · corners resize · round handle rotates · boxes snap, hold Ctrl to move freely · drag outside to pan"
-              : "Drag a layer's box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · boxes snap, hold Ctrl to move freely · drag outside to pan"
+              : "Drag the box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · boxes snap, hold Ctrl to move freely · drag outside to pan"
             : selFixture
               ? "Drag to move (snaps; press Ctrl while dragging to move freely) · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
               : selSet.size > 1

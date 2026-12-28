@@ -61,8 +61,11 @@ export const LIVE_HELP: CanvasHelp = {
         you were working on makes way for Live's choice. The line at the top of the canvas says what plays and who set it.
       </li>
       <li>
-        <b>Zones</b> turn each zone on or off and dim it on top of the whole
-        house. Each zone is also a light in Home Assistant.
+        <b>Zones</b> are lights of their own over the scene, such as work light
+        at a desk. Turn one on for white or a scene, and choose if it replaces,
+        adds to or multiplies what is under it. Off, the scene is back. Turning
+        all lights off turns the zones off too. Each zone is also a light in
+        Home Assistant.
       </li>
       <li>
         <b>Simulate a day</b> shows another time, date or weather, on the map

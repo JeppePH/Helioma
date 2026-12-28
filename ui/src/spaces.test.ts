@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSpace, boxFrom, fixturesIn, mergeLight, moveSpace, ownLook, removeSpace, spaceLight, spaceOf, toSpacePatch, zonesIn } from "./spaces";
+import { addSpace, boxFrom, fixturesIn, mergeLight, moveSpace, ownLook, removeSpace, spaceLight, spaceOf, toSpacePatch, zoneLight, zonesIn } from "./spaces";
 import type { Fixture, LightState, Project } from "./types";
 
 const strip = (id: string, x0: number, x1: number, zone?: string): Fixture => ({
@@ -86,5 +86,17 @@ describe("a space's light", () => {
     // A pick for the house reaches the space again.
     const back = mergeLight(after, { mode: "day" });
     expect(ownLook(back, "garage")).toBe(false);
+  });
+
+  it("gives zones a light of their own that the house's off turns off", () => {
+    const base = { on: true, brightness: 1, scene: { layers: [] }, scene_id: "a", mode: null, fade: 1, default_fade: 1 };
+    let l = mergeLight(base, { zone_lights: { desk: { on: true, scene_id: "b" } } });
+    expect(zoneLight(l, "desk")).toMatchObject({ on: true, scene_id: "b", brightness: 1, blend: "normal" });
+    l = mergeLight(l, { zone_lights: { desk: { kelvin: 4000 } } });
+    expect(zoneLight(l, "desk")).toMatchObject({ on: true, scene_id: null, kelvin: 4000 });
+    l = mergeLight(l, { scene_id: "c" });
+    expect(zoneLight(l, "desk").on).toBe(true);
+    l = mergeLight(l, { on: false });
+    expect(zoneLight(l, "desk").on).toBe(false);
   });
 });

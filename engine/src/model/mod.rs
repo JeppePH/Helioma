@@ -200,6 +200,24 @@ impl Project {
             }
         }
         for z in &self.zones {
+            let ok = z.area.is_none_or(|a| {
+                [a.x, a.y, a.w, a.h, a.rotation]
+                    .iter()
+                    .all(|v| v.is_finite())
+                    && a.w > 0.0
+                    && a.h > 0.0
+            });
+            if !ok {
+                errors.push(format!("zone {}: its area has no size", z.name));
+            }
+            if !(0.0..=MAX_SOFT_EDGE).contains(&z.soft_edge) {
+                errors.push(format!(
+                    "zone {}: the soft edge must be 0 to {MAX_SOFT_EDGE} cm",
+                    z.name
+                ));
+            }
+        }
+        for z in &self.zones {
             if let Some(sp) = &z.space {
                 if !sids.contains(sp.as_str()) {
                     errors.push(format!(
@@ -426,6 +444,31 @@ pub struct Zone {
     /// where each strip is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
+    /// The part of the canvas the zone's light covers, on every strip that runs through it.
+    /// None: the strips that are in the zone, whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<ZoneArea>,
+    /// How far the zone's light fades out past its area or strips, in cm.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub soft_edge: f32,
+}
+
+/// Widest soft edge of a zone, in cm.
+pub const MAX_SOFT_EDGE: f32 = 1000.0;
+
+/// A zone's mask: a box or an ellipse on the stage, centre and size in cm.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ZoneArea {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Degrees, clockwise.
+    #[serde(default)]
+    pub rotation: f32,
+    /// An ellipse that fills the box, instead of the box itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub round: bool,
 }
 
 /// A building or floor: a named box on the stage, in centimetres (top-left corner and size).
@@ -826,6 +869,8 @@ mod tests {
             name: "z".into(),
             color: "#fff".into(),
             space: Some("attic".into()),
+            area: None,
+            soft_edge: 0.0,
         }];
         p.spaces[1].w = 0.0;
         let errors = p.validate().unwrap_err();

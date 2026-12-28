@@ -342,7 +342,19 @@ impl Shared {
             *self.project_error.lock().unwrap() = None;
             *self.saved.lock().unwrap() = project.clone();
         }
-        self.project.send_replace(project);
+        self.project.send_replace(project.clone());
+        // A removed zone's light goes with it, so a new zone with the same id starts off.
+        let gone = self.light.send_if_modified(|l| {
+            let before = l.zones.len();
+            l.zones
+                .retain(|id, _| project.zones.iter().any(|z| &z.id == id));
+            l.zones.len() != before
+        });
+        if gone {
+            if let Err(e) = self.save_light() {
+                tracing::error!("saving state: {e}");
+            }
+        }
         Ok(())
     }
 
@@ -776,15 +788,16 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut fading: Option<SceneFade> = None;
     // On/off and brightness, faded (perceived level; 0 when off).
     let mut level = LevelRamp::new(light_rx.borrow().level(), Instant::now());
-    // Each zone's own on/off and brightness, faded the same way (perceived level).
-    let mut zone_levels: std::collections::HashMap<String, LevelRamp> = project
-        .zones
-        .iter()
-        .map(|z| {
-            let l = light_rx.borrow().zone(&z.id).level();
-            (z.id.clone(), LevelRamp::new(l, Instant::now()))
-        })
-        .collect();
+    // Each zone's own light over the scene, in the project's order.
+    let mut zone_shows: Vec<ZoneShow> = Vec::new();
+    step_zones(
+        &mut zone_shows,
+        &light_rx.borrow(),
+        &project,
+        &glide.smooth,
+        0.0,
+        Instant::now(),
+    );
     let mut shown_id: Option<String> = light_rx.borrow().scene_id.clone();
     let mut frame = OutputFrame::new(&project);
     log_warnings(&frame);
@@ -896,13 +909,14 @@ pub async fn run_output(shared: Arc<Shared>) {
             power.set(if light.on { 1.0 } else { 0.0 }, light.fade, now);
             shown_id.clone_from(&light.scene_id);
             level.set(light.level(), light.fade, now);
-            for z in &next_project.zones {
-                let target = light.zone(&z.id).level();
-                zone_levels
-                    .entry(z.id.clone())
-                    .or_insert_with(|| LevelRamp::new(target, now))
-                    .set(target, light.fade, now);
-            }
+            step_zones(
+                &mut zone_shows,
+                &light,
+                &next_project,
+                &glide.smooth,
+                start.elapsed().as_secs_f64(),
+                now,
+            );
         }
         if project_changed {
             project = project_rx.borrow_and_update().clone();
@@ -960,12 +974,12 @@ pub async fn run_output(shared: Arc<Shared>) {
                 .map_or(1.0, |r| state::brightness_curve(r.at(now)));
             *g = [gain * own, own_base * own];
         }
-        for i in 0..frame.zone_ids.len() {
-            let g = zone_levels
-                .get(frame.zone_ids[i].as_str())
-                .map_or(1.0, |r| state::brightness_curve(r.at(now)));
-            frame.set_zone_gain(i, g);
-        }
+        // Zones are lit by themselves: no house or space brightness, and no dimming by signals.
+        let zone_layers: Vec<Option<ZoneLayer>> =
+            zone_shows.iter().map(|z| z.layer(fade, now)).collect();
+        let over = |c: Rgb, covers: &[crate::zones::Cover], g: &PixelCtx, l: &PixelCtx, t: f64| {
+            zones_over(c, &zone_layers, covers, g, l, t)
+        };
         let t = start.elapsed().as_secs_f64();
         // The day simulator drives the lights while it runs (the map always shows what is sent);
         // going in and out of it blends over SIM_BLEND.
@@ -994,8 +1008,9 @@ pub async fn run_output(shared: Arc<Shared>) {
         };
         match &sim_last {
             Some(lights) if sim_mix >= 1.0 => {
-                frame.render_with(
+                frame.render_layers(
                     |si, g, l, t| lights.sample(si, g, l, t),
+                    over,
                     t,
                     1.0,
                     identify_now,
@@ -1003,20 +1018,22 @@ pub async fn run_output(shared: Arc<Shared>) {
             }
             Some(lights) => {
                 let k = crate::fade::ease(sim_mix);
-                frame.render_with(
+                frame.render_layers(
                     |si, g, l, t| {
                         let a = drawn.sample(si, g, l, t);
                         let b = lights.sample(si, g, l, t);
                         std::array::from_fn(|i| a[i] * (1.0 - k) + b[i] * k)
                     },
+                    over,
                     t,
                     1.0,
                     identify_now,
                 );
             }
             None => {
-                frame.render_with(
+                frame.render_layers(
                     |si, g, l, t| drawn.sample(si, g, l, t),
+                    over,
                     t,
                     1.0,
                     identify_now,
@@ -1123,6 +1140,161 @@ fn step_spaces(
         };
         shows.push((sp.id.clone(), show));
     }
+}
+
+/// A zone's own light while it is on, or fading in or out.
+struct ZoneShow {
+    id: String,
+    look: Look,
+    /// The scene it shows; None: plain white.
+    scene_id: Option<String>,
+    /// From one light to another while the zone is on.
+    fading: Option<SceneFade>,
+    /// How much of the zone's light shows over the scene, 0..1.
+    mix: LevelRamp,
+    /// Perceived brightness.
+    level: LevelRamp,
+    blend: crate::render::Blend,
+}
+
+/// A zone's light this frame.
+struct ZoneLayer<'a> {
+    show: &'a ZoneShow,
+    mix: f32,
+    gain: f32,
+    now: Instant,
+}
+
+impl ZoneShow {
+    /// None: the zone is off.
+    fn layer(&self, fade_in: f32, now: Instant) -> Option<ZoneLayer<'_>> {
+        let mix = self.mix.at(now);
+        (mix > 0.0).then(|| ZoneLayer {
+            show: self,
+            mix,
+            gain: state::brightness_curve(self.level.at(now)) * fade_in,
+            now,
+        })
+    }
+}
+
+impl ZoneLayer<'_> {
+    fn sample(&self, g: &PixelCtx, l: &PixelCtx, t: f64) -> Rgb {
+        let sh = self.show;
+        let c = match &sh.fading {
+            Some(f) if !f.done(self.now) => f.sampler(&sh.look, self.now)(g, l, t),
+            _ => sh.look.sample(g, l, t),
+        };
+        c.map(|v| v * self.gain)
+    }
+}
+
+/// Lay the zones that cover a pixel over the scene's colour `c`, the bottom one first.
+fn zones_over(
+    mut c: Rgb,
+    layers: &[Option<ZoneLayer>],
+    covers: &[crate::zones::Cover],
+    g: &PixelCtx,
+    l: &PixelCtx,
+    t: f64,
+) -> Rgb {
+    for cover in covers {
+        if let Some(Some(z)) = layers.get(cover.zone as usize) {
+            c = z
+                .show
+                .blend
+                .apply(c, z.sample(g, l, t), z.mix * cover.amount);
+        }
+    }
+    c
+}
+
+/// Bring each zone's light up to date with the light state.
+fn step_zones(
+    shows: &mut Vec<ZoneShow>,
+    light: &LightState,
+    project: &Project,
+    signals: &crate::signals::Signals,
+    t: f64,
+    now: Instant,
+) {
+    let unix = chrono::Utc::now().timestamp();
+    let mut old: Vec<ZoneShow> = std::mem::take(shows);
+    for z in &project.zones {
+        let zl = light.zone(&z.id);
+        let prev = old
+            .iter()
+            .position(|s| s.id == z.id)
+            .map(|i| old.swap_remove(i));
+        let mut scene = zone_scene_at(&zl, project, z, signals, unix);
+        let on = if zl.on { 1.0 } else { 0.0 };
+        let show = match prev {
+            // Showing already: changes fade.
+            Some(mut sh) if sh.mix.at(now) > 0.0 => {
+                let same = sh.scene_id == zl.scene_id && zl.scene_id.is_some();
+                if same {
+                    crate::render::keep_motion(&mut scene, &sh.look.scene);
+                }
+                if scene != *sh.look.scene {
+                    let from = same.then_some(&*sh.look.scene);
+                    crate::render::carry_motion(&mut scene, from, t);
+                    let prev = std::mem::replace(&mut sh.look, Look::space(Arc::new(scene)));
+                    if !same {
+                        sh.fading = (zl.fade > 0.0)
+                            .then(|| SceneFade::start(sh.fading.take(), prev, zl.fade, now));
+                    }
+                }
+                sh.level.set(zl.brightness, zl.fade, now);
+                sh.mix.set(on, zl.fade, now);
+                sh.scene_id = zl.scene_id;
+                sh.blend = zl.blend;
+                sh
+            }
+            // Off until now, or new: only the light as a whole fades in.
+            prev => {
+                crate::render::carry_motion(&mut scene, None, t);
+                let mut mix = match prev {
+                    Some(sh) => sh.mix,
+                    None => LevelRamp::new(on, now),
+                };
+                mix.set(on, zl.fade, now);
+                ZoneShow {
+                    id: z.id.clone(),
+                    look: Look::space(Arc::new(scene)),
+                    scene_id: zl.scene_id,
+                    fading: None,
+                    mix,
+                    level: LevelRamp::new(zl.brightness, now),
+                    blend: zl.blend,
+                }
+            }
+        };
+        shows.push(show);
+    }
+}
+
+/// What a zone lights with: its scene with signal links applied, or plain white.
+fn zone_scene_at(
+    zl: &crate::state::ZoneLight,
+    project: &Project,
+    zone: &crate::model::Zone,
+    signals: &crate::signals::Signals,
+    now: i64,
+) -> Scene {
+    let id = zl.scene_id.as_deref();
+    let Some(saved) = id.and_then(|id| project.scene(id)) else {
+        let mut white = Scene::warm_white();
+        for l in &mut white.layers {
+            l.generator = crate::generators::Generator::Kelvin { kelvin: zl.kelvin };
+        }
+        return white;
+    };
+    let space = zone
+        .space
+        .as_deref()
+        .and_then(|id| project.spaces.iter().find(|s| s.id == id));
+    let north = project.north_of(space);
+    look_scene(&saved.scene, id, project, signals, now, north)
 }
 
 /// Tell the map which spaces show scenes of their own.
@@ -1683,6 +1855,68 @@ mod tests {
     use crate::model::Space;
     use crate::schedule::SavedScene;
     use std::time::Duration;
+
+    #[test]
+    fn a_zone_replaces_adds_or_multiplies_and_gives_the_scene_back() {
+        use crate::render::Blend;
+        use crate::zones::Cover;
+        let mut project = Project::empty();
+        project.zones = vec![crate::model::Zone {
+            id: "desk".into(),
+            name: "Desk".into(),
+            color: "#fff".into(),
+            space: None,
+            area: None,
+            soft_edge: 0.0,
+        }];
+        let signals = crate::signals::Signals::default();
+        let mut light = LightState::default();
+        let mut shows = Vec::new();
+        let t0 = Instant::now();
+        let px = PixelCtx::default();
+        let scene = [0.0, 0.0, 0.5];
+        let near = |a: Rgb, b: Rgb| {
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-5), "{a:?} {b:?}");
+        };
+        let show = |shows: &[ZoneShow], amount: f32, now: Instant| {
+            let layers: Vec<_> = shows.iter().map(|z| z.layer(1.0, now)).collect();
+            let covers = [Cover { zone: 0, amount }];
+            zones_over(scene, &layers, &covers, &px, &px, 0.0)
+        };
+        step_zones(&mut shows, &light, &project, &signals, 0.0, t0);
+        near(show(&shows, 1.0, t0), scene);
+
+        // On over a second: white instead of the scene, half of each at a half covered pixel.
+        let zone = |on, blend| crate::state::ZoneLight {
+            on,
+            blend,
+            ..Default::default()
+        };
+        light.zones.insert("desk".into(), zone(true, Blend::Normal));
+        step_zones(&mut shows, &light, &project, &signals, 0.0, t0);
+        near(show(&shows, 1.0, t0), scene);
+        let t1 = t0 + Duration::from_secs(2);
+        let white = crate::render::kelvin_to_rgb(crate::state::ZONE_KELVIN);
+        near(show(&shows, 1.0, t1), white);
+        let half = show(&shows, 0.5, t1);
+        assert!((half[0] - white[0] / 2.0).abs() < 1e-6);
+
+        light.zones.insert("desk".into(), zone(true, Blend::Add));
+        step_zones(&mut shows, &light, &project, &signals, 0.0, t1);
+        near(show(&shows, 1.0, t1), [white[0], white[1], white[2] + 0.5]);
+        light
+            .zones
+            .insert("desk".into(), zone(true, Blend::Multiply));
+        step_zones(&mut shows, &light, &project, &signals, 0.0, t1);
+        near(show(&shows, 1.0, t1), [0.0, 0.0, white[2] * 0.5]);
+
+        light
+            .zones
+            .insert("desk".into(), zone(false, Blend::Normal));
+        step_zones(&mut shows, &light, &project, &signals, 0.0, t1);
+        let t2 = t1 + Duration::from_secs(2);
+        near(show(&shows, 1.0, t2), scene);
+    }
 
     #[test]
     fn a_space_back_on_the_house_follows_later_house_scene_changes() {

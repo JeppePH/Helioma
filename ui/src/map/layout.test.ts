@@ -15,8 +15,10 @@ import {
   importCsv,
   importLayout,
   patchReport,
+  raiseZone,
   removeZone,
   setZone,
+  setZoneCover,
 } from "./layout";
 
 const empty: Project = {
@@ -220,5 +222,15 @@ describe("layout", () => {
     expect(back.fixtures).toEqual(p.fixtures);
     expect(back.zones).toEqual(p.zones);
     expect(() => importLayout(empty, '{"a":1}')).toThrow();
+  });
+
+  it("covers strips or an area, and moves up in the stack", () => {
+    let p = addZone(addZone(empty, "A").project, "B").project;
+    p = setZoneCover(p, "zone2", "ellipse", [0, 0, 300, 90]);
+    expect(p.zones?.[1].area).toEqual({ x: 150, y: 45, w: 100, h: 30, rotation: 0, round: true });
+    p = setZoneCover(p, "zone2", "box", [0, 0, 1, 1]);
+    expect(p.zones?.[1].area).toMatchObject({ x: 150, round: false });
+    expect(raiseZone(p, "zone2", "zone1").zones?.map((z) => z.name)).toEqual(["B", "A"]);
+    expect(setZoneCover(p, "zone2", null, [0, 0, 1, 1]).zones?.[1].area).toBeUndefined();
   });
 });

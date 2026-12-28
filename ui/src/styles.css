@@ -622,3 +622,11 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 @container (max-width: 965px) { .toolbar .for-output { display: none; } }
 @container (max-width: 835px) { .toolbar .lbl-place { display: none; } }
 @container (max-width: 690px) { .toolbar .sep { margin: 0 1px; } }
+
+/* A zone's own light in Live, and what it covers in Mapping */
+.zone-light { margin-top: 8px; }
+.zone-light-name { justify-content: flex-start; text-align: left; padding: 0 4px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.zone-light-name:disabled { opacity: 1; cursor: default; }
+.zone-light-set { display: grid; grid-template-columns: 70px 1fr; gap: 6px 8px; align-items: center; margin: 6px 0 12px; }
+.zone-light-set input[type="range"], .zone-light-set select { width: 100%; }
+.zone-cover { gap: 4px; margin-top: 4px; flex-wrap: wrap; }

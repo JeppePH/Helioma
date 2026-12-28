@@ -181,6 +181,11 @@ a blue frame round the canvas; turning it off, or opening another page, gives th
 - **Zones**: each strip is in one zone, shown in its colour on the map. **Zone** in the toolbar (or Z) puts the selected
   strips in a new or existing zone, or makes an empty one when nothing is selected. The **Zones** tab (left) lists them. Hide or lock a zone to work on
   the rest. In a scene, a layer can cover only some zones (**Zones** chips under Covers).
+  A zone has a light of its own that lies over the scene when turned on in Live or Home Assistant, such as work light at
+  a desk: white or a scene, with its own brightness, and **Replace**, **Add** or **Multiply** for how it meets the scene.
+  Off, the scene is back. It covers its strips, or an area (box or ellipse) drawn on the canvas that also cuts through
+  strips; **Soft edge** fades it out past the edge. Where zones overlap, the upper one in the list is on top. See
+  `docs/decisions/0011-zones-are-lights-over-the-scene.md`.
 - **Patch** (toolbar, or P): every node and output with pixel ranges, universes and load, plus a list of problems
   (overlaps, strips past the end of an output, missing nodes, duplicate IPs). Click a row to select, double-click
   to show it on the map; **Pack** closes gaps on a node.
@@ -360,7 +365,7 @@ On/off, brightness, what runs now and why, the mode, the saved scenes and the en
 | `POST /api/identify` | `{"fixture": "strip1"}`, `{"fixtures": ["strip1", "strip2"]}` or `{"node": "node1"}`, optional `"seconds"`: light it white, everything else dark |
 | `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
-| `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `fade` (s); PUT takes any subset and saves at once |
+| `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `fade` (s); `zone_lights` (per zone id: `on`, `brightness`, `kelvin` or `scene_id`, `blend`: `normal`, `add`, `multiply`); PUT takes any subset and saves at once |
 | `GET /api/signals` | All signals with value, unit, source and time, plus weather and MQTT status |
 | `PUT /api/signals/{name}` | `{"value": 12, "unit": "lx"}`: push a sensor value |
 | `GET /api/schedule` | The running mode, its current and next slot, today's sun times |

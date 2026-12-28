@@ -65,6 +65,37 @@ export function updateZone(p: Project, id: string, change: Partial<Omit<Zone, "i
   };
 }
 
+/** Zones lie on top of each other in list order, the first on top. Move one a step up. */
+export function raiseZone(p: Project, id: string, above: string): Project {
+  const zones = zonesOf(p).filter((z) => z.id !== id);
+  const zone = zonesOf(p).find((z) => z.id === id);
+  const at = zones.findIndex((z) => z.id === above);
+  if (!zone || at < 0) return p;
+  return { ...p, zones: [...zones.slice(0, at), zone, ...zones.slice(at)] };
+}
+
+/** What a zone's light covers: its strips (null), or an area. A new area starts around the zone's
+ * strips, or in the middle of `frame` (x0, y0, x1, y1). */
+export function setZoneCover(p: Project, id: string, cover: "box" | "ellipse" | null, frame: [number, number, number, number]): Project {
+  return {
+    ...p,
+    zones: zonesOf(p).map((z) => {
+      if (z.id !== id) return z;
+      const { area: old, ...rest } = z;
+      if (cover === null) return rest;
+      let area = old;
+      if (!area) {
+        const b = bounds(p.fixtures.filter((f) => f.zone === id));
+        const [x0, y0, x1, y1] = frame;
+        area = b
+          ? { x: round((b[0] + b[2]) / 2), y: round((b[1] + b[3]) / 2), w: round(b[2] - b[0] + 20), h: round(b[3] - b[1] + 20), rotation: 0 }
+          : { x: round((x0 + x1) / 2), y: round((y0 + y1) / 2), w: round((x1 - x0) / 3), h: round((y1 - y0) / 3), rotation: 0 };
+      }
+      return { ...rest, area: { ...area, round: cover === "ellipse" } };
+    }),
+  };
+}
+
 /** Removes the zone; its fixtures stay, without a zone. Layers that targeted it stop matching. */
 export function removeZone(p: Project, id: string): Project {
   return {

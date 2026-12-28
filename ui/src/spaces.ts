@@ -1,7 +1,7 @@
 // Spaces: buildings and floors as boxes on the stage (decision 0007). A strip belongs to the
 // space whose box holds its centre, the same rule as the engine's `Project::space_of`. All pure.
 import { pixelPositions, type Pt } from "./geometry";
-import type { Fixture, LightState, Project, ProjectSpace, ScheduleStatus, SpaceLight, SpacePatch, Zone } from "./types";
+import type { Fixture, LightState, Project, ProjectSpace, ScheduleStatus, SpaceLight, SpacePatch, Zone, ZoneLight, ZonePatch } from "./types";
 
 export const SPACE_COLORS = ["#e3a33b", "#6aa8ff", "#58c98b", "#d27be0", "#ef7a6a", "#4fd1c5", "#c9b458", "#9aa7ff"];
 
@@ -45,9 +45,11 @@ export function fixturesIn(p: Project, space: string | null): Fixture[] {
   return space === null ? p.fixtures : p.fixtures.filter((f) => spaceOf(p, f) === space);
 }
 
-/** The space a zone belongs to: where it was made, else where most of its strips are. */
+/** The space a zone belongs to: where it was made, else where its area or most of its strips are. */
 export function zoneSpace(p: Project, z: Zone): string | null {
   if (z.space && spaceById(p, z.space)) return z.space;
+  const { area } = z;
+  if (area) return spacesOf(p).find((s) => inBox(s, [area.x, area.y]))?.id ?? null;
   const counts = new Map<string | null, number>();
   for (const f of p.fixtures) if (f.zone === z.id) counts.set(spaceOf(p, f), (counts.get(spaceOf(p, f)) ?? 0) + 1);
   let best: [string | null, number] = [null, 0];
@@ -87,7 +89,7 @@ export function updateSpace(p: Project, id: string, change: Partial<Omit<Project
   return { ...p, spaces: spacesOf(p).map((s) => (s.id === id ? { ...s, ...change } : s)) };
 }
 
-/** Move a space with every strip in it (and its floor plan, if it has one). */
+/** Move a space with every strip and zone area in it (and its floor plan, if it has one). */
 export function moveSpace(p: Project, id: string, dx: number, dy: number): Project {
   const s = spaceById(p, id);
   if (!s || (dx === 0 && dy === 0)) return p;
@@ -98,6 +100,11 @@ export function moveSpace(p: Project, id: string, dx: number, dy: number): Proje
     fixtures: p.fixtures.map((f) => (inside.has(f.id) ? { ...f, points: f.points.map(([x, y]) => [r(x + dx), r(y + dy)] as Pt) } : f)),
     spaces: spacesOf(p).map((x) => (x.id === id ? { ...x, x: r(x.x + dx), y: r(x.y + dy) } : x)),
   };
+  if (p.zones) {
+    moved.zones = p.zones.map((z) =>
+      z.area && inBox(s, [z.area.x, z.area.y]) ? { ...z, area: { ...z.area, x: r(z.area.x + dx), y: r(z.area.y + dy) } } : z,
+    );
+  }
   return moved;
 }
 
@@ -124,7 +131,18 @@ export function spaceBounds(s: ProjectSpace): [number, number, number, number] {
 // ---------- A space's light, in the shape of the house's ----------
 
 /** A change to the lights as the pages send it (the house's fields). */
-export type LightPatch = Omit<Partial<LightState>, "spaces"> & { fade?: number; spaces?: Record<string, SpacePatch> };
+export type LightPatch = Omit<Partial<LightState>, "spaces" | "zone_lights"> & {
+  fade?: number;
+  spaces?: Record<string, SpacePatch>;
+  zone_lights?: Record<string, ZonePatch>;
+};
+
+/** A zone's light until it is set: off, and warm white when turned on (as in the engine). */
+export const ZONE_LIGHT: ZoneLight = { on: false, brightness: 1, kelvin: 3000, blend: "normal" };
+
+export function zoneLight(light: LightState, id: string): ZoneLight {
+  return light.zone_lights?.[id] ?? ZONE_LIGHT;
+}
 
 /** Does the space show a scene or mode of its own (rather than the house's)? */
 export function ownLook(light: LightState, id: string): boolean {
@@ -149,7 +167,7 @@ export function spaceLight(light: LightState, id: string): LightState {
 
 /** A house-shaped change turned into a change of one space (scene, mode, on/off, brightness). */
 export function toSpacePatch(id: string, patch: LightPatch): LightPatch {
-  const { on, brightness, scene_id, mode, fade, zones, default_fade } = patch;
+  const { on, brightness, scene_id, mode, fade, zone_lights, default_fade } = patch;
   const sp: SpacePatch = {};
   if (on !== undefined) sp.on = on;
   if (brightness !== undefined) sp.brightness = brightness;
@@ -157,7 +175,7 @@ export function toSpacePatch(id: string, patch: LightPatch): LightPatch {
   if (mode !== undefined) sp.mode = mode;
   const out: LightPatch = { spaces: { [id]: sp } };
   if (fade !== undefined) out.fade = fade;
-  if (zones !== undefined) out.zones = zones;
+  if (zone_lights !== undefined) out.zone_lights = zone_lights;
   if (default_fade !== undefined) out.default_fade = default_fade;
   return out;
 }
@@ -172,13 +190,24 @@ export function spaceSchedule(schedule: ScheduleStatus | null, light: LightState
 
 /** Optimistic local merge of a change (the engine's answer replaces it a moment later). */
 export function mergeLight(light: LightState, patch: LightPatch): LightState {
-  const { spaces, ...rest } = patch;
+  const { spaces, zone_lights, ...rest } = patch;
   const next: LightState = { ...light, ...rest };
   // A scene picked by hand ends the mode, as in the engine.
   if (rest.scene_id !== undefined && rest.mode === undefined) next.mode = null;
   // A pick for the house reaches every space.
   if ((rest.scene_id || rest.mode) && light.spaces) {
     next.spaces = Object.fromEntries(Object.entries(light.spaces).map(([id, s]) => [id, { ...s, scene_id: null, mode: null }]));
+  }
+  // Turning everything off includes the zones; a zone can then be turned on by itself.
+  if (rest.on === false && light.zone_lights) {
+    next.zone_lights = Object.fromEntries(Object.entries(light.zone_lights).map(([id, z]) => [id, { ...z, on: false }]));
+  }
+  if (zone_lights) {
+    const all = { ...(next.zone_lights ?? {}) };
+    for (const [id, z] of Object.entries(zone_lights)) {
+      all[id] = { ...(all[id] ?? ZONE_LIGHT), ...(z.kelvin !== undefined ? { scene_id: null } : {}), ...z };
+    }
+    next.zone_lights = all;
   }
   if (spaces) {
     const all = { ...(next.spaces ?? {}) };

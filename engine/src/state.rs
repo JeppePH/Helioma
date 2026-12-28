@@ -3,7 +3,7 @@
 //! - `state.json`: what the lights are doing (on/off, brightness, the scene's layers). Later: mode, overrides.
 //! - `settings.json`: engine settings (network card, project file).
 
-use crate::render::Scene;
+use crate::render::{Blend, Scene};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -26,9 +26,10 @@ pub struct LightState {
     /// Fade for changes that don't say how long to take (the UI's buttons, Home Assistant without
     /// a transition), in seconds.
     pub default_fade: f32,
-    /// On/off and brightness per zone (id in the project's zones), on top of the whole house's.
-    /// A zone not listed is on at full.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    /// Each zone's own light (id in the project's zones), laid over what its space shows. A zone
+    /// not listed is off: its strips show the space. (Up to 0.9.10 `zones` held a dimmer per
+    /// zone, which meant something else, so it is not read.)
+    #[serde(rename = "zone_lights", skip_serializing_if = "BTreeMap::is_empty")]
     pub zones: BTreeMap<String, ZoneLight>,
     /// Each space's own light (id in the project's spaces). A space not listed follows the
     /// whole house at full.
@@ -143,40 +144,56 @@ pub struct SpacePatch {
     pub mode: Option<Option<String>>,
 }
 
-/// One zone's own on/off and brightness.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// Colour temperature of a zone that has not been set: warm white.
+pub const ZONE_KELVIN: f32 = 3000.0;
+/// Coldest and warmest white a zone gives.
+pub const KELVIN_RANGE: std::ops::RangeInclusive<f32> = 2000.0..=6500.0;
+
+/// A zone's own light: a layer over the scene or mode of its space. While it is on it covers,
+/// adds to or multiplies what is under it; off, the space shows as if the zone was not there.
+/// The house's and the space's brightness and on/off do not reach it, except that turning the
+/// house off turns its zones off too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ZoneLight {
     pub on: bool,
-    /// Perceived brightness, 0..1, like the whole house's.
+    /// Perceived brightness, 0..1.
     pub brightness: f32,
+    /// White of this colour temperature, when no scene is picked.
+    pub kelvin: f32,
+    /// A saved scene instead of white.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_id: Option<String>,
+    /// How the light meets what is under it (`Normal`: instead of it).
+    pub blend: Blend,
+    /// Fade time of the zone's last change, in seconds.
+    pub fade: f32,
 }
 
 impl Default for ZoneLight {
     fn default() -> Self {
         Self {
-            on: true,
+            on: false,
             brightness: 1.0,
-        }
-    }
-}
-
-impl ZoneLight {
-    /// Perceived level, 0..1: the brightness, or 0 when off.
-    pub fn level(&self) -> f32 {
-        if self.on {
-            self.brightness.clamp(0.0, 1.0)
-        } else {
-            0.0
+            kelvin: ZONE_KELVIN,
+            scene_id: None,
+            blend: Blend::Normal,
+            fade: 1.0,
         }
     }
 }
 
 /// A change to one zone: only the fields that are set change.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ZonePatch {
     pub on: Option<bool>,
     pub brightness: Option<f32>,
+    /// White of this colour temperature (instead of a scene).
+    pub kelvin: Option<f32>,
+    /// Null: white. A scene id: that scene.
+    #[serde(default, with = "double_option")]
+    pub scene_id: Option<Option<String>>,
+    pub blend: Option<Blend>,
 }
 
 impl Default for LightState {
@@ -228,9 +245,9 @@ impl LightState {
         }
     }
 
-    /// A zone's own on/off and brightness (on at full when not set).
+    /// A zone's own light (off when not set).
     pub fn zone(&self, id: &str) -> ZoneLight {
-        self.zones.get(id).copied().unwrap_or_default()
+        self.zones.get(id).cloned().unwrap_or_default()
     }
 
     /// A space's own light (follows the house at full when not set, with the house's last fade).
@@ -267,7 +284,7 @@ pub struct LightStatePatch {
     /// Set the fade used when a change gives none.
     pub default_fade: Option<f32>,
     /// Zones to change, by zone id.
-    #[serde(default)]
+    #[serde(default, rename = "zone_lights")]
     pub zones: BTreeMap<String, ZonePatch>,
     /// Spaces to change, by space id.
     #[serde(default)]
@@ -301,9 +318,14 @@ impl LightStatePatch {
                 return Err(format!("mode '{id}' is not in the project"));
             }
         }
-        for id in self.zones.keys() {
+        for (id, z) in &self.zones {
             if !project.zones.iter().any(|z| &z.id == id) {
                 return Err(format!("zone '{id}' is not in the project"));
+            }
+            if let Some(Some(sc)) = &z.scene_id {
+                if project.scene(sc).is_none() {
+                    return Err(format!("scene '{sc}' is not in the library"));
+                }
             }
         }
         for (id, sp) in &self.spaces {
@@ -385,6 +407,13 @@ impl LightStatePatch {
         }
         if let Some(on) = self.on {
             s.on = on;
+            // Everything off means everything; a zone can then be turned on by itself.
+            if !on {
+                for z in s.zones.values_mut().filter(|z| z.on) {
+                    z.on = false;
+                    z.fade = fade;
+                }
+            }
         }
         if let Some(b) = self.brightness {
             s.brightness = if b.is_finite() {
@@ -394,17 +423,23 @@ impl LightStatePatch {
             };
         }
         for (id, z) in self.zones {
-            let mut cur = s.zone(&id);
+            let cur = s.zones.entry(id).or_default();
+            cur.fade = fade;
             if let Some(on) = z.on {
                 cur.on = on;
             }
             if let Some(b) = z.brightness.filter(|b| b.is_finite()) {
                 cur.brightness = b.clamp(0.0, 1.0);
             }
-            if cur == ZoneLight::default() {
-                s.zones.remove(&id);
-            } else {
-                s.zones.insert(id, cur);
+            if let Some(k) = z.kelvin.filter(|k| k.is_finite()) {
+                cur.kelvin = k.clamp(*KELVIN_RANGE.start(), *KELVIN_RANGE.end());
+                cur.scene_id = None;
+            }
+            if let Some(sc) = z.scene_id {
+                cur.scene_id = sc;
+            }
+            if let Some(b) = z.blend {
+                cur.blend = b;
             }
         }
         let manual = self.scene.is_some() || self.scene_id.is_some();
@@ -727,8 +762,12 @@ mod tests {
             zones: [(
                 "kitchen".to_string(),
                 ZoneLight {
-                    on: false,
+                    on: true,
                     brightness: 0.4,
+                    kelvin: 4000.0,
+                    scene_id: Some("work".into()),
+                    blend: Blend::Add,
+                    fade: 0.5,
                 },
             )]
             .into(),
@@ -751,48 +790,81 @@ mod tests {
     }
 
     #[test]
-    fn zone_changes_fade_and_full_on_zones_are_not_stored() {
+    fn a_zone_has_a_light_of_its_own() {
         let mut p = crate::model::Project::empty();
         p.zones = vec![crate::model::Zone {
-            id: "z1".into(),
-            name: "Kitchen".into(),
+            id: "desk".into(),
+            name: "Desk".into(),
             color: "#fff".into(),
             space: None,
+            area: None,
+            soft_edge: 0.0,
         }];
-        let mut s = LightState::default();
-        let mut patch = LightStatePatch::default();
-        patch.zones.insert(
-            "z1".into(),
-            ZonePatch {
-                on: Some(false),
-                brightness: Some(2.0),
-            },
-        );
-        patch.check(&p).unwrap();
-        patch.apply(&mut s);
-        assert_eq!(
-            s.zone("z1"),
-            ZoneLight {
-                on: false,
-                brightness: 1.0
-            }
-        );
-        assert_eq!(s.zone("z1").level(), 0.0);
-        assert_eq!(s.fade, s.default_fade);
-        let mut back = LightStatePatch::default();
-        back.zones.insert(
-            "z1".into(),
-            ZonePatch {
-                on: Some(true),
-                brightness: None,
-            },
-        );
-        back.apply(&mut s);
+        let patch = |z: ZonePatch| LightStatePatch {
+            zones: [("desk".to_string(), z)].into(),
+            ..Default::default()
+        };
+        let mut s = LightState {
+            scene_id: Some("party".into()),
+            ..Default::default()
+        };
+        assert!(!s.zone("desk").on);
+        let on = patch(ZonePatch {
+            on: Some(true),
+            brightness: Some(2.0),
+            ..Default::default()
+        });
+        on.check(&p).unwrap();
+        on.clone().apply(&mut s);
+        let z = s.zone("desk");
+        assert!(z.on && z.brightness == 1.0 && z.kelvin == ZONE_KELVIN);
+        // A scene, then white again.
+        patch(ZonePatch {
+            scene_id: Some(Some("work".into())),
+            ..Default::default()
+        })
+        .apply(&mut s);
+        assert_eq!(s.zone("desk").scene_id.as_deref(), Some("work"));
+        patch(ZonePatch {
+            kelvin: Some(9000.0),
+            ..Default::default()
+        })
+        .apply(&mut s);
+        assert_eq!(s.zone("desk").scene_id, None);
+        assert_eq!(s.zone("desk").kelvin, 6500.0);
+        // Another scene for the house leaves the zone alone; turning the house off does not.
+        LightStatePatch {
+            scene_id: Some("calm".into()),
+            ..Default::default()
+        }
+        .apply(&mut s);
+        assert!(s.zone("desk").on);
+        LightStatePatch {
+            on: Some(false),
+            ..Default::default()
+        }
+        .apply(&mut s);
+        assert!(!s.zone("desk").on);
+        // On by itself while the house is off.
+        on.apply(&mut s);
+        assert!(s.zone("desk").on && !s.on);
+        let unknown = LightStatePatch {
+            zones: [("nope".to_string(), ZonePatch::default())].into(),
+            ..Default::default()
+        };
+        assert!(unknown.check(&p).is_err());
+        let no_scene = patch(ZonePatch {
+            scene_id: Some(Some("nope".into())),
+            ..Default::default()
+        });
+        assert!(no_scene.check(&p).is_err());
+    }
+
+    #[test]
+    fn zone_dimmers_of_older_versions_do_not_turn_zones_on() {
+        let old = r#"{"on":true,"brightness":0.5,"zones":{"desk":{"on":true,"brightness":0.4}}}"#;
+        let s: LightState = serde_json::from_str(old).unwrap();
         assert!(s.zones.is_empty());
-        assert_eq!(s.zone("other"), ZoneLight::default());
-        let mut bad = LightStatePatch::default();
-        bad.zones.insert("nope".into(), ZonePatch::default());
-        assert!(bad.check(&p).is_err());
     }
 
     #[test]

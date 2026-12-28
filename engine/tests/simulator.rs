@@ -491,6 +491,8 @@ fn day_at_a_glance_has_each_zone_through_the_day() {
         name: "Living".into(),
         color: "#ffaa00".into(),
         space: None,
+        area: None,
+        soft_edge: 0.0,
     }];
     let mut second = p.fixtures[0].clone();
     second.id = "s2".into();

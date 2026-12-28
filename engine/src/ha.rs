@@ -11,13 +11,14 @@
 //! - sensor "Running": what runs now and why
 //! - binary sensor "Problem": a node is offline, the frame rate is low or a node is power limited
 //! - sensors "Nodes online", "Frame rate" and "Current": engine health
-//! - one light per zone: on/off, brightness, transition, on top of the whole house's light
+//! - one light per zone: on/off, brightness, white (colour temperature) or effect = a scene,
+//!   transition. On, it lies over what its space shows; off, the space's scene is back
 //! - per space (building or floor): a light (on/off, brightness, effect = its own scene) and
 //!   selects for its scene and mode
 
 use crate::model::Project;
 use crate::schedule::ScheduleStatus;
-use crate::state::{LightState, LightStatePatch};
+use crate::state::{LightState, LightStatePatch, KELVIN_RANGE};
 use serde_json::{json, Value};
 
 pub const BASE: &str = "helioma";
@@ -112,6 +113,11 @@ pub fn zone_slug(id: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Colour temperature as Home Assistant sends it over MQTT unless told otherwise.
+fn mireds(kelvin: f32) -> u32 {
+    (1e6 / kelvin.max(1.0)).round() as u32
 }
 
 fn zone_topic(id: &str, what: &str) -> String {
@@ -309,6 +315,7 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
     .map(|(v, (c, o))| (config_topic(c, o), v.to_string()))
     .chain(p.zones.iter().map(|z| {
         let object = format!("zone_{}", zone_slug(&z.id));
+        let scenes = scene_names(p);
         let v = merge(
             common(&object),
             json!({
@@ -318,7 +325,11 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
                 "state_topic": zone_topic(&z.id, "state"),
                 "brightness": true,
                 "brightness_scale": 255,
-                "supported_color_modes": ["brightness"],
+                "supported_color_modes": ["color_temp"],
+                "min_mireds": mireds(*KELVIN_RANGE.end()),
+                "max_mireds": mireds(*KELVIN_RANGE.start()),
+                "effect": !scenes.is_empty(),
+                "effect_list": scenes,
                 "icon": "mdi:led-strip",
             }),
         );
@@ -424,7 +435,9 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
         let v = json!({
             "state": if zl.on { "ON" } else { "OFF" },
             "brightness": (zl.brightness.clamp(0.0, 1.0) * 255.0).round() as u32,
-            "color_mode": "brightness",
+            "color_mode": "color_temp",
+            "color_temp": mireds(zl.kelvin),
+            "effect": zl.scene_id.as_deref().and_then(|id| p.scene(id)).map(|s| &s.name),
         });
         (zone_topic(&z.id, "state"), v.to_string())
     });
@@ -720,6 +733,12 @@ pub fn command(topic: &str, payload: &[u8], p: &Project) -> Result<LightStatePat
             if let Some(b) = v["brightness"].as_f64() {
                 z.brightness = Some((b / 255.0) as f32);
             }
+            if let Some(m) = v["color_temp"].as_f64().filter(|m| *m > 0.0) {
+                z.kelvin = Some((1e6 / m) as f32);
+            }
+            if let Some(e) = v["effect"].as_str() {
+                z.scene_id = Some(Some(scene_by_name(e)?));
+            }
             if let Some(t) = v["transition"].as_f64() {
                 patch.fade = Some(t as f32);
             }
@@ -782,12 +801,16 @@ mod tests {
                 name: "Living room".into(),
                 color: "#fff".into(),
                 space: None,
+                area: None,
+                soft_edge: 0.0,
             },
             crate::model::Zone {
                 id: "z2".into(),
                 name: "Kitchen".into(),
                 color: "#fff".into(),
                 space: None,
+                area: None,
+                soft_edge: 0.0,
             },
         ];
         p
@@ -814,8 +837,11 @@ mod tests {
         l.zones.insert(
             "z2".into(),
             crate::state::ZoneLight {
-                on: false,
+                on: true,
                 brightness: 0.2,
+                kelvin: 4000.0,
+                scene_id: Some("s2".into()),
+                ..Default::default()
             },
         );
         let st = state(&l, &p, &ScheduleStatus::default());
@@ -824,13 +850,18 @@ mod tests {
             .find(|(t, _)| t == "helioma/zone/z2/state")
             .unwrap();
         let v: Value = serde_json::from_str(&kitchen.1).unwrap();
-        assert_eq!(v["state"], "OFF");
+        assert_eq!(v["state"], "ON");
         assert_eq!(v["brightness"], 51);
+        assert_eq!(v["color_temp"], 250);
+        assert_eq!(v["effect"], "Cozy");
+        assert_eq!(z["min_mireds"], 154);
+        assert_eq!(z["max_mireds"], 500);
+        assert_eq!(z["effect_list"], json!(["Sunset", "Cozy"]));
         let living = st
             .iter()
             .find(|(t, _)| t == "helioma/zone/living_room/state")
             .unwrap();
-        assert!(living.1.contains("\"ON\""));
+        assert!(living.1.contains("\"OFF\""));
     }
 
     #[test]
@@ -848,9 +879,28 @@ mod tests {
             c.zones.get("z2"),
             Some(&crate::state::ZonePatch {
                 on: Some(true),
-                brightness: Some(1.0)
+                brightness: Some(1.0),
+                ..Default::default()
             })
         );
+        let c = command(
+            "helioma/zone/z2/set",
+            br#"{"state":"ON","color_temp":250}"#,
+            &p,
+        );
+        assert_eq!(c.unwrap().zones["z2"].kelvin, Some(4000.0));
+        let c = command(
+            "helioma/zone/z2/set",
+            br#"{"state":"ON","effect":"Cozy"}"#,
+            &p,
+        );
+        assert_eq!(c.unwrap().zones["z2"].scene_id, Some(Some("s2".into())));
+        let c = command(
+            "helioma/zone/z2/set",
+            br#"{"state":"ON","brightness":255,"transition":3}"#,
+            &p,
+        )
+        .unwrap();
         assert_eq!(c.fade, Some(3.0));
         assert_eq!(c.on, None);
         assert!(command("helioma/zone/gone/set", br#"{"state":"ON"}"#, &p).is_err());
