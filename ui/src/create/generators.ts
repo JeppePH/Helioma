@@ -74,6 +74,7 @@ export const SPARKLE: SparkleParams = {
 
 export const SKY: SkyParams = {
   sun_side: 0.7,
+  night_side: 1,
   night: 0.5,
   cloud_effect: 0.7,
   contrast: 1,
