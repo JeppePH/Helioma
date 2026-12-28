@@ -192,6 +192,8 @@ export function MapCanvas({
   const [shift, setShift] = useState(false);
   const space = useRef(false);
   const drag = useRef<Drag | null>(null);
+  /** The press that may start a test line also cleared the selection: a click without a drag does only that. */
+  const cleared = useRef(false);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   // Where the dragged thing lines up with something, drawn as lines.
   const [guides, setGuides] = useState<Guide[]>([]);
@@ -235,7 +237,7 @@ export function MapCanvas({
   const allPositions = useMemo(() => project.fixtures.map((f) => ({ f, px: pixelPositions(f) })), [project.fixtures]);
   const positions = useMemo(() => (hidden && hidden.size > 0 ? allPositions.filter(({ f }) => !hidden.has(f.id)) : allPositions), [allPositions, hidden]);
   const selSet = useMemo(() => new Set(selected ?? []), [selected]);
-  const selFixture = !layerEdit && tool === "select" && onReplace && selSet.size === 1 ? (project.fixtures.find((f) => selSet.has(f.id)) ?? null) : null;
+  const selFixture = !layerEdit && (tool === "select" || tool === "test") && onReplace && selSet.size === 1 ? (project.fixtures.find((f) => selSet.has(f.id)) ?? null) : null;
   /** Bounds of a multi-selection, for the group box. */
   const groupBounds = useMemo(() => {
     if (layerEdit || selSet.size < 2) return null;
@@ -987,6 +989,8 @@ export function MapCanvas({
       }
       return;
     }
+    const [sx, sy] = screen(e);
+    const handle = hitHandle(sx, sy);
     if (tool === "test") {
       if (draft.length > 0) {
         onTestLine?.(draft[0], shift ? straighten(draft[0], p) : p);
@@ -996,17 +1000,23 @@ export function MapCanvas({
       // On the line there already: an end moves that end, the rest moves the whole line.
       const l = testLine;
       const near = (q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) * view.scale <= 10;
+      const off = l ? distToSegment(p, l.a, l.b) : Infinity;
+      const strip = hit(p);
       if (l && near(l.b)) drag.current = { kind: "test-end", other: l.a, grab: [l.b[0] - p[0], l.b[1] - p[1]] };
       else if (l && near(l.a)) drag.current = { kind: "test-end", other: l.b, grab: [l.a[0] - p[0], l.a[1] - p[1]] };
-      else if (l && distToSegment(p, l.a, l.b) <= Math.max(l.width / 2, 8 / view.scale)) drag.current = { kind: "test-move", a: l.a, b: l.b, start: p };
-      // Anywhere else starts a new line: drag it out, or click where it ends.
-      else setDraft([p]);
-      return;
+      else if (l && !handle && off <= (strip ? 8 / view.scale : Math.max(l.width / 2, 8 / view.scale))) {
+        drag.current = { kind: "test-move", a: l.a, b: l.b, start: p };
+      } else if (!handle && !strip) {
+        // Anywhere without a strip starts a new line: drag it out, or click where it ends.
+        cleared.current = selSet.size > 0;
+        if (cleared.current) onSelect?.([]);
+        setDraft([p]);
+      }
+      // A strip or its handles: picked and moved as with the Select tool, to fit it to the light.
+      if (drag.current || (!handle && !strip)) return;
     }
-    const [sx, sy] = screen(e);
-    const handle = hitHandle(sx, sy);
     // A space's name tab: pick the space, and drag to move it with its strips.
-    if (!layerEdit && spaces) {
+    if (!layerEdit && spaces && tool !== "test") {
       const tab = [...spaceTabs.current].reverse().find(({ r }) => sx >= r[0] && sx <= r[0] + r[2] && sy >= r[1] && sy <= r[1] + r[3]);
       if (tab) {
         const orig = spaces.list.find((x) => x.id === tab.id);
@@ -1118,11 +1128,12 @@ export function MapCanvas({
     const p = mouseCm(e);
     setCursor(p);
     // A new test line follows the mouse, so the strips light while it is drawn.
-    if (tool === "test" && draft.length > 0 && !drag.current) onTestLine?.(draft[0], e.shiftKey ? straighten(draft[0], p) : p);
+    if (tool === "test" && draft.length > 0 && !drag.current && Math.hypot(p[0] - draft[0][0], p[1] - draft[0][1]) * view.scale > 5) onTestLine?.(draft[0], e.shiftKey ? straighten(draft[0], p) : p);
     const d = drag.current;
     if (!d || e.buttons === 0) return;
     // Ctrl while dragging moves freely. Alt works too once the drag is on (before it, Alt-drag pans).
-    const free = e.ctrlKey || e.metaKey || e.altKey;
+    // With the test line up, strips are fitted to the light in the room, so nothing snaps.
+    const free = e.ctrlKey || e.metaKey || e.altKey || tool === "test";
     switch (d.kind) {
       case "pan": {
         const [dx, dy] = [e.clientX - d.last[0], e.clientY - d.last[1]];
@@ -1271,7 +1282,13 @@ export function MapCanvas({
       };
     });
 
-  const cursorStyle = tool !== "select" ? "crosshair" : drag.current?.kind === "pan" ? "grabbing" : "default";
+  /** Over a strip or the test line, which can be dragged. */
+  const overTest =
+    tool === "test" &&
+    draft.length === 0 &&
+    cursor !== null &&
+    (hit(cursor) !== null || (!!testLine && distToSegment(cursor, testLine.a, testLine.b) <= Math.max(testLine.width / 2, 8 / view.scale)));
+  const cursorStyle = overTest ? "move" : tool !== "select" ? "crosshair" : drag.current?.kind === "pan" ? "grabbing" : "default";
   const hint =
     tool === "space"
       ? draft.length === 0
@@ -1281,7 +1298,7 @@ export function MapCanvas({
       ? draft.length > 0
         ? "Click where the line ends · Shift keeps 45° steps"
         : testLine
-          ? "Drag the line or one of its ends · draw elsewhere for a new one · Shift keeps 45° steps · Esc ends the test"
+          ? "Drag the line, its ends, or a strip to fit it (arrows nudge) · draw elsewhere for a new line · Esc ends"
           : "Draw a line across the strips: the LEDs under it light on the real strips · Shift keeps 45° steps"
       : tool === "strip"
       ? draft.length === 0
@@ -1333,7 +1350,8 @@ export function MapCanvas({
           // A test line dragged out ends on release; after a click only, the next click ends it.
           if (tool === "test" && e.button === 0 && draft.length > 0) {
             const p = mouseCm(e);
-            if (Math.hypot(p[0] - draft[0][0], p[1] - draft[0][1]) * view.scale > 5) setDraft([]);
+            if (Math.hypot(p[0] - draft[0][0], p[1] - draft[0][1]) * view.scale > 5 || cleared.current) setDraft([]);
+            cleared.current = false;
           }
           endDrag();
         }}
