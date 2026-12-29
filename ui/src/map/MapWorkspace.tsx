@@ -497,26 +497,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
           <PanelButton panel="plan" cur={panel} toggle={togglePanel} label="Floor plan" icon="image" title="Floor plan: a picture of the room under the map, with its real scale" />
           {view === "map" && (
             <>
-              <span className="sep for-output" />
-              <select
-                className="for-output"
-                title="New strips drawn on the map go to this node output"
-                value={active ? `${active.node}|${active.output}` : ""}
-                onChange={(e) => {
-                  const [node, output] = e.target.value.split("|");
-                  setTarget({ node, output: Number(output) });
-                }}
-                disabled={!active}
-              >
-                {!active && <option value="">no node yet</option>}
-                {draft.nodes.flatMap((n) =>
-                  Array.from({ length: 8 }, (_, i) => i + 1).map((o) => (
-                    <option key={`${n.id}|${o}`} value={`${n.id}|${o}`}>
-                      {n.name} · {o} ({nextStartPixel(draft, n.id, o)}/{outputCapacity(n)})
-                    </option>
-                  )),
-                )}
-              </select>
               <span className="sep" />
               <button
                 className={`icon-btn ${walk ? "on" : ""}`}

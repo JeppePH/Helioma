@@ -184,7 +184,6 @@ button.fold-btn { margin-left: -4px; color: var(--muted); }
 .toolbar button { min-height: 30px; }
 .toolbar button:not(.icon-btn) { padding: 0 8px; gap: 5px; }
 .toolbar .icon-btn { width: 28px; }
-.toolbar select { max-width: 200px; min-height: 30px; }
 .toolbar .switch { padding: 0 6px; font-size: 12px; }
 .seg-choice > button { white-space: nowrap; }
 .toolbar .sep { width: 1px; height: 20px; background: var(--line-2); margin: 0 3px; }
@@ -609,13 +608,11 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 
 
 /* The Mapping toolbar stays on one row: as the canvas narrows (a small window, or the right-hand
-   panel open) the output list shrinks, the drawing tools' labels go (icons keep their tooltips),
-   then the output list (Wiring sets it too), and last the labels of Space, Zone and Floor plan.
+   panel open) the drawing tools' labels go (icons keep their tooltips), then the labels of Spaces, Zones and
+   Floor plan. Where new strips go is picked in the Nodes tab, not here.
    Each width is the toolbar's own at that step, plus its margins; check them when adding a button. */
 .map-center { container-type: inline-size; }
-@container (max-width: 1304px) { .toolbar select { max-width: 120px; } }
-@container (max-width: 1224px) { .toolbar .lbl-draw { display: none; } }
-@container (max-width: 999px) { .toolbar .for-output { display: none; } }
+@container (max-width: 1084px) { .toolbar .lbl-draw { display: none; } }
 @container (max-width: 869px) { .toolbar .lbl-place { display: none; } }
 @container (max-width: 724px) { .toolbar .sep { margin: 0 1px; } }
 
