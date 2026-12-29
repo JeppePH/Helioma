@@ -56,23 +56,29 @@ describe("now playing", () => {
     expect(np.parts[1]).toBe("Warm white comes back after");
   });
 
-  it("a house preview reaches spaces that follow the house, not ones with their own scene", () => {
+  it("a preview for all spaces plays in every space, one for a space only there", () => {
     const ed = {
-      space: null,
+      space: null as string | null,
       scene_id: "draft",
       mode: null,
       from: "scenes" as const,
     };
-    expect(nowPlaying(project, house(), null, "garage", ed).editor).toBe(true);
     const own = house({
       spaces: {
         garage: { on: true, brightness: 1, fade: 1, scene_id: "warm" },
       },
     });
-    const np = nowPlaying(project, own, null, "garage", ed);
+    expect(nowPlaying(project, own, null, "garage", ed).editor).toBe(true);
+    const np = nowPlaying(project, own, null, "garage", { ...ed, space: "attic" });
     expect(np.editor).toBe(false);
     expect(np.scene).toBe("Warm white");
     expect(nowPlaying(project, house(), null, "garage", null).parts).toEqual(["set by Live"]);
+  });
+
+  it("says when a space is off while it shows the house's scene", () => {
+    const off = house({ spaces: { garage: { on: false, brightness: 1, fade: 1 } } });
+    expect(nowPlaying(project, off, null, "garage", null).scene).toBe("Lights off");
+    expect(nowPlaying(project, off, null, null, null).scene).toBe("Warm white");
   });
 });
 

@@ -134,6 +134,7 @@ export function FloorplanPanel({
   draft,
   setDraft,
   space = null,
+  onSpace,
   img,
   onUploaded,
   measuring,
@@ -147,6 +148,8 @@ export function FloorplanPanel({
   setDraft: SetDraft;
   /** Edit this space's floor plan; null: the project's. */
   space?: ProjectSpace | null;
+  /** Switch between the selected space's own plan (true) and the one under everything. Absent: no space is selected. */
+  onSpace?: (own: boolean) => void;
   img: HTMLImageElement | null;
   onUploaded: () => void;
   measuring: boolean;
@@ -232,11 +235,18 @@ export function FloorplanPanel({
       <div className="small muted" style={{ margin: "4px 0 8px" }}>
         A drawing or photo of the room under the map, so you place strips where they really are. PNG, JPEG, SVG or WebP.
         {space
-          ? " Each space (building or floor) has a plan of its own; pick All spaces next to the logo for the plan under everything."
+          ? (draft.spaces ?? []).length > 1
+            ? " Each space has a plan of its own: click another one on the map for its plan."
+            : ""
           : (draft.spaces ?? []).length > 0
-            ? " This is the plan under all spaces; pick a space next to the logo to give it a plan of its own."
+            ? ` This is the plan under everything.${(draft.spaces ?? []).length > 1 ? " Click a space on the map to give it a plan of its own." : ""}`
             : ""}
       </div>
+      {onSpace && (space ? draft.floorplan !== undefined : true) && (
+        <button className="ghost small" style={{ marginBottom: 8 }} onClick={() => onSpace(!space)}>
+          {space ? "Change the plan under everything" : "Change the space's own plan"}
+        </button>
+      )}
       <input
         type="file"
         style={{ maxWidth: "100%" }}

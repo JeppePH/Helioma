@@ -1,6 +1,6 @@
 # 0007 Spaces: buildings and floors as boxes on one canvas
 
-Date: 2026-12-20 · Status: accepted (Jay)
+Date: 2026-12-20 · Status: accepted (Jay), brightness and picking a space changed by 0012
 
 **What.** A space is a named box on the stage (a building, a floor, a garage). A strip belongs to the space
 whose box holds its centre; a zone is made in one space. Existing projects have no spaces: the whole stage

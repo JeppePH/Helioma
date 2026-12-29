@@ -25,10 +25,10 @@ export type Tool = "select" | "strip" | "matrix" | "ring" | "measure" | "space" 
 /** Spaces (buildings, floors) drawn as boxes on the map. */
 export interface SpaceBoxes {
   list: ProjectSpace[];
-  /** The picked space; the others are drawn faint. Null: all spaces. */
+  /** The selected space; the others are drawn faint. Null: none, so all of them. */
   current: string | null;
-  /** A click (without a drag) on a space's name tab (or a double-click inside its box) picks it. */
-  onPick?: (id: string) => void;
+  /** A click in a space or on its name selects it, one beside them all selects none (null). */
+  onPick?: (id: string | null, on: "name" | "canvas") => void;
   /** Dragging a space's name tab moves the space and its strips. */
   onMove?: (id: string, dx: number, dy: number, mergeKey: string) => void;
   /** The Space tool's two clicks: a new box, from corner to corner. */
@@ -104,8 +104,6 @@ interface Props {
   help?: CanvasHelp;
   /** Buildings and floors as boxes. */
   spaces?: SpaceBoxes;
-  /** Fit shows this box (cm: x0, y0, x1, y1) instead of the whole stage, e.g. the picked space. */
-  fitBox?: [number, number, number, number] | null;
 }
 
 export interface CanvasHelp {
@@ -178,7 +176,6 @@ export function MapCanvas({
   look = "edit",
   help,
   spaces,
-  fitBox,
 }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -266,6 +263,16 @@ export function MapCanvas({
     sharedView = { scale: view.scale, cx: (size.w / 2 - view.ox) / view.scale, cy: (size.h / 2 - view.oy) / view.scale };
   }, [view, size]);
 
+  /** Zoom and move the view to show a box (cm: x0, y0, x1, y1). */
+  const showBox = ([x0, y0, x1, y1]: [number, number, number, number]) => {
+    const scale = Math.min((size.w - 120) / Math.max(x1 - x0, 50), (size.h - 160) / Math.max(y1 - y0, 50), 40);
+    setView({
+      scale,
+      ox: size.w / 2 - ((x0 + x1) / 2) * scale,
+      oy: size.h / 2 + 20 - ((y0 + y1) / 2) * scale,
+    });
+  };
+
   // Fit to content on first load (unless another tab already set the view) and when asked.
   useEffect(() => {
     if (size.w < 50) return;
@@ -278,16 +285,6 @@ export function MapCanvas({
     if (fitted.current && fitAsked === 0) return;
     fitted.current = true;
     let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
-    if (fitBox) {
-      const [w, h] = [Math.max(fitBox[2] - fitBox[0], 50), Math.max(fitBox[3] - fitBox[1], 50)];
-      const scale = Math.min((size.w - 120) / w, (size.h - 160) / h, 40);
-      setView({
-        scale,
-        ox: size.w / 2 - ((fitBox[0] + fitBox[2]) / 2) * scale,
-        oy: size.h / 2 + 20 - ((fitBox[1] + fitBox[3]) / 2) * scale,
-      });
-      return;
-    }
     for (const { px } of positions)
       for (const q of px) {
         x0 = Math.min(x0, q[0]);
@@ -298,14 +295,7 @@ export function MapCanvas({
     // The spaces count (or, without spaces, the stage), so Fit shows all of them.
     const boxes = (project.spaces ?? []).length > 0 ? (project.spaces ?? []).map(spaceBounds) : [[0, 0, project.stage.width, project.stage.height]];
     for (const b of boxes) [x0, x1, y0, y1] = [Math.min(x0, b[0]), Math.max(x1, b[2]), Math.min(y0, b[1]), Math.max(y1, b[3])];
-    const w = Math.max(x1 - x0, 50);
-    const h = Math.max(y1 - y0, 50);
-    const scale = Math.min((size.w - 120) / w, (size.h - 160) / h, 40);
-    setView({
-      scale,
-      ox: size.w / 2 - ((x0 + x1) / 2) * scale,
-      oy: size.h / 2 + 20 - ((y0 + y1) / 2) * scale,
-    });
+    showBox([x0, y0, x1, y1]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitAsked, size.w > 50]);
 
@@ -543,18 +533,25 @@ export function MapCanvas({
       ctx.strokeRect(Math.round(s0[0]) + 0.5, Math.round(s0[1]) + 0.5, Math.round(s1[0] - s0[0]), Math.round(s1[1] - s0[1]));
     }
 
-    // Spaces: a dashed box each with its name on a tab; with one picked, the others faint.
+    // Spaces: a dashed box each with its name on a tab; the selected one solid, the others then
+    // faint. A single space needs no selecting, so its name shows in Mapping only.
     spaceTabs.current = [];
+    const several = (spaces?.list.length ?? 0) > 1;
     for (const sp of spaces?.list ?? []) {
-      const faint = spaces?.current != null && spaces.current !== sp.id;
+      const current = several && spaces?.current === sp.id;
+      const faint = several ? spaces?.current != null && !current : look === "show";
       const [a, z] = [toPx([sp.x, sp.y]), toPx([sp.x + sp.w, sp.y + sp.h])];
       ctx.save();
-      ctx.globalAlpha = faint ? 0.35 : 1;
+      ctx.globalAlpha = faint ? (several ? 0.6 : 0.35) : 1;
       ctx.strokeStyle = sp.color;
-      ctx.lineWidth = spaces?.current === sp.id ? 2 : 1.5;
-      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = current ? 3 : 1.5;
+      ctx.setLineDash(current ? [] : [7, 5]);
       ctx.strokeRect(Math.round(a[0]) + 0.5, Math.round(a[1]) + 0.5, Math.round(z[0] - a[0]), Math.round(z[1] - a[1]));
       ctx.setLineDash([]);
+      if (!several && look === "show") {
+        ctx.restore();
+        continue;
+      }
       ctx.font = "600 12px system-ui";
       const tw = ctx.measureText(sp.name).width + 16;
       const tab: [number, number, number, number] = [Math.round(a[0]), Math.round(a[1]) - 21, tw, 21];
@@ -1015,13 +1012,12 @@ export function MapCanvas({
       // A strip or its handles: picked and moved as with the Select tool, to fit it to the light.
       if (drag.current || (!handle && !strip)) return;
     }
-    // A space's name tab: pick the space, and drag to move it with its strips.
-    if (!layerEdit && spaces && tool !== "test") {
+    // A space's name tab: select the space, and drag to move it with its strips.
+    if (!(layerEdit && handle) && spaces && tool !== "test") {
       const tab = [...spaceTabs.current].reverse().find(({ r }) => sx >= r[0] && sx <= r[0] + r[2] && sy >= r[1] && sy <= r[1] + r[3]);
       if (tab) {
         const orig = spaces.list.find((x) => x.id === tab.id);
-        // Picking fits the view to the space, so a click picks on release: the map must not jump under a drag.
-        if (!spaces.onMove || !orig) spaces.onPick?.(tab.id);
+        if (!spaces.onMove || layerEdit || !orig) spaces.onPick?.(tab.id, "name");
         else drag.current = { kind: "space-move", orig, start: p, done: [0, 0], key: key() };
         return;
       }
@@ -1101,6 +1097,11 @@ export function MapCanvas({
           i: handle.i,
           key: key(),
         };
+      return;
+    }
+    if (!onSelect) {
+      // Nothing to pick but spaces (Live): a click selects one, a drag pans.
+      drag.current = { kind: "pan", last: [e.clientX, e.clientY], moved: false, click: true };
       return;
     }
     const id = hit(p);
@@ -1240,20 +1241,28 @@ export function MapCanvas({
     }
   };
 
-  const endDrag = () => {
+  /** The space at a point (cm), the one drawn on top where they overlap. */
+  const spaceAt = (p: Pt) => [...(spaces?.list ?? [])].reverse().find((sp) => inBox(sp, p)) ?? null;
+
+  /** The drag ends: at `at` (cm) with the button, or null when the mouse left the canvas. */
+  const endDrag = (at: Pt | null) => {
     const d = drag.current;
-    // In the layer view, a click on empty canvas (no LEDs, no layer box) drops the strip selection.
-    if (d?.kind === "pan" && d.click && !d.moved && layerEdit && selSet.size > 0) onSelect?.([]);
-    if (d?.kind === "space-move" && d.done[0] === 0 && d.done[1] === 0) spaces?.onPick?.(d.orig.id);
+    if (d?.kind === "pan" && d.click && !d.moved && at) {
+      // In the layer view, a click on empty canvas (no LEDs, no layer box) drops the strip selection.
+      if (layerEdit && selSet.size > 0) onSelect?.([]);
+      spaces?.onPick?.(spaceAt(at)?.id ?? null, "canvas");
+    }
+    if (d?.kind === "space-move" && d.done[0] === 0 && d.done[1] === 0) spaces?.onPick?.(d.orig.id, "name");
     if (d?.kind === "marquee" && !layerEdit && tool === "select") {
       const [x0, x1] = [Math.min(d.start[0], d.cur[0]), Math.max(d.start[0], d.cur[0])];
       const [y0, y1] = [Math.min(d.start[1], d.cur[1]), Math.max(d.start[1], d.cur[1])];
       const tiny = (x1 - x0) * view.scale < 3 && (y1 - y0) * view.scale < 3;
       // A click on empty space clears the selection; a box picks every fixture it touches.
-      const inBox = tiny
+      const touched = tiny
         ? []
         : positions.filter(({ f, px }) => !locked?.has(f.id) && px.some((q) => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1)).map(({ f }) => f.id);
-      onSelect?.(d.additive ? [...new Set([...selSet, ...inBox])] : inBox);
+      onSelect?.(d.additive ? [...new Set([...selSet, ...touched])] : touched);
+      if (tiny && !d.additive && at) spaces?.onPick?.(spaceAt(at)?.id ?? null, "canvas");
     }
     drag.current = null;
     setDragLabel(null);
@@ -1314,7 +1323,7 @@ export function MapCanvas({
             : "Click on the edge · Esc cancels. Set pixels and diameter after."
           : layerEdit
             ? onSelect
-              ? "Click a strip's LEDs to pick it (Shift/Ctrl adds) · drag a layer's box to move it · corners resize · round handle rotates · boxes snap, hold Ctrl to move freely · drag outside to pan"
+              ? `Click a strip's LEDs to pick it (Shift/Ctrl adds) · drag a layer's box to move it · corners resize · round handle rotates · ${(spaces?.list.length ?? 0) > 1 ? "click another space to try the scene there" : "boxes snap, hold Ctrl to move freely · drag outside to pan"}`
               : "Drag the box to move it · corners resize (Shift keeps shape) · round handle rotates (Shift: 15° steps) · boxes snap, hold Ctrl to move freely · drag outside to pan"
             : selFixture
               ? "Drag to move (snaps; press Ctrl while dragging to move freely) · corners resize · round handle rotates (Shift: 15° steps) · blue squares move a strip's corners"
@@ -1353,22 +1362,27 @@ export function MapCanvas({
             if (Math.hypot(p[0] - draft[0][0], p[1] - draft[0][1]) * view.scale > 5 || cleared.current) setDraft([]);
             cleared.current = false;
           }
-          endDrag();
+          endDrag(mouseCm(e));
         }}
         onDoubleClick={(e) => {
-          if (!spaces?.onPick || tool !== "select" || layerEdit) return;
+          // In a space: zoom to it. Beside them: everything again.
+          if (!spaces?.onPick || tool !== "select") return;
           const p = mouseCm(e);
-          if (hit(p)) return;
-          const inside = spaces.list.filter((sp) => p[0] >= sp.x && p[0] <= sp.x + sp.w && p[1] >= sp.y && p[1] <= sp.y + sp.h);
-          if (inside.length > 0) spaces.onPick(inside[inside.length - 1].id);
+          if (onSelect && hit(p)) return;
+          const sp = spaceAt(p);
+          if (sp) showBox(spaceBounds(sp));
+          else if (spaces.list.length > 0) setFitLocal((n) => n + 1);
         }}
         onMouseLeave={() => {
-          endDrag();
+          endDrag(null);
           setCursor(null);
         }}
         onWheel={onWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {look === "show" && !layerEdit && spaces?.onPick && spaces.list.length > 1 && (
+        <div className="hud">Click a space to select it, or beside them for all · double-click zooms to it</div>
+      )}
       {(look !== "show" || layerEdit) && (
         <div className="hud">
           {cursor ? `${cursor[0].toFixed(0)}, ${cursor[1].toFixed(0)} cm · ` : ""}

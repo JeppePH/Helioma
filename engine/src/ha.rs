@@ -408,6 +408,25 @@ pub fn removal(p: &Project) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The house light's brightness: like a light group's, the average of the spaces (and of the
+/// strips outside them, if any) that are on, or of all of them when none is. Setting it sets
+/// them all.
+fn house_brightness(l: &LightState, p: &Project) -> f32 {
+    let mut parts: Vec<(bool, f32)> = p
+        .spaces
+        .iter()
+        .map(|sp| l.space(&sp.id))
+        .map(|sl| (sl.on, sl.brightness))
+        .collect();
+    if parts.is_empty() || p.fixtures.iter().any(|f| p.space_of(f).is_none()) {
+        parts.push((true, l.outside.unwrap_or(l.brightness)));
+    }
+    if parts.iter().any(|(on, _)| *on) {
+        parts.retain(|(on, _)| *on);
+    }
+    parts.iter().map(|(_, b)| b.clamp(0.0, 1.0)).sum::<f32>() / parts.len() as f32
+}
+
 /// Retained state messages (topic, payload).
 pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String, String)> {
     let scene = l
@@ -422,7 +441,7 @@ pub fn state(l: &LightState, p: &Project, sched: &ScheduleStatus) -> Vec<(String
         .map(|m| m.name.clone());
     let mut light = json!({
         "state": if l.on { "ON" } else { "OFF" },
-        "brightness": (l.brightness.clamp(0.0, 1.0) * 255.0).round() as u32,
+        "brightness": (house_brightness(l, p) * 255.0).round() as u32,
         "color_mode": "brightness",
     });
     // Only a scene picked by hand counts as picked, not the one a running mode shows.
@@ -976,8 +995,37 @@ mod tests {
         assert_eq!(c.fade, Some(2.0));
         assert!(command("helioma/space/gone/scene/set", b"Cozy", &p).is_err());
 
-        // State: what the house shows, then its own scene.
+        // The house light sets every space's brightness and reports their average.
         let sched = ScheduleStatus::default();
+        let mut l = LightState::default();
+        let mut two = p.clone();
+        two.fixtures.clear();
+        let mut attic = two.spaces[0].clone();
+        attic.id = "attic".into();
+        two.spaces.push(attic);
+        command(LIGHT_SET, br#"{"state":"ON","brightness":102}"#, &two)
+            .unwrap()
+            .apply(&mut l);
+        assert_eq!(l.space("garage").brightness, 0.4);
+        command(
+            "helioma/space/attic/light/set",
+            br#"{"brightness":204}"#,
+            &two,
+        )
+        .unwrap()
+        .apply(&mut l);
+        assert!((house_brightness(&l, &two) - 0.6).abs() < 1e-6);
+        // One that is off does not count.
+        command(
+            "helioma/space/garage/light/set",
+            br#"{"state":"OFF"}"#,
+            &two,
+        )
+        .unwrap()
+        .apply(&mut l);
+        assert!((house_brightness(&l, &two) - 0.8).abs() < 1e-6);
+
+        // State: what the house shows, then its own scene.
         let mut l = LightState::default();
         let get =
             |out: &[(String, String)], t: &str| out.iter().find(|(x, _)| x == t).unwrap().1.clone();

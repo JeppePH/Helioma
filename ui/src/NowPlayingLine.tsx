@@ -49,7 +49,7 @@ export function NowPlayingLine({ inline = false, low = false }: { inline?: boole
   const strips = useContext(OnStripsContext);
   const button = inline ? null : strips;
   if (!np && !button) return null;
-  const text = np ? [np.scene, ...np.parts].join(" · ") : "";
+  const text = np ? [np.where ? `${np.scene} (${np.where})` : np.scene, ...np.parts].join(" · ") : "";
   return (
     <>
       {button?.on && <div className="strips-frame" />}
@@ -59,11 +59,12 @@ export function NowPlayingLine({ inline = false, low = false }: { inline?: boole
           <span className="now-playing-text" title={`${button?.canvasOnly ? "On the strips" : "Now playing"}: ${text}`}>
             {button?.canvasOnly ? (
               <>
-                <b>{button.scene}</b> on the canvas only <span className="muted">· strips play</span> <b>{np.scene}</b>
+                <b>{button.scene}</b>
+                {np.where && ` in ${np.where}`} on the canvas only <span className="muted">· strips play</span> <b>{np.scene}</b>
               </>
             ) : (
               <>
-                <span className="muted">Now playing</span> <b>{np.scene}</b>
+                {!np.several && <span className="muted">{np.where ? `${np.where} plays` : "Now playing"}</span>} <b>{np.scene}</b>
               </>
             )}
             {np.parts.map((p, i) => (

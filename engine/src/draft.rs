@@ -59,7 +59,7 @@ pub fn lights_now(
         signals,
         unix,
     ));
-    let gain = brightness_curve(light.level()) * bound;
+    let gain = brightness_curve(light.outside_level()) * bound;
     let own_base = if light.on { bound } else { 0.0 };
     let mut spaces = Vec::with_capacity(project.spaces.len());
     let mut boxes = Vec::new();
@@ -71,7 +71,7 @@ pub fn lights_now(
                 boxes.push(([sp.x, sp.y, sp.w, sp.h], scene.clone()));
                 spaces.push((Some(scene), own_base * level));
             }
-            None => spaces.push((None, gain * level)),
+            None => spaces.push((None, own_base * level)),
         }
     }
     SimLights {
