@@ -449,8 +449,12 @@ export interface Scene {
 }
 
 export interface LightState {
+  /** Off turns everything off, every space included. */
   on: boolean;
+  /** Last set for the whole house: every space, and the strips outside them. */
   brightness: number;
+  /** Of the strips outside every space, once set apart. */
+  outside?: number;
   /** The free look, shown when no saved scene is picked. */
   scene: Scene;
   scene_id: string | null;
@@ -461,7 +465,7 @@ export interface LightState {
   default_fade: number;
   /** Each zone's own light, laid over what its space shows. A zone not listed is off. */
   zone_lights?: Record<string, ZoneLight>;
-  /** Each space's own light. A space not listed follows the house at full. */
+  /** Each space's own light. A space not listed is on at the house's brightness and shows its scene. */
   spaces?: Record<string, SpaceLight>;
   /** Who last picked the scene, mode or on/off. Absent: Live. */
   by?: SetBy;
@@ -486,8 +490,7 @@ export interface EditorPreview {
   from: "scenes" | "modes";
 }
 
-/** A space's light. Without its own scene it shows the house's, dimmed by the house brightness
- * and its own; with one, the scene is drawn inside its box and only its own brightness counts. */
+/** A space's light. Without its own scene it shows the house's; the brightness is its own either way. */
 export interface SpaceLight {
   on: boolean;
   brightness: number;

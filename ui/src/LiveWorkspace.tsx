@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { swatch } from "./create/GeneratorEditor";
 import { dimming } from "./dimming";
 import { Icon } from "./icons";
@@ -11,7 +11,7 @@ import type { Simulation } from "./sim/useSimulation";
 import type { Blend, Health, LightState, Project, SavedScene, Scene, ScheduleStatus, SignalsView, Zone, ZoneLight, ZonePatch } from "./types";
 import { Dot, EditableValue, NumberInput } from "./ui";
 import { LIVE_HELP } from "./pageHelp";
-import { ownLook, spaceBounds, spaceById, spaceLight, spaceSchedule, spacesOf, toSpacePatch, zoneLight, zonesIn, type LightPatch } from "./spaces";
+import { allSpaces, fixturesOutside, oneLight, spaceById, spaceLight, spaceSchedule, spacesOf, toAll, toSpacePatch, zoneLight, zonesIn, type LightPatch } from "./spaces";
 
 interface Props {
   project: Project;
@@ -23,7 +23,7 @@ interface Props {
   schedule: ScheduleStatus | null;
   sim: Simulation;
   signals: SignalsView | null;
-  /** The picked space: the cards control its light. Null: the whole house. */
+  /** The selected space: the mode and scene cards are about it. Null: all spaces. */
   space?: string | null;
   setSpace?: (id: string | null) => void;
 }
@@ -41,62 +41,72 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
   const plan = usePlanUnderlay(project);
   const scenes = project.scenes ?? [];
   const modes = project.modes ?? [];
-  // With a space picked, the cards below show and change its light, shaped like the house's.
+  const spaces = spacesOf(project);
+  const outside = fixturesOutside(project).length > 0;
+  // One canvas (no spaces, or one that holds every strip): one switch, one slider.
+  const single = spaces.length + (outside ? 1 : 0) <= 1;
+  const one = oneLight(project, house);
+  // The mode and scene cards show and change the selected space; with none selected, all of them.
   const sp = spaceById(project, space);
-  const light = sp ? spaceLight(house, sp.id) : house;
-  const onLight = (p: LightPatch) => onHouse(sp ? toSpacePatch(sp.id, p) : p);
-  const schedule = sp ? spaceSchedule(houseSchedule, house, sp.id) : houseSchedule;
-  const picked = pickedScene(light);
+  const all = allSpaces(project, house);
+  const known = sp !== null || all.same;
+  const light = sp ? spaceLight(house, sp.id) : all.light;
+  const onLight = (p: LightPatch) => onHouse(sp ? toSpacePatch(sp.id, p) : toAll(project, house, p));
+  const schedule = sp ? spaceSchedule(houseSchedule, house, sp.id) : spaces[0] ? spaceSchedule(houseSchedule, house, spaces[0].id) : houseSchedule;
+  const picked = known ? pickedScene(light) : null;
+  const where = single ? "" : sp ? ` in ${sp.name}` : " in all spaces";
   const zones = zonesIn(project, space);
+  const on = single ? one.on : house.on;
   // While a day is simulated, its bar explains the brightness instead.
-  const dimmed = sim.running ? null : dimming(project, house, sp?.id ?? null, signals);
+  const dimmed = sim.running ? null : dimming(project, single ? one : { on: house.on, brightness: 1 }, signals);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || (e.target instanceof HTMLElement && e.target.closest("input:not([type=range]), textarea, select"))) return;
+      setSpace?.(null);
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  });
   return (
     <div className="workspace">
       <aside className="side live-side">
         <div className="live-card">
           <div className="power-row">
-            <button
-              className={`power-btn ${light.on ? "on" : ""}`}
-              onClick={() => onLight({ on: !light.on })}
-              title={light.on ? "Turn the lights off" : "Turn the lights on"}
-            >
+            <button className={`power-btn ${on ? "on" : ""}`} onClick={() => onHouse(toAll(project, house, { on: !on }))} title={on ? "Turn all lights off" : "Turn the lights on"}>
               <Icon name="power" size={24} />
             </button>
             <div className="grow">
-              <div className="small muted">
-                {sp && <span className="space-swatch" style={{ background: sp.color, marginRight: 6 }} />}
-                {sp ? `${sp.name} · ` : ""}
-                {light.on ? "Lights on" : "Lights off"}
-                {sp && !house.on && " (the house is off)"}
-              </div>
-              {light.on ? (
+              <div className="small muted">{single ? (on ? "Lights on" : "Lights off") : "All lights"}</div>
+              {single && on ? (
                 <EditableValue
                   className="big-value"
-                  value={light.brightness}
+                  value={one.brightness}
                   min={0}
                   max={1}
                   step={0.01}
                   format={(v) => `${Math.round(v * 100)}%`}
                   style={{ display: "block", width: 90 }}
-                  onChange={(v) => onLight({ brightness: v, on: true, fade: 0.15 })}
+                  onChange={(v) => onHouse(toAll(project, house, { brightness: v, on: true, fade: 0.15 }))}
                 />
               ) : (
-                <div className="big-value">Off</div>
+                <div className="big-value">{on ? "On" : "Off"}</div>
               )}
             </div>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={light.brightness}
-            onChange={(e) => onLight({ brightness: Number(e.target.value), on: true, fade: 0.15 })}
-            onDoubleClick={() => onLight({ brightness: 1, on: true, fade: 0.15 })}
-            title="Double-click for full brightness"
-            style={{ width: "100%", marginTop: 14 }}
-            aria-label="Brightness"
-          />
+          {single && (
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={one.brightness}
+              onChange={(e) => onHouse(toAll(project, house, { brightness: Number(e.target.value), on: true, fade: 0.15 }))}
+              onDoubleClick={() => onHouse(toAll(project, house, { brightness: 1, on: true, fade: 0.15 }))}
+              title="Double-click for full brightness"
+              style={{ width: "100%", marginTop: 14 }}
+              aria-label="Brightness"
+            />
+          )}
           {dimmed && (
             <div className="small muted" title={dimmed.why}>
               {dimmed.text}
@@ -108,28 +118,28 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
             title="How long scene changes and on/off take, here and from Home Assistant (unless it sends its own transition)"
           >
             Fade
-            <NumberInput value={light.default_fade ?? 1} min={0} max={300} step={0.5} width={60} onChange={(v) => onLight({ default_fade: v })} />s
+            <NumberInput value={house.default_fade ?? 1} min={0} max={300} step={0.5} width={60} onChange={(v) => onHouse({ default_fade: v })} />s
           </label>
         </div>
 
-        {!sp && spacesOf(project).length > 0 && <SpacesCard project={project} light={house} onLight={onHouse} onPick={setSpace} />}
+        {!single && <SpacesCard project={project} light={house} outside={outside} current={space} onLight={onHouse} onPick={spaces.length > 1 ? setSpace : undefined} />}
 
         {zones.length > 0 && <ZonesCard project={{ ...project, zones }} light={house} onLight={onHouse} />}
 
-        <RunningCard light={light} schedule={schedule} project={project} spaceName={sp?.name ?? null} />
+        {known && <RunningCard light={{ ...light, on: house.on && light.on, brightness: single ? one.brightness : light.brightness }} schedule={schedule} project={project} space={single ? null : sp} showBrightness={single || sp !== null} />}
 
         <div className="live-card">
-          <div className="section-title">Mode</div>
+          <div className="section-title">Mode{where}</div>
           <div className="mode-list">
             <button
-              className={light.mode ? "" : "on"}
+              className={known && !light.mode ? "on" : ""}
               onClick={() => onLight({ mode: null })}
               title="No mode: the scene you pick stays on until you pick something else"
             >
               <Icon name="identify" size={15} /> Manual
             </button>
             {modes.map((m) => {
-              const running = light.mode === m.id;
+              const running = known && light.mode === m.id;
               return (
                 <button
                   key={m.id}
@@ -151,7 +161,7 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
         </div>
 
         <div className="live-card">
-          <div className="section-title">Scenes</div>
+          <div className="section-title">Scenes{where}</div>
           {scenes.length === 0 && <div className="small muted">No saved scenes yet. Make them in the Scenes tab.</div>}
           <div className="scene-grid">
             {scenes.map((s) => (
@@ -161,7 +171,7 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
               </button>
             ))}
           </div>
-          {light.mode && scenes.length > 0 && (
+          {known && light.mode && scenes.length > 0 && (
             <div className="small muted" style={{ marginTop: 8 }}>
               Picking a scene ends the mode. The scene stays on until you pick something else.
             </div>
@@ -190,8 +200,7 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
             floorplan={plan}
             contentScene={contentScene}
             nowPlaying
-            spaces={{ list: spacesOf(project), current: space, onPick: setSpace }}
-            fitBox={sp ? spaceBounds(sp) : null}
+            spaces={{ list: spaces, current: space, onPick: setSpace }}
           />
         </SimStage>
       </div>
@@ -199,48 +208,93 @@ export function LiveWorkspace({ project, contentScene, light: house, onLight: on
   );
 }
 
-/** Each space (building or floor): on/off, brightness, and what it shows. Its name picks it. */
-function SpacesCard({ project, light, onLight, onPick }: { project: Project; light: LightState; onLight: (p: LightPatch) => void; onPick?: (id: string) => void }) {
-  const sceneName = (id: string | null | undefined) => (project.scenes ?? []).find((s) => s.id === id)?.name ?? id ?? "";
+/** Every space's on/off and brightness, always in view. A click on a row selects the space, for its mode and scene. */
+function SpacesCard({
+  project,
+  light,
+  outside,
+  current,
+  onLight,
+  onPick,
+}: {
+  project: Project;
+  light: LightState;
+  /** Some strips lie outside every space: they get a row too. */
+  outside: boolean;
+  current: string | null;
+  onLight: (p: LightPatch) => void;
+  /** Absent: there is one space, so nothing to select. */
+  onPick?: (id: string | null) => void;
+}) {
+  const sceneName = (id: string | null | undefined) => (project.scenes ?? []).find((s) => s.id === id)?.name ?? id ?? "a free look";
   const modeName = (id: string | null | undefined) => (project.modes ?? []).find((m) => m.id === id)?.name ?? id ?? "";
+  const what = (s: LightState) => `${sceneName(s.scene_id)}${s.mode ? ` · mode ${modeName(s.mode)}` : ""}`;
   return (
     <div className="live-card">
       <div className="section-title">Spaces</div>
       {spacesOf(project).map((sp) => {
         const s = spaceLight(light, sp.id);
         const set = (p: LightPatch) => onLight(toSpacePatch(sp.id, p));
-        const what = [s.scene_id ? sceneName(s.scene_id) : null, s.mode ? `mode ${modeName(s.mode)}` : null].filter(Boolean).join(" · ");
+        const on = light.on && s.on;
         return (
-          <div key={sp.id} style={{ marginTop: 8 }}>
+          <div
+            key={sp.id}
+            className={`space-row ${current === sp.id ? "on" : ""} ${onPick ? "can-pick" : ""}`}
+            onClick={(e) => {
+              if (!(e.target as HTMLElement).closest("input, button")) onPick?.(sp.id);
+            }}
+          >
             <div className="row" style={{ gap: 8 }}>
-              <button className={`small ${s.on ? "on" : ""}`} onClick={() => set({ on: !s.on })} title={s.on ? `Turn ${sp.name} off` : `Turn ${sp.name} on`} aria-pressed={s.on}>
+              <button className={`small ${on ? "on" : ""}`} disabled={!light.on} onClick={() => set({ on: !s.on })} title={s.on ? `Turn ${sp.name} off` : `Turn ${sp.name} on`} aria-pressed={s.on}>
                 <Icon name="power" size={13} />
               </button>
               <span className="space-swatch" style={{ background: sp.color }} />
-              <button className="ghost" style={{ padding: "0 4px", fontWeight: 600 }} onClick={() => onPick?.(sp.id)} title={`Show ${sp.name}: its scene, mode and zones`}>
-                {sp.name}
-              </button>
-              <span className="grow" />
-              <span className="small muted">{s.on ? `${Math.round(s.brightness * 100)}%` : "Off"}</span>
+              {onPick ? (
+                <button className="space-row-name grow" aria-pressed={current === sp.id} onClick={() => onPick(sp.id)} title={`Select ${sp.name}, to pick its mode or scene`}>
+                  {sp.name}
+                </button>
+              ) : (
+                <b className="grow">{sp.name}</b>
+              )}
+              <span className="small muted">{on ? `${Math.round(s.brightness * 100)}%` : "Off"}</span>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={s.brightness}
-              disabled={!s.on}
-              onChange={(e) => set({ brightness: Number(e.target.value), on: true, fade: 0.15 })}
-              onDoubleClick={() => set({ brightness: 1, on: true, fade: 0.15 })}
-              title="Double-click for full brightness"
-              aria-label={`${sp.name} brightness`}
-              style={{ width: "100%" }}
-            />
-            <div className="small muted">{what}</div>
+            <SpaceSlider name={sp.name} value={s.brightness} disabled={!on} onChange={(b) => set({ brightness: b, fade: 0.15 })} />
+            <div className="small muted">{what(s)}</div>
           </div>
         );
       })}
+      {outside && (
+        <div className="space-row">
+          <div className="row" style={{ gap: 8 }}>
+            <span className="space-swatch" style={{ background: "#9aa0aa" }} />
+            <b className="grow" title="Strips that lie in no space. They play what was last picked for all spaces.">
+              Outside the spaces
+            </b>
+            <span className="small muted">{light.on ? `${Math.round((light.outside ?? light.brightness) * 100)}%` : "Off"}</span>
+          </div>
+          <SpaceSlider name="Outside the spaces" value={light.outside ?? light.brightness} disabled={!light.on} onChange={(b) => onLight({ outside: b, fade: 0.15 })} />
+          <div className="small muted">{what(light)}</div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function SpaceSlider({ name, value, disabled, onChange }: { name: string; value: number; disabled: boolean; onChange: (b: number) => void }) {
+  return (
+    <input
+      type="range"
+      min={0}
+      max={1}
+      step={0.01}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(Number(e.target.value))}
+      onDoubleClick={() => onChange(1)}
+      title="Double-click for full brightness"
+      aria-label={`${name} brightness`}
+      style={{ width: "100%" }}
+    />
   );
 }
 

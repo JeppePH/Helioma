@@ -9,10 +9,9 @@ import { MapWorkspace } from "./map/MapWorkspace";
 import { SettingsWorkspace } from "./inputs/InputsWorkspace";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { FileMenu, useSession, useSessionTitle } from "./session";
-import { SpacePicker } from "./SpacePicker";
-import { nowPlaying } from "./nowPlaying";
+import { nowPlaying, SEVERAL } from "./nowPlaying";
 import { NowPlayingContext, OnStripsContext } from "./NowPlayingLine";
-import { mergeLight, spaceById, spaceLight, spaceSchedule, toSpacePatch, type LightPatch } from "./spaces";
+import { allSpaces, mergeLight, spaceById, spaceLight, spaceSchedule, spacesOf, type LightPatch } from "./spaces";
 import { useSimulation } from "./sim/useSimulation";
 import type { DraftOf, EditorPreview, Health, LightState, Project, ScheduleStatus, SignalsView } from "./types";
 import { Dot } from "./ui";
@@ -56,19 +55,28 @@ export function App() {
   const [generation, setGeneration] = useState(0);
 
   useEffect(() => localStorage.setItem("workspace", ws), [ws]);
-  // The space (building or floor) the pages work on; null: all spaces.
-  const [pickedSpace, setSpace] = useState<string | null>(() => localStorage.getItem("space") || null);
-  const space = spaceById(project.value, pickedSpace)?.id ?? null;
-  useEffect(() => localStorage.setItem("space", pickedSpace ?? ""), [pickedSpace]);
-  // Bumped to start drawing a new space on the Mapping canvas.
-  const [newSpaceAsk, setNewSpaceAsk] = useState(0);
+  // The space selected on the canvas, on Mapping and Live; null: none, so all of them. With a
+  // single space there is nothing to select.
+  const [pickedSpace, setPickedSpace] = useState<string | null>(null);
+  const spaces = spacesOf(project.value);
+  const only = spaces.length === 1 ? spaces[0].id : null;
+  const space = spaces.length > 1 ? (spaceById(project.value, pickedSpace)?.id ?? null) : null;
+  // Scenes always tries the scene in one space: the last one selected.
+  const [lastSpace, setLastSpace] = useState<string | null>(() => localStorage.getItem("space") || null);
+  const sceneSpace = spaceById(project.value, lastSpace)?.id ?? spaces[0]?.id ?? null;
+  const setSpace = (id: string | null) => {
+    setPickedSpace(id);
+    if (id === null) return;
+    setLastSpace(id);
+    localStorage.setItem("space", id);
+  };
   useEffect(() => localStorage.setItem("editingScene", editing ?? ""), [editing]);
   // "Show on strips" in Scenes and Mapping: the open scene takes the strips from Live while it is on.
   // Never remembered, and off again on every other page.
   const [onStrips, setOnStrips] = useState(false);
   const openScene = (saved?.project.scenes ?? []).find((s) => s.id === editing) ?? null;
   // Until then the open scene is drawn on the Scenes canvas only.
-  const draft: DraftOf | null = ws === "create" && openScene && !onStrips ? { scene_id: openScene.id, space } : null;
+  const draft: DraftOf | null = ws === "create" && openScene && !onStrips ? { scene_id: openScene.id, space: sceneSpace } : null;
   // The day simulator: shown on the canvas in Scenes and Live (Scenes: the scene being edited through the day).
   const sim = useSimulation(ws === "live" || (ws === "create" && openScene !== null), ws === "create", schedule.data?.now, draft);
   const goTo = (w: Workspace) => {
@@ -158,9 +166,9 @@ export function App() {
     mode?: string;
   } | null =
     (ws === "create" || ws === "map") && onStrips && openScene
-      ? { space, scene_id: openScene.id }
+      ? { space: sceneSpace, scene_id: openScene.id }
       : ws === "schedule" && previewMode && (savedIds?.modes ?? []).some((m) => m.id === previewMode)
-        ? { space, mode: previewMode }
+        ? { space: null, mode: previewMode }
         : null;
   const editorKey = JSON.stringify(editorAsk);
   const editorOn = useRef(false);
@@ -239,12 +247,19 @@ export function App() {
       .catch((e: unknown) => setError(message(e)));
   }
 
-  // Scenes, Modes and Live work on the picked space's light (or the house's), in the house's shape.
-  const scopedLight = light && space ? spaceLight(light, space) : light;
-  const scopedSchedule = space ? light ? spaceSchedule(schedule.data, light, space) : null : schedule.data;
-  const setScopedLight = (p: LightPatch) => setLightNow(space ? toSpacePatch(space, p) : p);
-  // The line over the canvas: what plays on the picked space (or the house) and who set it.
-  const playing = saved && light && !sim.running ? nowPlaying(saved.project, light, schedule.data, space, schedule.data?.editor) : null;
+  // The line over the canvas: what plays in the selected space (or everywhere) and who set it.
+  const editor = schedule.data?.editor ?? null;
+  const lineSpace = ws === "create" ? sceneSpace : ws === "schedule" ? only : (editor?.space ?? space ?? only);
+  const playing = (() => {
+    if (!saved || !light || sim.running) return null;
+    if (lineSpace === null && !editor && !allSpaces(saved.project, light).same) return SEVERAL;
+    if (lineSpace === null) {
+      const [first] = spacesOf(saved.project);
+      return nowPlaying(saved.project, allSpaces(saved.project, light).light, first ? spaceSchedule(schedule.data, light, first.id) : schedule.data, null, editor);
+    }
+    const np = nowPlaying(saved.project, light, schedule.data, lineSpace, editor);
+    return spaces.length > 1 ? { ...np, where: spaceById(project.value, lineSpace)?.name } : np;
+  })();
 
   const strips =
     ws === "create" || ws === "map"
@@ -293,17 +308,6 @@ export function App() {
           Helioma
         </span>
         <FileMenu session={session} mapDirty={projectDirty} onLoaded={sessionLoaded} onError={setError} />
-        {ws !== "inputs" && ws !== "system" && (
-          <SpacePicker
-            project={project.value}
-            space={space}
-            onPick={setSpace}
-            onNew={() => {
-              goTo("map");
-              setNewSpaceAsk((n) => n + 1);
-            }}
-          />
-        )}
         {(
           [
             [
@@ -424,7 +428,6 @@ export function App() {
               contentScene={lightsScene}
               space={space}
               setSpace={setSpace}
-              newSpaceAsk={newSpaceAsk}
             />
           )}
           {saved && light && ws === "create" && (
@@ -433,12 +436,12 @@ export function App() {
               setProject={project.set}
               editing={editingScene?.id ?? null}
               setEditing={setEditing}
-              light={scopedLight ?? light}
+              light={sceneSpace ? spaceLight(light, sceneSpace) : light}
               savedProject={saved.project}
               lightsScene={lightsScene}
-              onLight={setScopedLight}
               draft={draft}
-              space={space}
+              space={sceneSpace}
+              setSpace={setSpace}
               signals={signals.data}
               sim={sim}
             />
@@ -448,10 +451,8 @@ export function App() {
               project={project.value}
               setProject={project.set}
               savedProject={saved.project}
-              light={scopedLight ?? light}
-              schedule={scopedSchedule}
-              onLight={setScopedLight}
-              space={space}
+              light={light}
+              schedule={schedule.data}
               dirty={projectDirty}
               signals={signals.data}
               previewMode={previewMode}

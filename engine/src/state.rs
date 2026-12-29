@@ -12,9 +12,17 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LightState {
+    /// How to read the file: see [`LightState::migrate`].
+    pub version: u32,
+    /// Off turns everything off, every space included.
     pub on: bool,
-    /// Master brightness, 0..1.
+    /// The brightness last set for the whole house, 0..1. Setting it sets every space's, so
+    /// nothing dims the lights that their own sliders don't show. It counts for spaces not listed
+    /// in `spaces`, and for strips outside every space unless `outside` is set.
     pub brightness: f32,
+    /// Brightness of the strips outside every space, once it is set apart from the house's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<f32>,
     /// The look shown when no saved scene is picked (or the picked one is missing).
     pub scene: Scene,
     /// The saved scene the lights show (id in the project's library).
@@ -31,8 +39,8 @@ pub struct LightState {
     /// zone, which meant something else, so it is not read.)
     #[serde(rename = "zone_lights", skip_serializing_if = "BTreeMap::is_empty")]
     pub zones: BTreeMap<String, ZoneLight>,
-    /// Each space's own light (id in the project's spaces). A space not listed follows the
-    /// whole house at full.
+    /// Each space's own light (id in the project's spaces). A space not listed is on, at the
+    /// house's brightness, and shows the house's scene.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub spaces: BTreeMap<String, SpaceLight>,
     /// Who last picked the scene, the mode or on/off (Live, or Home Assistant).
@@ -58,8 +66,8 @@ impl SetBy {
 }
 
 /// One space's light. Without its own scene the space shows the whole house's scene (drawn inside
-/// its box, like every scene), dimmed by the house brightness and then its own. With its own
-/// scene (picked by hand or by its own mode) only its own brightness counts; the house's on/off still turns it off.
+/// its box, like every scene). Its brightness is its own either way; the house's on/off still
+/// turns it off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpaceLight {
@@ -107,17 +115,19 @@ impl SpaceLight {
         self.scene_id.is_some() || self.mode.is_some()
     }
 
-    /// Nothing set: the same as not being listed.
-    fn is_default(&self) -> bool {
-        self.on && self.brightness >= 1.0 && !self.own()
+    /// The same as not being listed, in a house at brightness `house`.
+    fn is_default(&self, house: f32) -> bool {
+        self.on && self.brightness == house && !self.own()
     }
 
     /// The space as a light state of its own (for the scheduler and the day simulator, which
     /// work on a `LightState`).
     pub fn as_light(&self, house: &LightState) -> LightState {
         LightState {
+            version: STATE_VERSION,
             on: self.on,
             brightness: self.brightness,
+            outside: None,
             scene: crate::render::Scene::default(),
             scene_id: self.scene_id.clone(),
             mode: self.mode.clone(),
@@ -199,8 +209,10 @@ pub struct ZonePatch {
 impl Default for LightState {
     fn default() -> Self {
         Self {
+            version: STATE_VERSION,
             on: true,
             brightness: 0.5,
+            outside: None,
             scene: Scene::warm_white(),
             scene_id: None,
             mode: None,
@@ -212,6 +224,9 @@ impl Default for LightState {
         }
     }
 }
+
+/// Version of [`LightState`] in `state.json` and session files.
+pub const STATE_VERSION: u32 = 2;
 
 /// Longest fade, in seconds.
 pub const MAX_FADE: f32 = 600.0;
@@ -234,15 +249,46 @@ impl LightState {
             .unwrap_or(&self.scene)
     }
 
-    /// Light output for the brightness setting. The setting is perceptual: half way looks half as
-    /// bright, which is about a fifth of the light, and the low end gets most of the slider.
-    /// Perceived light level, 0..1: the brightness, or 0 when off. Fades move this.
-    pub fn level(&self) -> f32 {
+    /// Perceived level (0..1) of the strips outside every space, 0 when off. Fades move this.
+    pub fn outside_level(&self) -> f32 {
         if self.on {
-            self.brightness.clamp(0.0, 1.0)
+            self.outside.unwrap_or(self.brightness).clamp(0.0, 1.0)
         } else {
             0.0
         }
+    }
+
+    /// Set the brightness of the house: of every space, and of the strips outside them.
+    pub fn set_brightness(&mut self, b: f32, fade: f32) {
+        self.set_brightness_where(b, fade, |_| true);
+    }
+
+    /// Set the brightness where the house's scene shows (a slot of the house's mode does this);
+    /// spaces with a scene or mode of their own keep theirs.
+    pub fn set_brightness_following(&mut self, b: f32, fade: f32) {
+        self.set_brightness_where(b, fade, |sp| !sp.own());
+    }
+
+    fn set_brightness_where(&mut self, b: f32, fade: f32, which: impl Fn(&SpaceLight) -> bool) {
+        self.brightness = b.clamp(0.0, 1.0);
+        self.outside = None;
+        for sp in self.spaces.values_mut().filter(|sp| which(sp)) {
+            sp.brightness = self.brightness;
+            sp.fade = fade;
+        }
+    }
+
+    /// Bring a state written as `version` (0: before versions) up to date. Up to 0.9.12 the
+    /// house's brightness dimmed the spaces showing its scene on top of their own; it goes into
+    /// theirs, so the lights look the same.
+    pub fn migrate(&mut self, version: u32) {
+        if version < 2 {
+            let house = self.brightness;
+            for sp in self.spaces.values_mut().filter(|sp| !sp.own()) {
+                sp.brightness *= house;
+            }
+        }
+        self.version = STATE_VERSION;
     }
 
     /// A zone's own light (off when not set).
@@ -250,9 +296,10 @@ impl LightState {
         self.zones.get(id).cloned().unwrap_or_default()
     }
 
-    /// A space's own light (follows the house at full when not set, with the house's last fade).
+    /// A space's own light (as the house when not set: its brightness and last fade).
     pub fn space(&self, id: &str) -> SpaceLight {
         self.spaces.get(id).cloned().unwrap_or(SpaceLight {
+            brightness: self.brightness,
             fade: self.fade,
             ..SpaceLight::default()
         })
@@ -271,7 +318,10 @@ impl LightState {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct LightStatePatch {
     pub on: Option<bool>,
+    /// Of the whole house: every space, and the strips outside them.
     pub brightness: Option<f32>,
+    /// Of the strips outside every space only.
+    pub outside: Option<f32>,
     /// A free look (not from the library). Picks no saved scene.
     pub scene: Option<Scene>,
     /// Show a saved scene.
@@ -354,6 +404,7 @@ impl LightStatePatch {
         }
         let visible = self.on.is_some()
             || self.brightness.is_some()
+            || self.outside.is_some()
             || self.scene.is_some()
             || self.scene_id.is_some()
             || !self.zones.is_empty()
@@ -373,8 +424,16 @@ impl LightStatePatch {
                 sp.mode = None;
                 sp.fade = fade;
             }
-            s.spaces.retain(|_, sp| !sp.is_default());
         }
+        // Before the spaces' own changes, which win when both are sent.
+        if let Some(b) = self.brightness.filter(|b| b.is_finite()) {
+            s.set_brightness(b, fade);
+        }
+        if let Some(b) = self.outside.filter(|b| b.is_finite()) {
+            s.outside = Some(b.clamp(0.0, 1.0));
+        }
+        let house = s.brightness;
+        s.spaces.retain(|_, sp| !sp.is_default(house));
         for (id, p) in self.spaces {
             let mut cur = s.space(&id);
             cur.fade = fade;
@@ -399,7 +458,7 @@ impl LightStatePatch {
                 }
                 cur.mode = mode;
             }
-            if cur.is_default() {
+            if cur.is_default(house) {
                 s.spaces.remove(&id);
             } else {
                 s.spaces.insert(id, cur);
@@ -414,13 +473,6 @@ impl LightStatePatch {
                     z.fade = fade;
                 }
             }
-        }
-        if let Some(b) = self.brightness {
-            s.brightness = if b.is_finite() {
-                b.clamp(0.0, 1.0)
-            } else {
-                s.brightness
-            };
         }
         for (id, z) in self.zones {
             let cur = s.zones.entry(id).or_default();
@@ -557,6 +609,7 @@ pub fn load_light(path: &Path) -> LightState {
     struct Hold {
         override_until: Option<i64>,
         spaces: BTreeMap<String, Hold>,
+        version: u32,
     }
     let hold: Hold = std::fs::read_to_string(path)
         .ok()
@@ -575,6 +628,7 @@ pub fn load_light(path: &Path) -> LightState {
             sp.mode = None;
         }
     }
+    light.migrate(hold.version);
     light
 }
 
@@ -752,8 +806,10 @@ mod tests {
         let path = dir.path().join("state.json");
         assert_eq!(load_or_default::<LightState>(&path), LightState::default());
         let s = LightState {
+            version: STATE_VERSION,
             on: false,
             brightness: 0.2,
+            outside: Some(0.7),
             scene: Scene::default(),
             scene_id: Some("evening".into()),
             mode: Some("home".into()),
@@ -986,7 +1042,11 @@ mod tests {
         patch(r#"{"brightness": 0.7, "on": true, "mode": null}"#).apply(&mut s);
         assert_eq!(s.space("garage").scene_id.as_deref(), Some("work"));
         assert_eq!(s.space("attic").mode.as_deref(), Some("night"));
-        // A mode for the house ends them; a space keeps its own brightness.
+        // The house's brightness is every space's.
+        assert_eq!(s.space("garage").brightness, 0.7);
+        assert_eq!(s.space("attic").brightness, 0.7);
+        patch(r#"{"spaces": {"garage": {"brightness": 0.5}}}"#).apply(&mut s);
+        // A mode for the house ends the picks; a space keeps its own brightness.
         patch(r#"{"mode": "home"}"#).apply(&mut s);
         assert!(!s.space("garage").own());
         assert_eq!(s.space("garage").brightness, 0.5);
@@ -995,6 +1055,55 @@ mod tests {
         patch(r#"{"spaces": {"garage": {"mode": null}}}"#).apply(&mut s);
         assert_eq!(s.space("garage").scene_id.as_deref(), Some("day"));
         assert_eq!(s.mode.as_deref(), Some("home"));
+    }
+
+    #[test]
+    fn a_brightness_for_one_part_leaves_the_others_alone() {
+        let mut s = LightState::default();
+        let patch = |v: &str| serde_json::from_str::<LightStatePatch>(v).unwrap();
+        patch(r#"{"spaces": {"garage": {"brightness": 0.2}}}"#).apply(&mut s);
+        patch(r#"{"outside": 0.9}"#).apply(&mut s);
+        assert_eq!(s.space("garage").brightness, 0.2);
+        assert_eq!(s.space("attic").brightness, 0.5);
+        assert_eq!(s.outside_level(), 0.9);
+        // A slot of the house's mode: where its scene shows, not in a space with its own.
+        patch(r#"{"spaces": {"attic": {"scene_id": "work"}}}"#).apply(&mut s);
+        s.set_brightness_following(0.3, 2.0);
+        assert_eq!(s.space("garage").brightness, 0.3);
+        assert_eq!(s.space("attic").brightness, 0.5);
+        assert_eq!(s.outside_level(), 0.3);
+        // For the whole house: everywhere.
+        patch(r#"{"brightness": 0.4}"#).apply(&mut s);
+        assert_eq!(s.space("garage").brightness, 0.4);
+        assert_eq!(s.space("attic").brightness, 0.4);
+        assert_eq!(s.outside_level(), 0.4);
+        // Sent together, the space's own wins.
+        patch(r#"{"brightness": 0.6, "spaces": {"garage": {"brightness": 0.1}}}"#).apply(&mut s);
+        assert_eq!(s.space("garage").brightness, 0.1);
+        assert_eq!(s.space("attic").brightness, 0.6);
+    }
+
+    #[test]
+    fn the_house_brightness_of_an_older_version_goes_into_the_spaces_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(
+            &path,
+            r#"{"brightness": 0.5, "scene_id": "day", "spaces": {
+                "garage": {"brightness": 0.4},
+                "attic": {"brightness": 0.8, "scene_id": "work"}}}"#,
+        )
+        .unwrap();
+        let l = load_light(&path);
+        assert_eq!(l.space("garage").brightness, 0.2);
+        assert_eq!(
+            l.space("attic").brightness,
+            0.8,
+            "the house never dimmed it"
+        );
+        assert_eq!(l.space("hall").brightness, 0.5);
+        save_json(&path, &l).unwrap();
+        assert_eq!(load_light(&path), l);
     }
 
     #[test]

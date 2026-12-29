@@ -178,6 +178,11 @@ a blue frame round the canvas; turning it off, or opening another page, gives th
   spreads (even, or a fixed gap), turns the group, sets zone, colour order and LED type, makes **copies in a row**,
   and **Auto-patch…**: strips one after another on outputs and nodes, in map order, filling each output or one
   strip per output, after what is already there. Pan with right-drag, Space-drag or Alt-drag.
+- **Spaces** (toolbar, or B): a building or a floor, a box per space on the one map. Strips inside a box belong to it. Click a
+  space to select it, beside them (or Esc) for none, double-click to zoom to it; this works the same in Mapping, Scenes and
+  Live. Scenes tries the scene in one space at a time. Live has on/off and brightness for every space, and the mode and
+  scene you pick go to the selected space, or to all of them. In Home Assistant each space has a light, a scene and a mode;
+  dimming the house light sets every space. See `docs/decisions/0012-select-spaces-on-the-canvas.md`.
 - **Zones**: each strip is in one zone, shown in its colour on the map. **Zones** in the toolbar (or Z)
   opens the list on the right, which stays open while you pick strips: **+ New zone** takes the selected strips and
   **Add sel.** puts them in an existing one. Hide or lock a zone to work on

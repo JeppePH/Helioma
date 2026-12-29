@@ -762,7 +762,7 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut house_look = Look::space(shown.clone());
     shared.smooth.lock().unwrap().clone_from(&glide.smooth);
     // Spaces with scenes of their own (in the project's order), each one's level, and the
-    // house's on/off as 0..1 (it turns off spaces with their own scene too).
+    // house's on/off as 0..1 (it turns off every space).
     let mut space_shows: Vec<(String, Option<SpaceShow>)> = Vec::new();
     step_spaces(
         &mut space_shows,
@@ -783,13 +783,13 @@ pub async fn run_output(shared: Arc<Shared>) {
         })
         .collect();
     let mut power = LevelRamp::new(if light_rx.borrow().on { 1.0 } else { 0.0 }, Instant::now());
-    // Per space (and one more for strips in none): [gain following the house, own gain].
-    let mut space_gains: Vec<[f32; 2]> = vec![[1.0; 2]; project.spaces.len() + 1];
+    // Light output per space, and one more for strips in none.
+    let mut space_gains: Vec<f32> = vec![1.0; project.spaces.len() + 1];
     // Brightness factor from bindings (perceived), eased so sensor jumps don't flicker.
     let mut bound_level = 1.0f32;
     let mut fading: Option<SceneFade> = None;
-    // On/off and brightness, faded (perceived level; 0 when off).
-    let mut level = LevelRamp::new(light_rx.borrow().level(), Instant::now());
+    // Of the strips outside every space, faded (perceived level; 0 when off).
+    let mut level = LevelRamp::new(light_rx.borrow().outside_level(), Instant::now());
     // Each zone's own light over the scene, in the project's order.
     let mut zone_shows: Vec<ZoneShow> = Vec::new();
     step_zones(
@@ -910,7 +910,7 @@ pub async fn run_output(shared: Arc<Shared>) {
             }
             power.set(if light.on { 1.0 } else { 0.0 }, light.fade, now);
             shown_id.clone_from(&light.scene_id);
-            level.set(light.level(), light.fade, now);
+            level.set(light.outside_level(), light.fade, now);
             step_zones(
                 &mut zone_shows,
                 &light,
@@ -932,7 +932,7 @@ pub async fn run_output(shared: Arc<Shared>) {
                 }
             }
             log_warnings(&frame);
-            space_gains = vec![[1.0; 2]; project.spaces.len() + 1];
+            space_gains = vec![1.0; project.spaces.len() + 1];
             id_mask_stale = true;
             if period_of(&project) != period {
                 period = period_of(&project);
@@ -971,14 +971,14 @@ pub async fn run_output(shared: Arc<Shared>) {
         bound_level += (target - bound_level) * (period.as_secs_f32() / 1.5).min(1.0);
         let bound_gain = state::brightness_curve(bound_level);
         let gain = state::brightness_curve(level.at(now)) * fade * bound_gain;
-        let own_base = power.at(now) * fade * bound_gain;
+        let base = state::brightness_curve(power.at(now)) * fade * bound_gain;
         for (i, g) in space_gains.iter_mut().enumerate() {
-            let own = project
-                .spaces
-                .get(i)
-                .and_then(|sp| space_levels.get(&sp.id))
-                .map_or(1.0, |r| state::brightness_curve(r.at(now)));
-            *g = [gain * own, own_base * own];
+            *g = match project.spaces.get(i) {
+                Some(sp) => space_levels
+                    .get(&sp.id)
+                    .map_or(base, |r| base * state::brightness_curve(r.at(now))),
+                None => gain,
+            };
         }
         // Zones are lit by themselves: no house or space brightness, and no dimming by signals.
         let zone_layers: Vec<Option<ZoneLayer>> =
@@ -1322,29 +1322,23 @@ struct Drawn<'a> {
     house: &'a Look,
     house_fade: Option<&'a SceneFade>,
     shows: &'a [(String, Option<SpaceShow>)],
-    gains: &'a [[f32; 2]],
+    gains: &'a [f32],
     now: Instant,
 }
 
 impl Drawn<'_> {
     /// Colour of a pixel in space `si` (see `OutputFrame::pixel_places`), gains included.
     fn sample(&self, si: usize, g: &PixelCtx, l: &PixelCtx, t: f64) -> Rgb {
-        let gains = self.gains.get(si).copied().unwrap_or([1.0; 2]);
-        let (c, k) = match self.shows.get(si).and_then(|s| s.1.as_ref()) {
-            Some(sh) => {
-                let c = match &sh.fading {
-                    Some(f) if !f.done(self.now) => f.sampler(&sh.look, self.now)(g, l, t),
-                    _ => sh.look.sample(g, l, t),
-                };
-                (c, if sh.own { gains[1] } else { gains[0] })
-            }
-            None => {
-                let c = match self.house_fade {
-                    Some(f) => f.sampler(self.house, self.now)(g, l, t),
-                    None => self.house.sample(g, l, t),
-                };
-                (c, gains[0])
-            }
+        let k = self.gains.get(si).copied().unwrap_or(1.0);
+        let c = match self.shows.get(si).and_then(|s| s.1.as_ref()) {
+            Some(sh) => match &sh.fading {
+                Some(f) if !f.done(self.now) => f.sampler(&sh.look, self.now)(g, l, t),
+                _ => sh.look.sample(g, l, t),
+            },
+            None => match self.house_fade {
+                Some(f) => f.sampler(self.house, self.now)(g, l, t),
+                None => self.house.sample(g, l, t),
+            },
         };
         [c[0] * k, c[1] * k, c[2] * k]
     }
@@ -1626,7 +1620,7 @@ pub fn schedule_tick<Tz: chrono::TimeZone>(
             l.scene_id = Some(c.scene.clone());
             l.fade = c.fade;
             if let Some(b) = c.brightness {
-                l.brightness = b;
+                l.set_brightness_following(b, c.fade);
             }
         });
         changed = true;

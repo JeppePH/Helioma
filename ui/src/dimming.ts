@@ -1,6 +1,5 @@
 // The line under the Live brightness: what the master brightness links do to it.
 import { KNOWN_SIGNALS, lightsValue, mapBinding, signalLabel } from "./signals";
-import { ownLook, spaceLight } from "./spaces";
 import type { LightState, Project, SignalsView } from "./types";
 
 export interface Dimming {
@@ -22,24 +21,20 @@ function nameOf(project: Project, signal: string): string {
 }
 
 /**
- * What dims the light below its fader, for the house or one space. Null when no link dims it now
+ * What dims `light` below its fader. Null when no link dims it now
  * or the light is off. All levels are on the fader's scale, so they multiply (same maths as
  * brightness_factor in the engine).
  */
-export function dimming(project: Project, house: LightState, space: string | null, signals: SignalsView | null): Dimming | null {
-  const light = space ? spaceLight(house, space) : house;
-  if (!house.on || !light.on) return null;
-  const links = (project.bindings ?? []).flatMap((b) => {
+export function dimming(project: Project, light: Pick<LightState, "on" | "brightness">, signals: SignalsView | null): Dimming | null {
+  if (!light.on) return null;
+  const parts = (project.bindings ?? []).flatMap((b) => {
     if (!b.enabled || b.target.kind !== "brightness") return [];
     const v = lightsValue(signals, b.signal, b.glide);
     if (v === null) return [];
     const level = Math.min(1, Math.max(0, mapBinding(b, v)));
     return pct(level) === "100%" ? [] : [{ name: nameOf(project, b.signal), level }];
   });
-  if (links.length === 0) return null;
-  // A space showing what the house shows is dimmed by the house's fader too.
-  const parts = [...links];
-  if (space && !ownLook(house, space) && pct(house.brightness) !== "100%") parts.unshift({ name: "the house", level: house.brightness });
+  if (parts.length === 0) return null;
   const result = parts.reduce((a, p) => a * p.level, light.brightness);
   const alone = parts.length === 1 && pct(parts[0].level) === pct(result);
   return {

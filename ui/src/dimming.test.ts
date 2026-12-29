@@ -17,7 +17,7 @@ const project = (...bindings: Binding[]) => ({ bindings, sensors: [{ id: "lux", 
 const light = (c: Partial<LightState> = {}) => ({ on: true, brightness: 1, ...c }) as LightState;
 const view = (values: Record<string, number>, now = 100) =>
   ({ signals: Object.fromEntries(Object.entries(values).map(([k, value]) => [k, { value, updated: 100, source: "x" }])), now }) as unknown as SignalsView;
-const text = (p: Project, l: LightState, v: SignalsView | null, space: string | null = null) => dimming(p, l, space, v)?.text ?? null;
+const text = (p: Project, l: LightState, v: SignalsView | null) => dimming(p, l, v)?.text ?? null;
 
 describe("dimming under the Live fader", () => {
   const sun = project(link("sun.elevation"));
@@ -25,7 +25,7 @@ describe("dimming under the Live fader", () => {
   it("says what the strips are dimmed to, and by what", () => {
     expect(text(sun, light(), view({ "sun.elevation": 60 }))).toBe("Dimmed to 60% by sun height");
     expect(text(sun, light({ brightness: 0.8 }), view({ "sun.elevation": 60 }))).toBe("Dimmed to 48% by sun height (60%)");
-    expect(dimming(sun, light({ brightness: 0.8 }), null, view({ "sun.elevation": 60 }))?.why).toContain("80% × 60% = 48%");
+    expect(dimming(sun, light({ brightness: 0.8 }), view({ "sun.elevation": 60 }))?.why).toContain("80% × 60% = 48%");
   });
 
   it("names every link that dims, sensors by their own name", () => {
@@ -40,12 +40,5 @@ describe("dimming under the Live fader", () => {
     // Missing or stale signals have no effect in the engine either.
     expect(text(sun, light(), null)).toBeNull();
     expect(text(sun, light(), view({ "sun.elevation": 60 }, 100 + 4 * 3600))).toBeNull();
-  });
-
-  it("counts the house's fader for a space that follows the house", () => {
-    const v = view({ "sun.elevation": 60 });
-    const spaces = (own: string | null) => light({ brightness: 0.5, spaces: { g: { on: true, brightness: 1, scene_id: own, mode: null, fade: 0 } } });
-    expect(text(sun, spaces(null), v, "g")).toBe("Dimmed to 30% by the house (50%) and sun height (60%)");
-    expect(text(sun, spaces("s"), v, "g")).toBe("Dimmed to 60% by sun height");
   });
 });

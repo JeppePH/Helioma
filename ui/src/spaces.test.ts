@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSpace, boxFrom, fixturesIn, mergeLight, moveSpace, ownLook, removeSpace, spaceLight, spaceOf, toSpacePatch, zoneLight, zonesIn } from "./spaces";
+import { addSpace, allSpaces, boxFrom, fixturesIn, fixturesOutside, homeZone, mergeLight, moveSpace, oneLight, ownLook, removeSpace, spaceLight, spaceOf, toAll, toSpacePatch, zoneLight, zonesIn } from "./spaces";
 import type { Fixture, LightState, Project } from "./types";
 
 const strip = (id: string, x0: number, x1: number, zone?: string): Fixture => ({
@@ -47,6 +47,19 @@ describe("spaces", () => {
     expect(zonesIn(made, "space2").map((z) => z.id)).toEqual(["garage", "attic"]);
   });
 
+  it("finds the strips outside, and moves a zone to the space it is drawn in", () => {
+    let p = addSpace(base, { x: 0, y: 0, w: 100, h: 100 }).project;
+    expect(fixturesOutside(base)).toEqual([]);
+    p = addSpace(p, { x: 170, y: 0, w: 100, h: 100 }).project;
+    expect(fixturesOutside(p).map((f) => f.id)).toEqual(["c"]);
+    expect(homeZone(p, "garage").zones?.[1].space).toBe("space2");
+    const area = { x: 50, y: 50, w: 10, h: 10, rotation: 0 };
+    p = { ...p, zones: [{ id: "z", name: "Z", color: "#fff", space: "space2", area }] };
+    expect(homeZone(p, "z").zones?.[0].space).toBe("space1");
+    p = { ...p, zones: [{ id: "z", name: "Z", color: "#fff", space: "space2" }] };
+    expect(homeZone(p, "z").zones?.[0].space).toBe("space2");
+  });
+
   it("moves a space with its strips and removes only the box", () => {
     let p = addSpace(base, { x: 0, y: 0, w: 100, h: 100 }).project;
     p = { ...p, zones: [{ id: "kitchen", name: "Kitchen", color: "#fff", space: "space1" }] };
@@ -74,7 +87,7 @@ describe("a space's light", () => {
   };
   it("looks like the house's light and changes only the space", () => {
     const g = spaceLight(house, "garage");
-    expect([g.on, g.brightness, g.scene_id, g.mode]).toEqual([true, 1, "warm", "day"]);
+    expect([g.on, g.brightness, g.scene_id, g.mode]).toEqual([true, 0.5, "warm", "day"]);
     expect(ownLook(house, "garage")).toBe(false);
     const patch = toSpacePatch("garage", { scene_id: "blue", on: true, fade: 0.5 });
     expect(patch).toEqual({ spaces: { garage: { scene_id: "blue", on: true } }, fade: 0.5 });
@@ -86,6 +99,35 @@ describe("a space's light", () => {
     // A pick for the house reaches the space again.
     const back = mergeLight(after, { mode: "day" });
     expect(ownLook(back, "garage")).toBe(false);
+  });
+
+  const two = [
+    { id: "garage", name: "Garage", color: "#fff", x: 0, y: 0, w: 100, h: 100 },
+    { id: "attic", name: "Attic", color: "#fff", x: 200, y: 0, w: 100, h: 100 },
+  ];
+  it("sets every space's brightness with the house's, as the engine does", () => {
+    let l = mergeLight(house, { spaces: { garage: { brightness: 0.2, scene_id: "blue" } } });
+    l = mergeLight(l, { outside: 0.9 });
+    expect([l.outside, l.brightness, l.spaces?.garage.brightness]).toEqual([0.9, 0.5, 0.2]);
+    l = mergeLight(l, { brightness: 0.4 });
+    expect([l.outside, l.spaces?.garage.brightness, spaceLight(l, "attic").brightness]).toEqual([undefined, 0.4, 0.4]);
+  });
+
+  it("knows whether every space shows the same, and Manual reaches them all", () => {
+    const p = { ...base, spaces: two };
+    expect(allSpaces(p, house)).toMatchObject({ same: true, light: { scene_id: "warm", mode: "day" } });
+    const night = mergeLight(house, { spaces: { garage: { mode: "night" } } });
+    expect(allSpaces(p, night).same).toBe(false);
+    expect(toAll(p, night, { mode: null })).toEqual({ mode: null, spaces: { garage: { mode: null } } });
+    expect(toAll(p, night, { on: true })).toEqual({ on: true });
+  });
+
+  it("is one switch and one slider with a single space", () => {
+    const p = { ...base, spaces: [two[0]] };
+    const l = mergeLight(house, { spaces: { garage: { on: false, brightness: 0.3 } } });
+    expect(oneLight(p, l)).toMatchObject({ on: false, brightness: 0.3 });
+    expect(toAll(p, l, { on: true })).toEqual({ on: true, spaces: { garage: { on: true } } });
+    expect(oneLight(base, house)).toBe(house);
   });
 
   it("gives zones a light of their own that the house's off turns off", () => {

@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import { freeSpot, outputCapacity, repackOutput } from "../edit";
 import { bounds } from "../transform";
-import { fixturesIn, spacesOf, zonesIn } from "../spaces";
-import type { Fixture, Project } from "../types";
+import { homeZone, spacesOf, zoneSpace, zonesIn } from "../spaces";
+import type { Fixture, Project, ProjectSpace, Zone } from "../types";
 import { ColorOrderSelect, Modal, NumberInput } from "../ui";
 import {
   addStripRow,
@@ -50,19 +50,16 @@ export function ZonesPanel({
   locked,
   toggleHidden,
   toggleLocked,
-  space = null,
   naming = null,
   onNamed,
   onNew,
   onClose,
   editing = null,
   onEditArea,
-  frame,
+  frameOf,
 }: {
   draft: Project;
   setDraft: SetDraft;
-  /** The picked space: only its zones are listed. Null: every zone. */
-  space?: string | null;
   /** A zone just made: its name is focused, ready to type over. */
   naming?: string | null;
   onNamed?: () => void;
@@ -72,8 +69,8 @@ export function ZonesPanel({
   /** The zone whose area is being drawn on the canvas. */
   editing?: string | null;
   onEditArea: (zone: string | null) => void;
-  /** The picked space's box, for a new area. */
-  frame: [number, number, number, number];
+  /** The box a new area of this zone is made in: its space's. */
+  frameOf: (zone: string) => [number, number, number, number];
   selIds: string[];
   onSelect: (ids: string[]) => void;
   hidden: Set<string>;
@@ -81,10 +78,14 @@ export function ZonesPanel({
   toggleHidden: (zone: string) => void;
   toggleLocked: (zone: string) => void;
 }) {
-  const zones = zonesIn(draft, space);
-  const inSpace = space === null ? null : new Set(fixturesIn(draft, space).map((f) => f.id));
-  const members = (zone: string) => draft.fixtures.filter((f) => (f.zone ?? NO_ZONE) === zone && (zone !== NO_ZONE || !inSpace || inSpace.has(f.id)));
-  const curSpace = spacesOf(draft).find((s) => s.id === space);
+  // Every zone, under the name of its space when there are several.
+  const spaces = spacesOf(draft);
+  const groups: { space: ProjectSpace | null; zones: Zone[] }[] =
+    spaces.length < 2
+      ? [{ space: null, zones: zonesOf(draft) }]
+      : [...spaces.map((s) => ({ space: s, zones: zonesIn(draft, s.id) })), { space: null, zones: zonesOf(draft).filter((z) => zoneSpace(draft, z) === null) }].filter((g) => g.zones.length > 0);
+  const members = (zone: string) => draft.fixtures.filter((f) => (f.zone ?? NO_ZONE) === zone);
+  const putIn = (zone: string) => setDraft((p) => homeZone(setZone(p, selIds, zone), zone));
   const row = (id: string, name: React.ReactNode, color: string | null, assign?: React.ReactNode, remove?: React.ReactNode, cover?: React.ReactNode) => {
     const fs = members(id);
     const px = fs.reduce((s, f) => s + f.pixel_count, 0);
@@ -139,7 +140,7 @@ export function ZonesPanel({
     <div className="section">
       <div className="row" style={{ marginBottom: 6 }}>
         <h3 className="grow" style={{ margin: 0 }}>
-          Zones{curSpace ? ` · ${curSpace.name}` : ""}
+          Zones
         </h3>
         <button className="ghost small" onClick={onClose} title="Close">
           ✕
@@ -159,70 +160,80 @@ export function ZonesPanel({
           "Select strips on the map to put them in a zone."
         )}
       </div>
-      {zones.map((z, i) =>
-        row(
-          z.id,
-          <input
-            className="zone-name"
-            value={z.name}
-            ref={(el) => {
-              if (el && naming === z.id && document.activeElement !== el) {
-                el.focus();
-                el.select();
-              }
-            }}
-            onBlur={() => naming === z.id && onNamed?.()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-            }}
-            onChange={(e) => setDraft((p) => updateZone(p, z.id, { name: e.target.value }), `zn-${z.id}`)}
-          />,
-          z.color,
-          <button
-            className="ghost small"
-            disabled={selIds.length === 0}
-            title="Move the selected strips into this zone"
-            onClick={() => setDraft((p) => setZone(p, selIds, z.id))}
-          >
-            Add sel.
-          </button>,
-          <button className="ghost small" title="Remove the zone (its strips stay, without a zone)" onClick={() => setDraft((p) => removeZone(p, z.id))}>
-            ✕
-          </button>,
-          <div className="row zone-cover">
-            <select
-              value={z.area ? (z.area.round ? "ellipse" : "box") : "strips"}
-              title="What the zone's light covers: its strips, or every strip where it runs through an area"
-              aria-label={`${z.name} covers`}
-              onChange={(e) => {
-                const cover = e.target.value === "strips" ? null : (e.target.value as "box" | "ellipse");
-                setDraft((p) => setZoneCover(p, z.id, cover, frame));
-                onEditArea(cover ? z.id : null);
-              }}
-            >
-              <option value="strips">Its strips</option>
-              <option value="box">Area: box</option>
-              <option value="ellipse">Area: ellipse</option>
-            </select>
-            {z.area && (
-              <button className={`small ${editing === z.id ? "on" : ""}`} aria-pressed={editing === z.id} title="Move, resize and turn the area on the canvas" onClick={() => onEditArea(editing === z.id ? null : z.id)}>
-                {editing === z.id ? "Done" : "Edit"}
-              </button>
-            )}
-            <span className="grow" />
-            <label className="row small muted" style={{ gap: 4 }} title="How far the light fades out past the edge, onto the strips around it">
-              Soft edge
-              <NumberInput value={z.soft_edge ?? 0} min={0} max={1000} step={5} width={52} onChange={(v) => setDraft((p) => updateZone(p, z.id, { soft_edge: v }), `ze-${z.id}`)} />
-              cm
-            </label>
-            {i > 0 && (
-              <button className="ghost small" title={`Move up. Where zones overlap, the upper one lies on top`} aria-label={`Move ${z.name} up`} onClick={() => setDraft((p) => raiseZone(p, z.id, zones[i - 1].id))}>
-                ▲
-              </button>
-            )}
-          </div>,
-        ),
-      )}
+      {groups.map(({ space, zones }) => (
+        <div key={space?.id ?? ""}>
+          {spaces.length > 1 && (
+            <div className="row small muted" style={{ gap: 6, margin: "10px 0 2px" }}>
+              {space && <span className="space-swatch" style={{ background: space.color }} />}
+              {space?.name ?? "In no space"}
+            </div>
+          )}
+          {zones.map((z, i) =>
+            row(
+              z.id,
+              <input
+                className="zone-name"
+                value={z.name}
+                ref={(el) => {
+                  if (el && naming === z.id && document.activeElement !== el) {
+                    el.focus();
+                    el.select();
+                  }
+                }}
+                onBlur={() => naming === z.id && onNamed?.()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                }}
+                onChange={(e) => setDraft((p) => updateZone(p, z.id, { name: e.target.value }), `zn-${z.id}`)}
+              />,
+              z.color,
+              <button
+                className="ghost small"
+                disabled={selIds.length === 0}
+                title="Move the selected strips into this zone"
+                onClick={() => putIn(z.id)}
+              >
+                Add sel.
+              </button>,
+              <button className="ghost small" title="Remove the zone (its strips stay, without a zone)" onClick={() => setDraft((p) => removeZone(p, z.id))}>
+                ✕
+              </button>,
+              <div className="row zone-cover">
+                <select
+                  value={z.area ? (z.area.round ? "ellipse" : "box") : "strips"}
+                  title="What the zone's light covers: its strips, or every strip where it runs through an area"
+                  aria-label={`${z.name} covers`}
+                  onChange={(e) => {
+                    const cover = e.target.value === "strips" ? null : (e.target.value as "box" | "ellipse");
+                    setDraft((p) => homeZone(setZoneCover(p, z.id, cover, frameOf(z.id)), z.id));
+                    onEditArea(cover ? z.id : null);
+                  }}
+                >
+                  <option value="strips">Its strips</option>
+                  <option value="box">Area: box</option>
+                  <option value="ellipse">Area: ellipse</option>
+                </select>
+                {z.area && (
+                  <button className={`small ${editing === z.id ? "on" : ""}`} aria-pressed={editing === z.id} title="Move, resize and turn the area on the canvas" onClick={() => onEditArea(editing === z.id ? null : z.id)}>
+                    {editing === z.id ? "Done" : "Edit"}
+                  </button>
+                )}
+                <span className="grow" />
+                <label className="row small muted" style={{ gap: 4 }} title="How far the light fades out past the edge, onto the strips around it">
+                  Soft edge
+                  <NumberInput value={z.soft_edge ?? 0} min={0} max={1000} step={5} width={52} onChange={(v) => setDraft((p) => updateZone(p, z.id, { soft_edge: v }), `ze-${z.id}`)} />
+                  cm
+                </label>
+                {i > 0 && (
+                  <button className="ghost small" title={`Move up. Where zones overlap, the upper one lies on top`} aria-label={`Move ${z.name} up`} onClick={() => setDraft((p) => raiseZone(p, z.id, zones[i - 1].id))}>
+                    ▲
+                  </button>
+                )}
+              </div>,
+            ),
+          )}
+        </div>
+      ))}
       {row(
         NO_ZONE,
         <i className="muted">No zone</i>,

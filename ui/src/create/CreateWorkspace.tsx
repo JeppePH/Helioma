@@ -30,18 +30,19 @@ interface Props {
   savedProject: Project;
   /** The scene the lights show, for the content picture under the LEDs (the same on every tab). */
   lightsScene?: Scene;
-  onLight: (patch: Partial<LightState>) => void;
   /** The open scene drawn on the canvas only; null while the canvas shows the strips. */
   draft: DraftOf | null;
   signals: SignalsView | null;
   sim: Simulation;
-  /** The picked space: the scene goes on its lights and is drawn in its box. Null: the house. */
-  space?: string | null;
+  /** The space the scene is tried in. Null: the project has none, so the whole canvas. */
+  space: string | null;
+  /** A click on another space moves the scene there. */
+  setSpace: (id: string | null) => void;
 }
 
 /** The scene library: pick a scene to edit, make new ones, show one on the lights. */
 export function CreateWorkspace(props: Props) {
-  const { project, setProject, editing, setEditing, light, savedProject, onLight } = props;
+  const { project, setProject, editing, setEditing, light, savedProject } = props;
   // The canvas with the day simulator: the scene open here, through the day and the weather.
   const stage = (canvas: ReactNode) => (
     <SimStage sim={props.sim} project={savedProject} light={light} signals={props.signals} openScene={cur} canvasOnly={!!props.draft} noMode>
@@ -173,8 +174,7 @@ export function CreateWorkspace(props: Props) {
               floorplan={plan}
               contentScene={props.lightsScene}
               nowPlaying
-              spaces={{ list: spacesOf(savedProject), current: props.space ?? null }}
-              fitBox={boxOf(savedProject, props.space)}
+              spaces={{ list: spacesOf(savedProject), current: props.space, onPick: props.setSpace }}
             />,
           )}
         </div>
@@ -202,15 +202,10 @@ export function CreateWorkspace(props: Props) {
       signals={shownSignals(props.signals, props.sim.view)}
       stage={stage}
       draft={props.draft}
-      space={props.space ?? null}
+      space={props.space}
+      setSpace={props.setSpace}
     />
   );
-}
-
-/** The picked space's box for Fit, or null. */
-function boxOf(p: Project, space: string | null | undefined): [number, number, number, number] | null {
-  const sp = spaceById(p, space);
-  return sp ? spaceBounds(sp) : null;
 }
 
 interface EditorProps {
@@ -224,34 +219,33 @@ interface EditorProps {
   signals: SignalsView | null;
   stage: (canvas: ReactNode) => ReactNode;
   draft: DraftOf | null;
-  /** The picked space: layer boxes are in its own coordinates (its top-left corner is 0, 0). */
+  /** The space the scene is tried in: layer boxes are in its coordinates (its top-left corner is 0, 0). */
   space: string | null;
+  setSpace: (id: string | null) => void;
 }
 
 const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
-function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage, draft, space }: EditorProps) {
+function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage, draft, space, setSpace }: EditorProps) {
   // Every scene is drawn inside each space's box: layer boxes are kept relative to the box's
-  // corner, and "whole" means the whole space. On "All spaces" the house scene repeats in every
-  // space; its boxes are shown and edited in the first one.
-  const pickedSpace = spaceById(mapProject, space);
-  const sp = pickedSpace ?? spacesOf(mapProject)[0] ?? null;
+  // corner, and "whole" means the whole space.
+  const sp = spaceById(mapProject, space);
   const [ox, oy] = sp ? [sp.x, sp.y] : [0, 0];
   const areaProject: Project = sp
     ? {
         ...project,
         stage: { width: sp.w, height: sp.h },
         fixtures: fixturesIn(project, sp.id).map((f) => ({ ...f, points: f.points.map(([x, y]) => [x - ox, y - oy] as [number, number]) })),
-        zones: pickedSpace ? zonesIn(project, sp.id) : project.zones,
+        zones: zonesIn(project, sp.id),
       }
     : project;
-  const north = pickedSpace?.north ?? project.north;
+  const north = sp?.north ?? project.north;
   const [open, setOpen] = useState<string | null>(scene.layers[scene.layers.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   // Strips picked on the canvas (or in the Strips list): their options open in the right-hand column, as in Mapping.
   const [picked, setPicked] = useState<string[]>([]);
-  const spaceFixtures = pickedSpace ? fixturesIn(project, pickedSpace.id) : project.fixtures;
+  const spaceFixtures = sp ? fixturesIn(project, sp.id) : project.fixtures;
   const pickedHere = picked.filter((id) => spaceFixtures.some((f) => f.id === id));
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
@@ -320,11 +314,6 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
               {adding ? "Close" : "+ Layer"}
             </button>
           </div>
-          {!pickedSpace && sp && spacesOf(mapProject).length > 1 && (
-            <div className="small muted" style={{ marginTop: 6 }}>
-              This scene is drawn inside every space without a scene or mode of its own. Layer boxes are shown in {sp.name}.
-            </div>
-          )}
           {adding && (
             <div className="preset-menu">
               {GENERATORS.map((g) => {
@@ -477,8 +466,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
             contentScene={draft ? scene : lightsScene}
             draft={draft}
             nowPlaying
-            spaces={{ list: spacesOf(mapProject), current: space }}
-            fitBox={pickedSpace ? spaceBounds(pickedSpace) : null}
+            spaces={{ list: spacesOf(mapProject), current: space, onPick: setSpace }}
             layerEdit={{
               frame: sp ? spaceBounds(sp) : [0, 0, mapProject.stage.width, mapProject.stage.height],
               layers: scene.layers

@@ -1,12 +1,13 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { swatch } from "../create/GeneratorEditor";
 import { addMode, describeStart, hhmm, removeMode, starterSlots, SUN_EVENTS, timeline, updateMode } from "../library";
 import { fresh, formatSignal, signalLabel, signalNames } from "../signals";
-import type { LightState, Mode, Project, ScheduleStatus, SignalsView, Slot, Start, SunEvent } from "../types";
+import type { LightState, Mode, Project, ProjectSpace, ScheduleStatus, SignalsView, Slot, Start, SunEvent } from "../types";
 import { NumberInput, SignalValueInput, TimeInput } from "../ui";
 import { LocationFinder } from "./LocationFinder";
-import { NowPlayingLine } from "../NowPlayingLine";
+import { NowPlayingContext, NowPlayingLine } from "../NowPlayingLine";
+import { spaceLight, spaceSchedule, spacesOf } from "../spaces";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
 
@@ -16,14 +17,11 @@ interface Props {
   savedProject: Project;
   light: LightState;
   schedule: ScheduleStatus | null;
-  onLight: (patch: Partial<LightState>) => void;
   dirty: boolean;
   signals: SignalsView | null;
   /** Open the day simulator on this mode (in Live, where the map is). */
   onSimulate: (mode: string) => void;
-  /** The picked space: a preview plays there only. Null: the house. */
-  space?: string | null;
-  /** The mode playing on the lights while Modes is open (a preview; Live's choice comes back after). */
+  /** The mode playing in every space while Modes is open (a preview; Live's choice comes back after). */
   previewMode?: string | null;
   onPreviewMode?: (id: string | null) => void;
 }
@@ -35,22 +33,24 @@ export function ScheduleWorkspace({
   savedProject,
   light,
   schedule,
-  onLight,
   dirty,
   signals,
   onSimulate,
-  space = null,
   previewMode = null,
   onPreviewMode,
 }: Props) {
-  const spaceName = (savedProject.spaces ?? []).find((s) => s.id === space)?.name ?? null;
+  const editing = useContext(NowPlayingContext)?.editor;
+  const spaces = spacesOf(savedProject);
+  // What runs, per space; without spaces, in the house.
+  const running = spaces.length === 0 ? [{ space: null, light, schedule }] : spaces.map((s) => ({ space: s, light: spaceLight(light, s.id), schedule: spaceSchedule(schedule, light, s.id) }));
+  const runsIn = (mode: string) => running.filter((r) => r.light.mode === mode);
   const names = signalNames(
     signals,
     (project.sensors ?? []).map((s) => s.id),
   );
   const modes = project.modes ?? [];
   const scenes = project.scenes ?? [];
-  const [selId, setSelId] = useState<string | null>(() => light.mode ?? modes[0]?.id ?? null);
+  const [selId, setSelId] = useState<string | null>(() => running.find((r) => r.light.mode)?.light.mode ?? modes[0]?.id ?? null);
   const sel = modes.find((m) => m.id === selId) ?? modes[0] ?? null;
   const setMode = (f: (m: Mode) => Mode, key?: string) => sel && setProject((p) => updateMode(p, sel.id, f), key);
   const savedHasSel = sel ? (savedProject.modes ?? []).some((m) => m.id === sel.id) : false;
@@ -66,8 +66,13 @@ export function ScheduleWorkspace({
       <aside className="side" style={{ width: 300 }}>
         <div className="section">
           <h3>Running now</h3>
-          <NowPlayingLine inline />
-          <RunningCard light={light} schedule={schedule} project={savedProject} spaceName={spaceName} />
+          {/* One line can't tell what several spaces play; a preview plays in all of them. */}
+          {(running.length === 1 || editing) && <NowPlayingLine inline />}
+          <div style={{ display: "grid", gap: 6 }}>
+            {running.map((r) => (
+              <RunningCard key={r.space?.id ?? ""} light={{ ...r.light, on: light.on && r.light.on }} schedule={r.schedule} project={savedProject} space={running.length > 1 ? r.space : null} />
+            ))}
+          </div>
         </div>
         <div className="section">
           <div className="row">
@@ -91,7 +96,9 @@ export function ScheduleWorkspace({
                 }}
                 onClick={() => setSelId(m.id)}
               >
-                {light.mode === m.id && <span className="dot ok" title="Running" />}
+                {runsIn(m.id).length > 0 && (
+                  <span className="dot ok" title={running.length > 1 ? `Running in ${runsIn(m.id).map((r) => r.space?.name).join(", ")}` : "Running"} />
+                )}
                 <span className="grow">{m.name}</span>
                 <span className="small muted">{m.slots.length} slots</span>
               </button>
@@ -123,11 +130,12 @@ export function ScheduleWorkspace({
                 title={
                   previewMode === sel.id
                     ? "Stop the preview: the lights go back to what Live picked"
-                    : `Play this mode's scene for now on the lights${spaceName ? ` in ${spaceName}` : ""} while you are on Modes. To run it for real, pick it in Live.`
+                    : `Play this mode's scene for now on the lights${running.length > 1 ? " in all spaces" : ""} while you are on Modes. To run it for real, pick it in Live.`
                 }
                 onClick={() => onPreviewMode?.(previewMode === sel.id ? null : sel.id)}
               >
                 <Icon name="eye" size={13} /> {previewMode === sel.id ? "Previewing" : "Preview"}
+                {running.length > 1 && " in all spaces"}
               </button>
               <button
                 disabled={!savedHasSel || dirty}
@@ -138,8 +146,8 @@ export function ScheduleWorkspace({
               </button>
               <button
                 className="ghost danger"
-                disabled={light.mode === sel.id}
-                title={light.mode === sel.id ? "Stop it first" : "Delete this mode"}
+                disabled={runsIn(sel.id).length > 0}
+                title={runsIn(sel.id).length > 0 ? "Stop it first" : "Delete this mode"}
                 onClick={() => {
                   setProject((p) => removeMode(p, sel.id));
                   setSelId(null);
@@ -568,13 +576,15 @@ export function RunningCard({
   light,
   schedule,
   project,
-  spaceName = null,
+  space = null,
+  showBrightness = true,
 }: {
   light: LightState;
   schedule: ScheduleStatus | null;
   project: Project;
-  /** Showing a space's light (shaped like the house's). */
-  spaceName?: string | null;
+  /** The space whose light this is, named in a project with several. */
+  space?: ProjectSpace | null;
+  showBrightness?: boolean;
 }) {
   const mode = (project.modes ?? []).find((m) => m.id === light.mode);
   const sceneName = (id: string | null | undefined) => (project.scenes ?? []).find((s) => s.id === id)?.name ?? (id ? id : "a free look");
@@ -582,9 +592,14 @@ export function RunningCard({
   return (
     <div className="status-card small" style={{ display: "grid", gap: 4 }}>
       <div>
-        {spaceName && <span className="muted">{spaceName}: </span>}
+        {space && (
+          <div className="row" style={{ gap: 6 }}>
+            <span className="space-swatch" style={{ background: space.color }} />
+            <span className="muted">{space.name}</span>
+          </div>
+        )}
         <b>{light.on ? sceneName(light.scene_id) : "Lights off"}</b>
-        {light.on && ` · ${Math.round(light.brightness * 100)}%`}
+        {light.on && showBrightness && ` · ${Math.round(light.brightness * 100)}%`}
       </div>
       {!mode && <div className="muted">Manual: stays on until you pick something else.</div>}
       {mode && (

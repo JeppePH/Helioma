@@ -100,6 +100,12 @@ pub fn with_preview(
         None => {
             out.scene_id = Some(scene.to_string());
             out.on = true;
+            // In every space, also one with a scene or mode of its own.
+            for sp in out.spaces.values_mut() {
+                sp.scene_id = None;
+                sp.mode = None;
+                sp.on = true;
+            }
         }
         Some(id) if project.spaces.iter().any(|s| s.id == id) => {
             let mut sp = light.space(id);
@@ -121,8 +127,8 @@ pub fn with_preview(
                         out.spaces.insert(other.id.clone(), s);
                     }
                 }
-                // Strips in no space follow the house: keep them dark.
-                out.brightness = 0.0;
+                // Strips in no space stay dark too.
+                out.outside = Some(0.0);
             }
         }
         Some(_) => {}
@@ -226,6 +232,19 @@ mod tests {
         assert!(shown.on);
         assert_eq!(shown.brightness, light.brightness);
         assert_eq!(with_preview(&light, None, &p), light);
+        // In a space with a scene of its own too, at the space's brightness.
+        let mut own = light.clone();
+        own.spaces.insert(
+            "garage".into(),
+            crate::state::SpaceLight {
+                on: false,
+                brightness: 0.3,
+                scene_id: Some("warm".into()),
+                ..Default::default()
+            },
+        );
+        let garage = with_preview(&own, Some(&preview(None, "party")), &p).space("garage");
+        assert!(garage.on && !garage.own() && garage.brightness == 0.3);
         // A scene that is gone plays nothing new.
         assert_eq!(
             with_preview(&light, Some(&preview(None, "nope")), &p),

@@ -30,7 +30,7 @@ import { arrayCopies, moveMany, removeMany, reverseMany, setZone, updateZone, zo
 import { underLine, type TestLine } from "./testLine";
 import { pixelPositions } from "../geometry";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
-import { addSpace, boxFrom, fixturesIn, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zonesIn } from "../spaces";
+import { addSpace, boxFrom, fixturesIn, homeZone, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zoneSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
 
 interface Props {
@@ -45,11 +45,9 @@ interface Props {
   /** The scene the lights show, for the content picture under the LEDs. */
   contentScene?: Scene;
   onError: (e: string | null) => void;
-  /** The picked space (building or floor); null: all spaces. */
+  /** The selected space (building or floor); null: none, so all of them. */
   space: string | null;
   setSpace: (id: string | null) => void;
-  /** Bumped to start drawing a new space. */
-  newSpaceAsk: number;
 }
 
 /** What the toolbar's Spaces, Zones and Floor plan buttons open in the right-hand panel, one at a time. */
@@ -78,35 +76,26 @@ async function sendIdentify() {
   }
   identifyBusy = false;
 }
-let answeredSpaceAsk = 0;
 
 type Selection = { kind: "fixture"; id: string } | { kind: "node"; id: string } | null;
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pending, health, onError, contentScene, space, setSpace, newSpaceAsk }: Props) {
+export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pending, health, onError, contentScene, space, setSpace }: Props) {
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selNode, setSelNode] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [fit, setFit] = useState(0);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const curSpace = spaceById(draft, space);
-  useEffect(() => {
-    // Once per ask, not again each time Mapping opens.
-    if (newSpaceAsk === answeredSpaceAsk) return;
-    answeredSpaceAsk = newSpaceAsk;
-    drawSpace();
-  }, [newSpaceAsk]);
-  // Show the picked space (or everything) when the pick changes.
-  const firstPick = useRef(true);
-  useEffect(() => {
-    if (firstPick.current) {
-      firstPick.current = false;
-      return;
-    }
-    setFit((n) => n + 1);
-  }, [space]);
+  const spaces = spacesOf(draft);
+  // A single space needs no selecting: the panels show it.
+  const curSpace = spaces.length === 1 ? spaces[0] : spaceById(draft, space);
+  // The floor plan being edited: the space's own, or the one under everything. A home that had its
+  // plan before its first space keeps editing that one.
+  const [sharedPlan, setSharedPlan] = useState<boolean | null>(null);
+  useEffect(() => setSharedPlan(null), [space]);
+  const planSpace = (sharedPlan ?? (spaces.length === 1 && !!draft.floorplan && !curSpace?.floorplan)) ? null : curSpace;
   const [view, setView] = useState<"map" | "patch">(() => (localStorage.getItem("mapView") === "patch" ? "patch" : "map"));
   useEffect(() => localStorage.setItem("mapView", view), [view]);
   // The left side is the wiring only: the network and what answers on it, then the project's nodes.
@@ -333,16 +322,21 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   // A new zone takes the selected strips, or starts empty.
   const [namingZone, setNamingZone] = useState<string | null>(null);
   const newZone = () => {
-    const r = zoneFrom(draft, live, space);
+    const r = zoneFrom(draft, live, curSpace?.id ?? null);
     setDraft(r.project);
     // Its name is ready to type over.
     setNamingZone(r.id);
   };
   // The zone whose area is drawn on the canvas; its box has the handles, and strips stay put.
   const [areaZone, setAreaZone] = useState<string | null>(null);
-  const areaZones = zonesIn(draft, space).filter((z) => z.area && !hiddenZones.has(z.id));
+  const areaZones = zonesOf(draft).filter((z) => z.area && !hiddenZones.has(z.id));
   const editingArea = view === "map" && panel === "zones" && tool === "select" && areaZones.some((z) => z.id === areaZone);
-  const frame: [number, number, number, number] = curSpace ? spaceBounds(curSpace) : [0, 0, draft.stage.width, draft.stage.height];
+  /** The box a zone's area is made in and snaps to: its space's, or without spaces the stage. */
+  const frameOf = (id: string | null): [number, number, number, number] => {
+    const z = zonesOf(draft).find((x) => x.id === id);
+    const s = spaceById(draft, z && zoneSpace(draft, z)) ?? curSpace ?? spaces[0];
+    return s ? spaceBounds(s) : [0, 0, draft.stage.width, draft.stage.height];
+  };
   const showView = (v: "map" | "patch") => {
     setView(v);
     // Spaces, the floor plan and the test line are on the map.
@@ -407,6 +401,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
         if (editingArea) setAreaZone(null);
         else if (tool !== "select") setTool("select");
         else if (live.length > 0 || selNode) selectFixtures([]);
+        else if (space !== null) setSpace(null);
         else setPanel(null);
       }
     };
@@ -578,8 +573,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                       layers: areaZones,
                       selected: areaZone,
                       onSelect: setAreaZone,
-                      onArea: (id, area, key) => setDraft((p) => updateZone(p, id, { area: { ...zonesOf(p).find((z) => z.id === id)?.area, ...area } }), key),
-                      frame,
+                      onArea: (id, area, key) => setDraft((p) => homeZone(updateZone(p, id, { area: { ...zonesOf(p).find((z) => z.id === id)?.area, ...area } }), id), key),
+                      frame: frameOf(areaZone),
                     }
                   : undefined
               }
@@ -587,13 +582,12 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               nowPlaying="low"
               floorplan={plans.underlays}
               help={{ title: "Mapping", storageKey: "showMapHelp", defaultOpen: true, content: <Help draft={draft} /> }}
-              fitBox={curSpace ? spaceBounds(curSpace) : null}
               spaces={{
                 list: spacesOf(draft),
                 current: space,
-                onPick: (id) => {
+                onPick: (id, on) => {
                   setSpace(id);
-                  openPanel("spaces");
+                  if (on === "name") openPanel("spaces");
                 },
                 onMove: (id, dx, dy, key) => setDraft((p) => moveSpace(p, id, dx, dy), key),
                 onDraw: (a, b) => {
@@ -663,11 +657,12 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
         <aside className="side right">
           {panel === "plan" ? (
             <FloorplanPanel
-              key={space ?? ""}
+              key={planSpace?.id ?? ""}
               draft={draft}
               setDraft={setDraft}
-              space={curSpace}
-              img={plans.images.get(space ?? "") ?? null}
+              space={planSpace}
+              onSpace={curSpace ? (own) => setSharedPlan(!own) : undefined}
+              img={plans.images.get(planSpace?.id ?? "") ?? null}
               onUploaded={() => setPlanVersion(Date.now())}
               measuring={tool === "measure"}
               setMeasuring={(on) => setTool(on ? "measure" : "select")}
@@ -690,7 +685,6 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
             <ZonesPanel
               draft={draft}
               setDraft={setDraft}
-              space={space}
               naming={namingZone}
               onNamed={() => setNamingZone(null)}
               onNew={newZone}
@@ -704,7 +698,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                   setView("map");
                 }
               }}
-              frame={frame}
+              frameOf={frameOf}
               selIds={live}
               onSelect={selectFixtures}
               hidden={hiddenZones}
@@ -1067,7 +1061,7 @@ function SpacesPanel({
 }: {
   draft: Project;
   setDraft: Props["setDraft"];
-  /** The picked space; null: all of them. */
+  /** The space whose settings show; null: none is selected. */
   space: ProjectSpace | null;
   onPick: (id: string | null) => void;
   /** The next two clicks on the map draw a new space. */
@@ -1095,10 +1089,6 @@ function SpacesPanel({
         </button>
         {spaces.length > 0 && (
           <div className="space-list">
-            <button className={space === null ? "on" : "ghost"} onClick={() => onPick(null)}>
-              <span className="space-swatch" style={{ background: "#9aa0aa" }} />
-              <span className="name">All spaces</span>
-            </button>
             {spaces.map((s) => (
               <button key={s.id} className={space?.id === s.id ? "on" : "ghost"} onClick={() => onPick(s.id)}>
                 <span className="space-swatch" style={{ background: s.color }} />
@@ -1109,6 +1099,7 @@ function SpacesPanel({
           </div>
         )}
       </div>
+      {!space && spaces.length > 1 && <div className="section small muted">Click a space on the map, or here, for its settings.</div>}
       {space && <SpaceInspector key={space.id} s={space} draft={draft} setDraft={setDraft} onRemoved={() => onPick(null)} />}
     </>
   );
@@ -1747,7 +1738,8 @@ function Help({ draft }: { draft: Project }) {
         </li>
         <li>
           <b>Spaces</b> (several buildings or floors): open <b>Spaces</b> in the toolbar, press <b>+ New space</b> and click two corners to draw a box per building or floor. Strips inside a box belong
-          to it. The picker next to the logo switches between spaces; drag a space's name to move it with its strips.
+          to it. Click a space to select it, beside them (or <span className="kbd">Esc</span>) for none, and double-click to zoom to it. Drag a space's name to
+          move it with its strips.
         </li>
         <li>
           Dragged strips snap to each other's ends and line up with nearby strips and the space; spaces line up with each other. Press{" "}

@@ -26,8 +26,9 @@ export const SCENES_HELP: CanvasHelp = {
         dragging to place it freely.
       </li>
       <li>
-        Every space draws the scene inside its own box. On "All spaces" the
-        scene repeats in each space without a scene or mode of its own.
+        With several spaces, you try the scene in one of them. Click another to
+        move it there; the others keep playing. Double-click a space to zoom to
+        it. To play a scene everywhere, pick it in Live.
       </li>
       <li>
         The small signal button beside a setting lets it follow the sun, the

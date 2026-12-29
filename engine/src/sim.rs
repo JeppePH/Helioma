@@ -102,14 +102,15 @@ pub fn sim_lights<Tz: TimeZone>(
         view.unix,
     ));
     let bound = crate::state::brightness_curve(view.bound_brightness);
-    let gain = crate::state::brightness_curve(sim_light.brightness) * bound;
+    let gain = crate::state::brightness_curve(sim_light.outside_level()) * bound;
     let mut spaces = Vec::with_capacity(project.spaces.len());
     let mut boxes = Vec::new();
     for sp in &project.spaces {
-        let sl = light.space(&sp.id);
-        let own_level = crate::state::brightness_curve(sl.brightness);
+        // `sim_light` has the brightness the house's simulated slot sets.
+        let sl = sim_light.space(&sp.id);
+        let own_gain = crate::state::brightness_curve(sl.brightness) * bound;
         if !sl.own() {
-            spaces.push((None, gain * own_level));
+            spaces.push((None, own_gain));
             continue;
         }
         // The space's own mode (the request's mode is the house's).
@@ -135,7 +136,7 @@ pub fn sim_lights<Tz: TimeZone>(
                 let k = crate::state::brightness_curve(s_light.brightness) * bound;
                 spaces.push((Some(scene), k));
             }
-            None => spaces.push((None, gain * own_level)),
+            None => spaces.push((None, own_gain)),
         }
         sview.signals = Signals::default();
         sview.sun = None;
@@ -167,7 +168,7 @@ pub struct SimView {
     pub scene: Option<String>,
     /// The slot shows its other scene because of a signal.
     pub instead: bool,
-    /// Master brightness, 0..1, before signal links.
+    /// Brightness, 0..1, before signal links: the house's, or the space's in `spaces`.
     pub brightness: f32,
     /// Factor from signal links on master brightness, on the same perceptual scale.
     pub bound_brightness: f32,
@@ -331,7 +332,7 @@ pub fn evaluate<Tz: TimeZone>(
                         view.scene = sim_light.scene_id.clone();
                     }
                     if let Some(b) = slot.brightness {
-                        sim_light.brightness = b.clamp(0.0, 1.0);
+                        sim_light.set_brightness_following(b, slot.fade);
                     }
                 }
             }

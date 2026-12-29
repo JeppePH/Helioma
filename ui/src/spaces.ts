@@ -57,6 +57,25 @@ export function zoneSpace(p: Project, z: Zone): string | null {
   return best[0];
 }
 
+/** Strips outside every space, in a project that has spaces. */
+export function fixturesOutside(p: Project): Fixture[] {
+  return spacesOf(p).length === 0 ? [] : p.fixtures.filter((f) => spaceOf(p, f) === null);
+}
+
+/** Tie a zone to the space it lies in now: where its area is, else where most of its strips are. */
+export function homeZone(p: Project, id: string): Project {
+  return {
+    ...p,
+    zones: (p.zones ?? []).map((z) => {
+      if (z.id !== id) return z;
+      const { space: old, ...rest } = z;
+      const now = zoneSpace(p, rest);
+      // An empty zone, or one between the spaces, stays where it was.
+      return now ? { ...rest, space: now } : old ? z : rest;
+    }),
+  };
+}
+
 /** Zones of a space; with null, every zone. */
 export function zonesIn(p: Project, space: string | null): Zone[] {
   const zones = p.zones ?? [];
@@ -123,7 +142,7 @@ export function removeSpace(p: Project, id: string): Project {
   return out;
 }
 
-/** The space's box as [x0, y0, x1, y1], for fitting the view. */
+/** The space's box as [x0, y0, x1, y1]. */
 export function spaceBounds(s: ProjectSpace): [number, number, number, number] {
   return [s.x, s.y, s.x + s.w, s.y + s.h];
 }
@@ -155,7 +174,7 @@ export function ownLook(light: LightState, id: string): boolean {
  * on/off, brightness, scene, and mode. Without a pick of its own it has the house's scene and mode.
  */
 export function spaceLight(light: LightState, id: string): LightState {
-  const s: SpaceLight = light.spaces?.[id] ?? { on: true, brightness: 1, fade: light.fade };
+  const s: SpaceLight = light.spaces?.[id] ?? { on: true, brightness: light.brightness, fade: light.fade };
   return {
     ...light,
     on: s.on,
@@ -163,6 +182,38 @@ export function spaceLight(light: LightState, id: string): LightState {
     ...(ownLook(light, id) ? { scene_id: s.scene_id ?? null, mode: s.mode ?? null, by: s.by } : {}),
     fade: s.fade,
   };
+}
+
+/**
+ * What every space shows, in the house's shape: its scene and mode when they all have the same.
+ * `same` is false when they differ; the house's own pick then says little.
+ */
+export function allSpaces(p: Project, light: LightState): { light: LightState; same: boolean } {
+  const looks = spacesOf(p).map((s) => spaceLight(light, s.id));
+  if (looks.length === 0) return { light, same: true };
+  const [first] = looks;
+  const same = looks.every((l) => l.scene_id === first.scene_id && l.mode === first.mode);
+  return { light: same ? { ...light, scene_id: first.scene_id, mode: first.mode, by: first.by } : light, same };
+}
+
+/**
+ * The light of a home that is one canvas: no spaces, or a single one. The space's own on/off and
+ * brightness (Home Assistant can set them) show in the one switch and slider.
+ */
+export function oneLight(p: Project, light: LightState): LightState {
+  const [only] = spacesOf(p);
+  if (!only) return light;
+  const s = spaceLight(light, only.id);
+  return { ...s, on: light.on && s.on };
+}
+
+/** A pick or switch for every space: also ends the modes spaces run by themselves (Manual). */
+export function toAll(p: Project, light: LightState, patch: LightPatch): LightPatch {
+  const spaces: Record<string, SpacePatch> = {};
+  if (patch.mode === null) for (const s of spacesOf(p)) if (light.spaces?.[s.id]?.mode) spaces[s.id] = { mode: null };
+  const [only, second] = spacesOf(p);
+  if (patch.on && only && !second) spaces[only.id] = { ...spaces[only.id], on: true };
+  return Object.keys(spaces).length > 0 ? { ...patch, spaces: { ...spaces, ...patch.spaces } } : patch;
 }
 
 /** A house-shaped change turned into a change of one space (scene, mode, on/off, brightness). */
@@ -192,11 +243,17 @@ export function spaceSchedule(schedule: ScheduleStatus | null, light: LightState
 export function mergeLight(light: LightState, patch: LightPatch): LightState {
   const { spaces, zone_lights, ...rest } = patch;
   const next: LightState = { ...light, ...rest };
+  // The house's brightness is every space's, and that of the strips outside them.
+  if (rest.brightness !== undefined) {
+    const b = rest.brightness;
+    if (rest.outside === undefined) delete next.outside;
+    if (next.spaces) next.spaces = Object.fromEntries(Object.entries(next.spaces).map(([id, s]) => [id, { ...s, brightness: b }]));
+  }
   // A scene picked by hand ends the mode, as in the engine.
   if (rest.scene_id !== undefined && rest.mode === undefined) next.mode = null;
   // A pick for the house reaches every space.
-  if ((rest.scene_id || rest.mode) && light.spaces) {
-    next.spaces = Object.fromEntries(Object.entries(light.spaces).map(([id, s]) => [id, { ...s, scene_id: null, mode: null }]));
+  if ((rest.scene_id || rest.mode) && next.spaces) {
+    next.spaces = Object.fromEntries(Object.entries(next.spaces).map(([id, s]) => [id, { ...s, scene_id: null, mode: null }]));
   }
   // Turning everything off includes the zones; a zone can then be turned on by itself.
   if (rest.on === false && light.zone_lights) {
@@ -212,7 +269,7 @@ export function mergeLight(light: LightState, patch: LightPatch): LightState {
   if (spaces) {
     const all = { ...(next.spaces ?? {}) };
     for (const [id, sp] of Object.entries(spaces)) {
-      const cur: SpaceLight = all[id] ?? { on: true, brightness: 1, fade: light.fade };
+      const cur: SpaceLight = all[id] ?? { on: true, brightness: next.brightness, fade: light.fade };
       const merged: SpaceLight = { ...cur };
       if (sp.on !== undefined) merged.on = sp.on;
       if (sp.brightness !== undefined) merged.brightness = sp.brightness;

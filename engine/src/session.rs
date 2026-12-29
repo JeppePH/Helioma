@@ -92,13 +92,17 @@ pub fn parse(text: &str) -> Result<Loaded, String> {
         serde_json::from_str(text).map_err(|e| format!("not a Helioma file: {e}"))?;
     let is_session = value.get("format").and_then(|f| f.as_str()) == Some(FORMAT);
     let mut loaded = if is_session {
-        let s: SessionFile =
+        let light_version = value["light"]["version"].as_u64().unwrap_or(0) as u32;
+        let mut s: SessionFile =
             serde_json::from_value(value).map_err(|e| format!("not a valid session file: {e}"))?;
         if s.version > VERSION {
             return Err(format!(
                 "the session file has version {}, newer than this Helioma ({VERSION}); update Helioma",
                 s.version
             ));
+        }
+        if let Some(l) = &mut s.light {
+            l.migrate(light_version);
         }
         let floorplan = match &s.floorplan_image {
             Some(p) => Some((p.kind.clone(), p.bytes()?)),
