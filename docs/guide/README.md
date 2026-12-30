@@ -183,11 +183,45 @@ Helioma does the lighting; Home Assistant only switches it: on/off, brightness, 
    - **Scene** and **Mode** pickers. Mode **Manual** means a scene was picked by hand; the scene picker reads
      **Set by the mode** while a mode runs;
    - a **Fade time** setting for changes that give no transition;
-   - a **Running** sensor, and health: **Problem**, **Problem reason**, **Nodes online**, **Frame rate**,
-     **Current**.
+   - a **Running** sensor, and **Nodes online**, **Frame rate** and **Current**;
+   - **Error**, **Warning** and **Info**, on while there is something to tell, each with a **reason** sensor that
+     says what:
 
-A deleted zone or space disappears from Home Assistant, also when it was deleted while Helioma was off. Use the **Problem**
-sensor and **Problem reason** in an automation to get a notification when a node goes offline.
+     | Level | What turns it on |
+     | --- | --- |
+     | Error | A node is offline, the project file can't be loaded, sending to a node fails, the network card's Art-Net port is taken, or Helioma crashed and was restarted (shown for 10 minutes) |
+     | Warning | The frame rate is too low, weather data is missing, or a strip's patch is wrong |
+     | Info | A node is dimmed to its power limit |
+
+     Short dips don't count: a node must be gone for about 30 seconds, the frame rate low for 30 seconds and the
+     weather missing for 5 minutes. The fps button in the top bar shows the same list.
+
+A deleted zone or space disappears from Home Assistant, also when it was deleted while Helioma was off.
+
+For a message on your phone, make an automation in Home Assistant (change the notify action to your phone). The
+second trigger is for when Helioma or its PC stops, because then Helioma can't report anything itself:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.helioma_problem
+    to: "on"
+  - trigger: state
+    entity_id: binary_sensor.helioma_problem
+    to: "unavailable"
+    for: "00:02:00"
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: Helioma
+      message: >
+        {{ 'Helioma is not running'
+           if trigger.to_state.state == 'unavailable'
+           else trigger.to_state.attributes.reason }}
+```
+
+**Error** was called **Problem** up to 0.9.14 and keeps its entity id, so automations made for it still work. They now
+react to errors only. Check the id on the device page if you renamed it.
 
 ## Colour and power
 
@@ -229,8 +263,8 @@ passwords or PC settings.
 | Nothing found on **Scan now** | The network card, and that the PC has an address on the nodes' network. |
 | A strip shows the wrong colours | Its colour order (Mapping, the strip, **More**). |
 | A strip starts in the wrong place or overlaps another | **Patch** (P) lists overlaps and strips past the end of an output. |
-| Lights dim on their own on one node | The node's power supply limit; health shows it as power limited. |
-| Frame rate below the target | The PC is too busy: lower **System > Power and output > Frame rate**; health and the Home Assistant **Problem reason** say so. |
+| Lights dim on their own on one node | The node's power supply limit; health and Home Assistant show it under Info. |
+| Frame rate below the target | The PC is too busy: lower **System > Power and output > Frame rate**; health and the Home Assistant **Warning reason** say so. |
 | Weather shows an error | The PC's internet connection. The error says why; MET Norway is tried when Open-Meteo fails. |
 | The window shows old screens after an update | Press Ctrl+F5 in the window. |
 

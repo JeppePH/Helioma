@@ -811,6 +811,9 @@ pub async fn run_output(shared: Arc<Shared>) {
     let mut late_total = 0u64;
     let mut errors_total = 0u64;
     let start = Instant::now();
+    let restarted = std::env::var_os(crate::issues::RESTARTED_ENV)
+        .map(|_| chrono::Local::now().format("%H:%M").to_string());
+    let mut issues = crate::issues::Tracker::new(restarted, start);
     // 0: real time on the lights, 1: the day simulator; in between while blending.
     let mut sim_mix = 0.0f32;
     let mut sim_last: Option<Arc<crate::sim::SimLights>> = None;
@@ -1064,7 +1067,15 @@ pub async fn run_output(shared: Arc<Shared>) {
             window_start = Instant::now();
             late_total += w.late_frames as u64;
             errors_total += w.errors;
-            publish_health(&shared, &project, &frame, w, late_total, errors_total);
+            publish_health(
+                &shared,
+                &project,
+                &frame,
+                w,
+                late_total,
+                errors_total,
+                &mut issues,
+            );
         }
     }
 }
@@ -1390,6 +1401,7 @@ fn publish_health(
     window: WindowSummary,
     late_total: u64,
     errors_total: u64,
+    issues: &mut crate::issues::Tracker,
 ) {
     let now = Instant::now();
     let net = shared.net.borrow().clone();
@@ -1421,17 +1433,7 @@ fn publish_health(
             })
             .collect()
     };
-    let mut warnings = frame.warnings.clone();
-    for n in nodes.iter().filter(|n| n.power_limited) {
-        warnings.push(format!(
-            "{}: dimmed to stay under its power limit ({:.1} A, {:.0} W)",
-            n.name, n.amps, n.watts
-        ));
-    }
-    if let Some(w) = &net.warning {
-        warnings.push(w.clone());
-    }
-    let health = Health {
+    let mut health = Health {
         version: env!("CARGO_PKG_VERSION"),
         uptime_s: shared.started.elapsed().as_secs(),
         fps_target: project.fps,
@@ -1450,8 +1452,10 @@ fn publish_health(
             poll_broadcast: net::poll_broadcast(net.interface),
             warning: net.warning.clone(),
         },
-        warnings,
+        issues: vec![],
     };
+    let inputs = shared.inputs.lock().unwrap().clone();
+    health.issues = issues.update(&health, &inputs, &frame.warnings, now);
     *shared.health.lock().unwrap() = Some(health);
 }
 

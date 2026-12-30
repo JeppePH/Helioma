@@ -78,7 +78,8 @@ struct Engine {
 }
 
 impl Engine {
-    fn spawn(&self) -> Result<(), String> {
+    /// `after_failure`: the last one crashed or stopped answering, which the new one reports.
+    fn spawn(&self, after_failure: bool) -> Result<(), String> {
         let exe = self
             .exe
             .as_ref()
@@ -95,6 +96,10 @@ impl Engine {
         cmd.arg("--log-dir").arg(&self.log_dir);
         if let Some(ui) = &self.ui_dir {
             cmd.arg("--ui").arg(ui);
+        }
+        if after_failure {
+            // engine/src/issues.rs reads this.
+            cmd.env("HELIOMA_RESTARTED", "1");
         }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::from(out))
@@ -372,7 +377,7 @@ fn main() {
                         "open" => show(app),
                         "restart" => {
                             engine.kill();
-                            if let Err(err) = engine.spawn() {
+                            if let Err(err) = engine.spawn(false) {
                                 eprintln!("engine: {err}");
                             }
                         }
@@ -450,7 +455,7 @@ fn main() {
                             {
                                 let _ = status.set_text("Engine not answering: restarting it");
                                 engine.kill();
-                                match engine.spawn() {
+                                match engine.spawn(true) {
                                     Ok(()) => *engine.restarts.lock().unwrap() += 1,
                                     Err(e) => {
                                         let _ =
@@ -470,7 +475,7 @@ fn main() {
                                 && engine.supervise
                                 && engine.exe.is_some();
                             if fresh && engine.child.lock().unwrap().is_none() {
-                                if let Err(e) = engine.spawn() {
+                                if let Err(e) = engine.spawn(false) {
                                     let _ = status.set_text(format!("Engine could not start: {e}"));
                                 }
                             }

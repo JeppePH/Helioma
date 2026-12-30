@@ -142,7 +142,8 @@ pub struct Health {
     pub project_error: Option<String>,
     pub project_path: String,
     pub network: NetworkHealth,
-    pub warnings: Vec<String>,
+    /// What is wrong now, most serious first (see [`crate::issues`]).
+    pub issues: Vec<crate::issues::Issue>,
 }
 
 pub fn memory_mb() -> Option<f64> {
