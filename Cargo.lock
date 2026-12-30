@@ -355,6 +355,7 @@ name = "helioma-fake-node"
 version = "0.1.0"
 dependencies = [
  "helioma-artnet",
+ "serde_json",
  "socket2",
 ]
 

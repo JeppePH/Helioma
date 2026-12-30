@@ -9,7 +9,7 @@ use helioma_fake_node::{Config, FakeNode};
 use std::time::Duration;
 
 const USAGE: &str =
-    "usage: helioma-fake-node [--ip IP] [--port N (default 6455)] [--name NAME] [--upo 1-4] [--first-universe N]";
+    "usage: helioma-fake-node [--ip IP] [--port N (default 6455)] [--name NAME] [--upo 1-4] [--first-universe N] [--sync-mode]";
 
 fn main() {
     let mut cfg = Config::default();
@@ -31,6 +31,7 @@ fn main() {
                     .parse()
                     .unwrap_or_else(|_| exit("bad --first-universe"))
             }
+            "--sync-mode" => cfg.sync_mode = true,
             "-h" | "--help" => exit(""),
             _ => exit(&format!("unknown argument {a}")),
         }
@@ -56,13 +57,14 @@ fn main() {
             .next()
             .map(|d| format!("{:?}", &d[..3.min(d.len())]));
         println!(
-            "dmx {}/s on {} universes · ~{} fps · sync {}/s · polls {} · unknown universes {} · first pixel {}",
+            "dmx {}/s on {} universes · ~{} fps · sync {}/s · polls {} · unknown universes {} · update speed {} Hz · first pixel {}",
             s.dmx - prev.dmx,
             s.per_universe.len(),
             per_uni,
             s.syncs - prev.syncs,
             s.polls,
             s.unknown_universe,
+            s.update_speed,
             first.unwrap_or_else(|| "-".into())
         );
         prev = s;

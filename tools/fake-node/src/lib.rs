@@ -1,12 +1,14 @@
 //! A pretend SkyLight LightNode for testing without hardware.
 //!
 //! It answers ArtPoll the way the LightNode does (one ArtPollReply per universe), and counts the
-//! ArtDmx and ArtSync packets it receives so you can check what Helioma sends.
+//! ArtDmx and ArtSync packets it receives so you can check what Helioma sends. On the same port
+//! number over TCP it answers the part of the LightNode's web API that Helioma uses.
 
 use helioma_artnet as artnet;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,6 +24,10 @@ pub struct Config {
     pub outputs: u16,
     pub universes_per_output: u16,
     pub first_universe: u16,
+    /// DIP switches in Sync mode (else timed).
+    pub sync_mode: bool,
+    /// Started in Safe mode: running on defaults, stored settings ignored.
+    pub safe_mode: bool,
 }
 
 impl Default for Config {
@@ -35,6 +41,8 @@ impl Default for Config {
             outputs: 8,
             universes_per_output: 2,
             first_universe: 0,
+            sync_mode: false,
+            safe_mode: false,
         }
     }
 }
@@ -61,13 +69,17 @@ pub struct Stats {
     pub name: String,
     /// Status LED in locate mode (ArtAddress AcLedLocate).
     pub locating: bool,
+    /// Update speed in Hz (web API). 0 until the node has started.
+    pub update_speed: u16,
+    /// Settings saved through the web API.
+    pub config_saves: u64,
 }
 
 pub struct FakeNode {
     pub local: SocketAddr,
     pub stats: Arc<Mutex<Stats>>,
     stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    threads: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl FakeNode {
@@ -79,8 +91,17 @@ impl FakeNode {
         let socket: UdpSocket = s.into();
         socket.set_read_timeout(Some(Duration::from_millis(100)))?;
         let local = socket.local_addr()?;
-        let stats = Arc::new(Mutex::new(Stats::default()));
+        let web = TcpListener::bind(local)?;
+        web.set_nonblocking(true)?;
+        let stats = Arc::new(Mutex::new(Stats {
+            update_speed: 60, // the firmware's default
+            ..Stats::default()
+        }));
         let stop = Arc::new(AtomicBool::new(false));
+        let web_thread = {
+            let (cfg, stats, stop) = (cfg.clone(), stats.clone(), stop.clone());
+            std::thread::spawn(move || serve_web(web, cfg, stats, stop))
+        };
         let thread = {
             let (stats, stop) = (stats.clone(), stop.clone());
             std::thread::spawn(move || serve(socket, cfg, stats, stop))
@@ -89,7 +110,7 @@ impl FakeNode {
             local,
             stats,
             stop,
-            thread: Some(thread),
+            threads: vec![thread, web_thread],
         })
     }
 
@@ -101,7 +122,7 @@ impl FakeNode {
 impl Drop for FakeNode {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
+        for t in self.threads.drain(..) {
             let _ = t.join();
         }
     }
@@ -161,6 +182,94 @@ fn serve(socket: UdpSocket, cfg: Config, stats: Arc<Mutex<Stats>>, stop: Arc<Ato
             Some(artnet::OP_SYNC) => stats.lock().unwrap().syncs += 1,
             _ => {}
         }
+    }
+}
+
+fn serve_web(web: TcpListener, cfg: Config, stats: Arc<Mutex<Stats>>, stop: Arc<AtomicBool>) {
+    while !stop.load(Ordering::Relaxed) {
+        match web.accept() {
+            Ok((stream, _)) => {
+                let _ = answer_web(stream, &cfg, &stats);
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// One request per connection.
+fn answer_web(stream: TcpStream, cfg: &Config, stats: &Mutex<Stats>) -> std::io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+    let mut r = BufReader::new(stream);
+    let mut first = String::new();
+    r.read_line(&mut first)?;
+    let (mut len, mut json) = (0usize, false);
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line)? == 0 || line.trim().is_empty() {
+            break;
+        }
+        let line = line.to_ascii_lowercase();
+        if let Some(v) = line.strip_prefix("content-length:") {
+            len = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = line.strip_prefix("content-type:") {
+            json = v.trim().starts_with("application/json");
+        }
+    }
+    let mut body = vec![0u8; len.min(4096)];
+    r.read_exact(&mut body)?;
+    let mut parts = first.split_whitespace();
+    let route = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let (code, answer) = match route {
+        ("GET", "/api/status") => (200, web_status(cfg, &stats.lock().unwrap())),
+        ("POST", _) if !json => (415, web_error("POST bodies must be application/json")),
+        ("POST", "/api/config") => match new_speed(&body) {
+            Ok(hz) => {
+                let mut s = stats.lock().unwrap();
+                s.update_speed = hz;
+                s.config_saves += 1;
+                (200, serde_json::json!({ "ok": true, "runtime": true }))
+            }
+            Err(e) => (400, web_error(&e)),
+        },
+        _ => (404, web_error("Not found")),
+    };
+    let answer = answer.to_string();
+    write!(
+        r.get_mut(),
+        "HTTP/1.1 {code} -\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+        answer.len()
+    )
+}
+
+fn web_error(msg: &str) -> serde_json::Value {
+    serde_json::json!({ "error": msg })
+}
+
+fn web_status(cfg: &Config, s: &Stats) -> serde_json::Value {
+    // The firmware's own sum: 30 us per LED plus 300 us reset.
+    let leds = 170 * u32::from(cfg.universes_per_output);
+    serde_json::json!({
+        "node": { "name": s.name, "safe": cfg.safe_mode },
+        "out": {
+            "mode": u8::from(cfg.sync_mode),
+            "upo": cfg.universes_per_output,
+            "hz": s.update_speed,
+            "maxHz": 1_000_000 / (leds * 30 + 300),
+        },
+    })
+}
+
+/// The new update speed from a settings change. Like the firmware, refuses anything it doesn't know.
+fn new_speed(body: &[u8]) -> Result<u16, String> {
+    let v: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(body).map_err(|e| format!("Bad JSON: {e}"))?;
+    if let Some(k) = v.keys().find(|k| *k != "updateSpeed") {
+        return Err(format!("Unknown field '{k}'."));
+    }
+    match v.get("updateSpeed").and_then(|h| h.as_u64()) {
+        Some(hz @ 1..=250) => Ok(hz as u16),
+        _ => Err("Update speed must be 1-250 Hz.".into()),
     }
 }
 
