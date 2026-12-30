@@ -210,8 +210,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   // Clicking an output in Wiring lights all of it for a few seconds, strips drawn or not, so
   // people see where it hangs before they draw it.
   const [litOut, setLitOut] = useState<(Target & { at: number }) | null>(null);
-  const identifyKeyRef = useRef(identifyKey);
-  identifyKeyRef.current = identifyKey;
+  const lightsPicked = useRef(false);
+  lightsPicked.current = identifyOnSelect && identifyKey !== "";
   useEffect(() => {
     if (identifyKey) setLitOut(null);
   }, [identifyKey]);
@@ -222,7 +222,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
     return () => {
       window.clearTimeout(t);
       // Picking a strip takes over identify by itself; otherwise turn the output off.
-      if (!identifyKeyRef.current) identify({ fixture: null });
+      if (!lightsPicked.current) identify({ fixture: null });
     };
   }, [litOut, identifyOnSelect]);
 
@@ -236,6 +236,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const testLine = useMemo(() => (testing && testAt ? { ...testAt, width: testWidth } : null), [testing, testAt, testWidth]);
   const allPixels = useMemo(() => (testing ? draft.fixtures.map((f) => ({ px: pixelPositions(f) })) : []), [testing, draft.fixtures]);
   const testHits = useMemo(() => testLine && underLine(testLine, allPixels), [testLine, allPixels]);
+  /** Back to what was playing: a strip moved during the test is dropped too, so it doesn't light up instead. */
+  const endTest = () => {
+    selectFixtures([]);
+    setTool("select");
+  };
   const startTest = () => {
     selectFixtures([]);
     setLitOut(null);
@@ -255,10 +260,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const testLit = testLine !== null;
   useEffect(() => {
     if (!testLit) return;
-    return () => {
-      // A picked strip takes over by itself.
-      if (!identifyKeyRef.current) identify({ fixture: null });
-    };
+    // Always: a picked strip that lights up instead asks for it after this.
+    return () => identify({ fixture: null });
   }, [testLit]);
 
   // While walking, light the current strip (for 2 minutes, or until the next one).
@@ -399,6 +402,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       else if (e.key === "r" && live.length > 0) setDraft((p) => reverseMany(p, live));
       else if (e.key === "Escape") {
         if (editingArea) setAreaZone(null);
+        else if (testing) endTest();
         else if (tool !== "select") setTool("select");
         else if (live.length > 0 || selNode) selectFixtures([]);
         else if (space !== null) setSpace(null);
@@ -512,7 +516,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 className={`icon-btn ${testing ? "on" : ""}`}
                 aria-pressed={testing}
                 disabled={draft.fixtures.length === 0}
-                onClick={() => (testing ? setTool("select") : startTest())}
+                onClick={() => (testing ? endTest() : startTest())}
                 title="Test line (T): draw a line on the map and the LEDs under it light on the real strips, to check that they hang where they are drawn"
               >
                 <Icon name="testline" />
@@ -561,7 +565,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               tool={tool}
               options={{ ...opts, stripPixels: capacityLeft !== undefined && capacityLeft > 0 ? capacityLeft : undefined }}
               onCreate={create}
-              onToolDone={() => setTool("select")}
+              onToolDone={() => (testing ? endTest() : setTool("select"))}
               fitSignal={fit}
               pending={pending}
               capacityLeft={capacityLeft}
@@ -635,7 +639,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 <label className="row small" style={{ gap: 4 }} title="Everything not under the line goes dark while you test. Off: the scene keeps playing">
                   <input type="checkbox" checked={testOthersOff} onChange={(e) => setTestOthersOff(e.target.checked)} /> Other lights off
                 </label>
-                <button className="small primary" onClick={() => setTool("select")}>
+                <button className="small primary" onClick={endTest}>
                   Done
                 </button>
               </div>
