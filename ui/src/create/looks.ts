@@ -1,4 +1,4 @@
-// Premade starting points for new scenes: at most five, two simple and three layered with signals.
+// Premade starting points for new scenes: at most six, simple ones and layered ones with signals.
 // Most scenes start empty; these are for a quick start or to see how layers and signals work together.
 import type { Follow, Generator, Layer, Scene } from "../types";
 import { PRESETS } from "./generators";
@@ -49,6 +49,12 @@ export const LOOKS: Look[] = [
     about: "The real sky: follows the sun through the day",
     kind: "simple",
     scene: { layers: [layer("Sky", gen("Real sky"))] },
+  },
+  {
+    name: "Rain",
+    about: "Drops trickle down a window, build up to hard rain and ease off again",
+    kind: "simple",
+    scene: { layers: [layer("Rain", gen("Showers"))] },
   },
   {
     name: "White through the day",

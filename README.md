@@ -330,7 +330,7 @@ fixtures**. LEDs outside a layer's box don't see that layer. Effects that run al
 noise set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max) and an
-opacity. There are seven generators, each with many settings; **+ Layer** offers each with ready presets.
+opacity. There are eight generators, each with many settings; **+ Layer** offers each with ready presets.
 
 - **Solid** colour, and **White** by colour temperature (Kelvin).
 - **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
@@ -343,6 +343,11 @@ opacity. There are seven generators, each with many settings; **+ Layer** offers
   at values of the signal, with fades between them. Without a value the colour's own setting shows.
 - **Chase**: colour, background, speed, width, count, softness, direction.
 - **Sparkle**: colour, background, density, speed, decay.
+- **Rain**: rain on a window. **Intensity** goes from a few drops trickling down with a wet trail to hard rain with
+  fast streaks and splashes; it can follow a signal, such as Rain/snow from the weather. **Showers** lets the rain
+  ease off and build up again on its own, every so many minutes. Also drop size, trail, splashes, speed, colours of
+  the drops and the glass, and the way it falls: across the area, or along each strip. The premade scene **Rain** goes from
+  drops to hard rain and back every 5 minutes.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
   the side of the house facing the sun is brighter and warmer. Settings: sun side,
   night side (brightness of the side facing away from the sun; at night every side),
