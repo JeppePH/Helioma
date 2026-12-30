@@ -1,10 +1,11 @@
-// The six basic generators, their defaults, colour palettes and ready-made presets.
+// The basic generators, their defaults, colour palettes and ready-made presets.
 // Defaults mirror engine/src/generators.rs.
 import type {
   ChaseParams,
   Generator,
   GradientParams,
   NoiseParams,
+  RainParams,
   Rgb,
   SkyParams,
   SparkleParams,
@@ -84,6 +85,21 @@ export const SKY: SkyParams = {
   brightness: 1,
 };
 
+export const RAIN: RainParams = {
+  color: [0.65, 0.85, 1],
+  background: [0.004, 0.012, 0.035],
+  intensity: 0.3,
+  showers: 0,
+  cycle: 5,
+  speed: 1,
+  size: 0.03,
+  trail: 0.5,
+  splash: 0.5,
+  angle: 90,
+  space: "stage",
+  reverse: false,
+};
+
 export const GENERATORS: {
   kind: Generator["kind"];
   label: string;
@@ -131,6 +147,12 @@ export const GENERATORS: {
     label: "Sky",
     help: "The real sky: follows the sun, brighter on the side facing the sun",
     make: () => ({ kind: "sky", ...SKY }),
+  },
+  {
+    kind: "rain",
+    label: "Rain",
+    help: "From drops trickling down a window to hard rain",
+    make: () => ({ kind: "rain", ...RAIN }),
   },
 ];
 
@@ -457,6 +479,26 @@ export const PRESETS: {
       speed: 0.4,
       decay: 0.6,
     }),
+  },
+  {
+    group: "Rain",
+    label: "Drops on a window",
+    make: () => ({ kind: "rain", ...RAIN, intensity: 0.1, trail: 0.7, splash: 0.2 }),
+  },
+  {
+    group: "Rain",
+    label: "Steady rain",
+    make: () => ({ kind: "rain", ...RAIN, intensity: 0.5 }),
+  },
+  {
+    group: "Rain",
+    label: "Hard rain",
+    make: () => ({ kind: "rain", ...RAIN, intensity: 1, splash: 0.8 }),
+  },
+  {
+    group: "Rain",
+    label: "Showers",
+    make: () => ({ kind: "rain", ...RAIN, intensity: 1, showers: 1 }),
   },
 ];
 

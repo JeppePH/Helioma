@@ -369,7 +369,29 @@ export type Generator =
   | ({ kind: "noise" } & NoiseParams)
   | ({ kind: "chase" } & ChaseParams)
   | ({ kind: "sparkle" } & SparkleParams)
-  | ({ kind: "sky" } & SkyParams);
+  | ({ kind: "sky" } & SkyParams)
+  | ({ kind: "rain" } & RainParams);
+
+/** Rain on a window; see engine/src/rain.rs. */
+export interface RainParams {
+  color: Rgb;
+  background: Rgb;
+  /** 0: a few drops trickling down ..1: hard rain. */
+  intensity: number;
+  /** 0: steady ..1: eases off to a few drops between showers. */
+  showers: number;
+  /** Minutes from one shower to the next. */
+  cycle: number;
+  speed: number;
+  /** Drop width, as a fraction of the longest side of the area (or of the strip). */
+  size: number;
+  trail: number;
+  splash: number;
+  /** The way the drops fall across the area (90 = down). */
+  angle: number;
+  space: Space;
+  reverse: boolean;
+}
 
 /** The sky outside. The engine fills in the sun and north; see Sky in engine/src/generators.rs. */
 export interface SkyParams {

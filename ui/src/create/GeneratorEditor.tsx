@@ -26,6 +26,7 @@ export function swatch(g: Generator): string {
     case "solid":
     case "chase":
     case "sparkle":
+    case "rain":
       return rgbCss(g.color);
     case "kelvin":
       return g.kelvin < 3500
@@ -726,6 +727,65 @@ export function GeneratorEditor({
         </div>
       );
     }
+    case "rain":
+      return (
+        <div className="grid2">
+          <Group title="Rain">
+            <Row param="intensity" label="Intensity" hint="0%: a few drops trickling down a window, 100%: hard rain">
+              <Slider defaultValue={dv("intensity")} value={g.intensity} min={0} max={1} onChange={(v) => set({ intensity: v }, "in")} format={pct} />
+            </Row>
+            <Row param="showers" label="Showers" hint="The rain eases off and builds up to the intensity again. 0%: steady rain, 100%: down to a few drops in between">
+              <Slider defaultValue={dv("showers")} value={g.showers} min={0} max={1} onChange={(v) => set({ showers: v }, "sh")} format={pct} />
+            </Row>
+            {(g.showers > 0 || followed("showers")) && (
+              <Row label="Shower every" hint="Minutes from one shower to the next">
+                <Slider defaultValue={dv("cycle")} value={g.cycle} min={0.5} max={60} step={0.5} onChange={(v) => set({ cycle: v }, "cy")} format={(v) => `${v} min`} />
+              </Row>
+            )}
+          </Group>
+          <Group title="Colours">
+            <Row label="Drops">
+              <ColorInput value={g.color} onChange={(c) => set({ color: c }, "c")} />
+            </Row>
+            <Row label="Glass" hint="The colour behind the drops">
+              <ColorInput value={g.background} onChange={(c) => set({ background: c }, "bg")} />
+            </Row>
+          </Group>
+          <Group title="Drops">
+            <Row param="size" label="Drop size" hint="Drop width, as a share of the area's longest side (or of the strip's length)">
+              <Slider defaultValue={dv("size")} value={g.size} min={0.005} max={0.15} step={0.005} onChange={(v) => set({ size: v }, "sz")} format={(v) => `${(v * 100).toFixed(1)}%`} />
+            </Row>
+            <Row param="trail" label="Trail" hint="How long a wet trail the drops leave">
+              <Slider defaultValue={dv("trail")} value={g.trail} min={0} max={1} onChange={(v) => set({ trail: v }, "tr")} format={pct} />
+            </Row>
+            <Row param="splash" label="Splashes" hint="Drops that burst on the glass">
+              <Slider defaultValue={dv("splash")} value={g.splash} min={0} max={1} onChange={(v) => set({ splash: v }, "sp")} format={pct} />
+            </Row>
+          </Group>
+          <Group title="Motion">
+            {space(g.space)}
+            <Row param="speed" label="Speed">
+              <Slider defaultValue={dv("speed")} value={g.speed} min={0} max={3} step={0.05} onChange={(v) => set({ speed: v }, "v")} format={(v) => `${v.toFixed(2)}×`} />
+            </Row>
+            {g.space === "stage" ? (
+              <Row param="angle" label="Falls toward" hint="↓ is down on the map">
+                <DirectionInput value={g.angle} onChange={(v) => set({ angle: v }, "a")} />
+              </Row>
+            ) : (
+              <Row label="Direction">
+                <Choice<"f" | "r">
+                  value={g.reverse ? "r" : "f"}
+                  options={[
+                    ["f", "from data in"],
+                    ["r", "toward data in"],
+                  ]}
+                  onChange={(v) => set({ reverse: v === "r" }, "rev")}
+                />
+              </Row>
+            )}
+          </Group>
+        </div>
+      );
     case "sparkle":
       return (
         <div className="grid2">

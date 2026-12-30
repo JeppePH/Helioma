@@ -1,9 +1,10 @@
 //! The basic generators, each with a full set of parameters: solid colour, white (Kelvin),
-//! gradient, noise, chase and sparkle. Every generator returns linear RGB for one pixel.
+//! gradient, noise, chase and sparkle, plus the sky and rain (`crate::rain`). Every generator returns linear RGB for one pixel.
 //!
 //! Older projects used rainbow, fire, breathe and a two-colour noise; they load as gradient,
 //! noise and solid with the same look (see `Legacy`).
 
+use crate::rain::Rain;
 use crate::render::{kelvin_to_rgb, PixelCtx, Rgb};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
@@ -544,6 +545,8 @@ pub enum Generator {
     /// The sky outside: its colour follows the sun's height, the side of the house facing the
     /// sun is lit warmer and brighter.
     Sky(Sky),
+    /// Rain on a window, from trickling drops to hard rain.
+    Rain(Rain),
 }
 
 impl Default for Generator {
@@ -567,6 +570,7 @@ enum Legacy {
     Chase(Chase),
     Sparkle(Sparkle),
     Sky(Sky),
+    Rain(Rain),
     Rainbow {
         #[serde(default)]
         speed: f32,
@@ -632,6 +636,7 @@ impl From<Legacy> for Generator {
             Legacy::Chase(c) => Generator::Chase(c),
             Legacy::Sparkle(s) => Generator::Sparkle(s),
             Legacy::Sky(s) => Generator::Sky(s),
+            Legacy::Rain(r) => Generator::Rain(r),
             Legacy::Rainbow {
                 speed,
                 scale,
@@ -714,6 +719,7 @@ impl Generator {
             Generator::Chase(c) => c.space == Space::Stage,
             Generator::Gradient(g) => g.space == Space::Stage,
             Generator::Noise(n) => n.space == Space::Stage,
+            Generator::Rain(r) => r.space == Space::Stage,
             _ => true,
         }
     }
@@ -726,6 +732,7 @@ impl Generator {
             Generator::Noise(n) => Some((n.motion, n.rates())),
             Generator::Chase(c) => Some((c.motion, c.rates())),
             Generator::Sparkle(s) => Some((s.motion, s.rates())),
+            Generator::Rain(r) => Some((r.motion, r.rates())),
             _ => None,
         }
     }
@@ -742,6 +749,7 @@ impl Generator {
             Generator::Noise(n) => Some(&mut n.motion),
             Generator::Chase(c) => Some(&mut c.motion),
             Generator::Sparkle(s) => Some(&mut s.motion),
+            Generator::Rain(r) => Some(&mut r.motion),
             _ => None,
         }
     }
@@ -756,6 +764,7 @@ impl Generator {
             Generator::Chase(c) => c.sample(p, t),
             Generator::Sparkle(s) => s.sample(p, t),
             Generator::Sky(s) => s.sample(p),
+            Generator::Rain(r) => r.sample(p, t),
         }
     }
 }

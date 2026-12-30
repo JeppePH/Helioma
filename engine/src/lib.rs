@@ -18,6 +18,7 @@ pub mod mqtt;
 pub mod net;
 pub mod node_web;
 pub mod output;
+pub mod rain;
 pub mod render;
 pub mod schedule;
 pub mod secret;

@@ -102,6 +102,17 @@ export function followableParams(g: Generator): Param[] {
         { key: "warmth", label: "Warmth", min: -1, max: 1, ...PCT },
         { key: "brightness", label: "Brightness", min: 0, max: 2, ...PCT },
       ];
+    case "rain":
+      return [
+        OPACITY,
+        { key: "intensity", label: "Intensity", min: 0, max: 1, ...PCT },
+        { key: "showers", label: "Showers", min: 0, max: 1, ...PCT },
+        { key: "speed", label: "Speed", min: 0, max: 3, unit: "×" },
+        { key: "size", label: "Drop size", min: 0.005, max: 0.15, ...PCT },
+        { key: "trail", label: "Trail", min: 0, max: 1, ...PCT },
+        { key: "splash", label: "Splashes", min: 0, max: 1, ...PCT },
+        ...(g.space === "stage" ? [{ key: "angle", label: "Falls toward", min: 0, max: 360, unit: "°" }] : []),
+      ];
   }
 }
 
