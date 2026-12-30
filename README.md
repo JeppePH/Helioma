@@ -166,7 +166,7 @@ a blue frame round the canvas; turning it off, or opening another page, gives th
   With **Identify on select** on, the selected fixture lights white on the real LEDs for 15 s.
 - **Inspector** (right): patch, start pixel, **Pack output** (close gaps), pixel count, colour order, LED type and
   the shape settings. For a node: universes, ArtSync, a fix button when the node reports other universes, light its
-  fixtures, flash its LED, rename it, open its web page.
+  fixtures, flash the status LEDs on its board, rename it, open its web page in the PC's browser.
 - Undo/redo (Ctrl+Z / Ctrl+Y) for every edit. Fixtures not yet on the lights are drawn grey.
 
 #### Mapping at full scale
@@ -369,7 +369,7 @@ On/off, brightness, what runs now and why, the mode, the saved scenes and the en
 | `GET /api/project/saved`, `POST /api/project/revert` | The saved project; drop live-edit changes |
 | `POST /api/project/check` | Errors and warnings (overlaps, pixels past an output) for a draft, without applying it |
 | `POST /api/identify` | `{"fixture": "strip1"}`, `{"fixtures": ["strip1", "strip2"]}` or `{"node": "node1"}`, optional `"seconds"`: light it white while the rest keeps playing. `{"line": {"from": [0, 50], "to": [300, 50], "width": 5, "others_off": true}}` (cm) lights the LEDs under a line on the map |
-| `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the node's status LED (ArtAddress) |
+| `POST /api/node-tools/{ip}/locate` | `{"on": true}`: flash the status LEDs on the node's board (ArtAddress); `locating` in `/api/discovery` says whether it does |
 | `POST /api/node-tools/{ip}/rename` | `{"short_name": "Kitchen"}`: write a name into the node (ArtAddress) |
 | `GET/PUT /api/state` | On/off, brightness (0-1), `scene_id` (saved scene), `scene` (free look), `mode` (id or null), `fade` (s); `zone_lights` (per zone id: `on`, `brightness`, `kelvin` or `scene_id`, `blend`: `normal`, `add`, `multiply`); PUT takes any subset and saves at once |
 | `GET /api/signals` | All signals with value, unit, source and time, plus weather and MQTT status |

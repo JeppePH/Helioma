@@ -22,6 +22,7 @@ struct Entry {
     node_report: String,
     mac: [u8; 6],
     firmware: u16,
+    locating: bool,
     universes: BTreeSet<u16>,
     last_seen: Instant,
 }
@@ -39,6 +40,8 @@ pub struct DiscoveredNode {
     pub node_report: String,
     pub mac: String,
     pub firmware: u16,
+    /// The node says its status LEDs are flashing (locate).
+    pub locating: bool,
     pub universes: Vec<u16>,
     pub online: bool,
     pub seconds_since_reply: f32,
@@ -66,6 +69,7 @@ impl Discovery {
             node_report: String::new(),
             mac: [0; 6],
             firmware: 0,
+            locating: false,
             universes: BTreeSet::new(),
             last_seen: now,
         });
@@ -78,6 +82,7 @@ impl Discovery {
         e.node_report = reply.node_report;
         e.mac = reply.mac;
         e.firmware = reply.firmware;
+        e.locating = reply.locating;
         e.universes.extend(reply.output_universes);
         e.last_seen = now;
     }
@@ -116,6 +121,7 @@ impl Discovery {
                         .collect::<Vec<_>>()
                         .join(":"),
                     firmware: e.firmware,
+                    locating: e.locating,
                     universes: e.universes.iter().copied().collect(),
                     online: age < ONLINE_TIMEOUT,
                     seconds_since_reply: age.as_secs_f32(),
@@ -139,6 +145,7 @@ mod tests {
         PollReply {
             ip,
             firmware: 3,
+            locating: false,
             short_name: "SkyLED 1".into(),
             long_name: "LightNode".into(),
             node_report: "#0001 [0001] OK".into(),

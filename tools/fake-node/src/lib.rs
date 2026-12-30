@@ -111,9 +111,9 @@ fn serve(socket: UdpSocket, cfg: Config, stats: Arc<Mutex<Stats>>, stop: Arc<Ato
     let universes: Vec<u16> = cfg.universes().collect();
     let mut name = cfg.name.clone();
     stats.lock().unwrap().name = name.clone();
-    let reply_all = |socket: &UdpSocket, name: &str, to: SocketAddr| {
+    let reply_all = |socket: &UdpSocket, name: &str, locating: bool, to: SocketAddr| {
         for (i, u) in universes.iter().enumerate() {
-            let reply = artnet::poll_reply(cfg.ip, name, name, *u, (i + 1) as u8);
+            let reply = artnet::poll_reply(cfg.ip, name, name, *u, (i + 1) as u8, locating);
             let _ = socket.send_to(&reply, to);
         }
     };
@@ -126,8 +126,12 @@ fn serve(socket: UdpSocket, cfg: Config, stats: Arc<Mutex<Stats>>, stop: Arc<Ato
         let packet = &buf[..len];
         match artnet::opcode(packet) {
             Some(artnet::OP_POLL) => {
-                stats.lock().unwrap().polls += 1;
-                reply_all(&socket, &name, from);
+                let locating = {
+                    let mut s = stats.lock().unwrap();
+                    s.polls += 1;
+                    s.locating
+                };
+                reply_all(&socket, &name, locating, from);
             }
             Some(artnet::OP_ADDRESS) => {
                 if let Some(a) = artnet::parse_art_address(packet) {
@@ -141,9 +145,10 @@ fn serve(socket: UdpSocket, cfg: Config, stats: Arc<Mutex<Stats>>, stop: Arc<Ato
                         artnet::AC_LED_NORMAL => s.locating = false,
                         _ => {}
                     }
+                    let locating = s.locating;
                     drop(s);
                     // Art-Net: a node answers ArtAddress with ArtPollReply.
-                    reply_all(&socket, &name, from);
+                    reply_all(&socket, &name, locating, from);
                 }
             }
             Some(artnet::OP_DMX) => {

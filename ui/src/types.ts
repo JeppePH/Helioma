@@ -696,6 +696,8 @@ export interface DiscoveredNode {
   node_report: string;
   mac: string;
   firmware: number;
+  /** The node says its status LEDs are flashing. */
+  locating: boolean;
   universes: number[];
   online: boolean;
   seconds_since_reply: number;
