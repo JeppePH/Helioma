@@ -211,8 +211,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   // Clicking an output in Wiring lights all of it for a few seconds, strips drawn or not, so
   // people see where it hangs before they draw it.
   const [litOut, setLitOut] = useState<(Target & { at: number }) | null>(null);
-  const identifyKeyRef = useRef(identifyKey);
-  identifyKeyRef.current = identifyKey;
+  const lightsPicked = useRef(false);
+  lightsPicked.current = identifyOnSelect && identifyKey !== "";
   useEffect(() => {
     if (identifyKey) setLitOut(null);
   }, [identifyKey]);
@@ -223,7 +223,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
     return () => {
       window.clearTimeout(t);
       // Picking a strip takes over identify by itself; otherwise turn the output off.
-      if (!identifyKeyRef.current) identify({ fixture: null });
+      if (!lightsPicked.current) identify({ fixture: null });
     };
   }, [litOut, identifyOnSelect]);
 
@@ -237,6 +237,11 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const testLine = useMemo(() => (testing && testAt ? { ...testAt, width: testWidth } : null), [testing, testAt, testWidth]);
   const allPixels = useMemo(() => (testing ? draft.fixtures.map((f) => ({ px: pixelPositions(f) })) : []), [testing, draft.fixtures]);
   const testHits = useMemo(() => testLine && underLine(testLine, allPixels), [testLine, allPixels]);
+  /** Back to what was playing: a strip moved during the test is dropped too, so it doesn't light up instead. */
+  const endTest = () => {
+    selectFixtures([]);
+    setTool("select");
+  };
   const startTest = () => {
     selectFixtures([]);
     setLitOut(null);
@@ -256,10 +261,8 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
   const testLit = testLine !== null;
   useEffect(() => {
     if (!testLit) return;
-    return () => {
-      // A picked strip takes over by itself.
-      if (!identifyKeyRef.current) identify({ fixture: null });
-    };
+    // Always: a picked strip that lights up instead asks for it after this.
+    return () => identify({ fixture: null });
   }, [testLit]);
 
   // While walking, light the current strip (for 2 minutes, or until the next one).
@@ -400,6 +403,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
       else if (e.key === "r" && live.length > 0) setDraft((p) => reverseMany(p, live));
       else if (e.key === "Escape") {
         if (editingArea) setAreaZone(null);
+        else if (testing) endTest();
         else if (tool !== "select") setTool("select");
         else if (live.length > 0 || selNode) selectFixtures([]);
         else if (space !== null) setSpace(null);
@@ -513,7 +517,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 className={`icon-btn ${testing ? "on" : ""}`}
                 aria-pressed={testing}
                 disabled={draft.fixtures.length === 0}
-                onClick={() => (testing ? setTool("select") : startTest())}
+                onClick={() => (testing ? endTest() : startTest())}
                 title="Test line (T): draw a line on the map and the LEDs under it light on the real strips, to check that they hang where they are drawn"
               >
                 <Icon name="testline" />
@@ -562,7 +566,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               tool={tool}
               options={{ ...opts, stripPixels: capacityLeft !== undefined && capacityLeft > 0 ? capacityLeft : undefined }}
               onCreate={create}
-              onToolDone={() => setTool("select")}
+              onToolDone={() => (testing ? endTest() : setTool("select"))}
               fitSignal={fit}
               pending={pending}
               capacityLeft={capacityLeft}
@@ -636,7 +640,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
                 <label className="row small" style={{ gap: 4 }} title="Everything not under the line goes dark while you test. Off: the scene keeps playing">
                   <input type="checkbox" checked={testOthersOff} onChange={(e) => setTestOthersOff(e.target.checked)} /> Other lights off
                 </label>
-                <button className="small primary" onClick={() => setTool("select")}>
+                <button className="small primary" onClick={endTest}>
                   Done
                 </button>
               </div>
@@ -729,7 +733,7 @@ export function MapWorkspace({ draft, setDraft, undo, redo, canUndo, canRedo, pe
               found={found.data?.find((d) => d.ip === selectedNode.ip) ?? null}
               health={health?.nodes.find((h) => h.id === selectedNode.id) ?? null}
               onRemoved={() => setSelNode(null)}
-              onRenamed={found.reload}
+              onRefresh={found.reload}
               onError={onError}
             />
           ) : null}
@@ -1513,7 +1517,7 @@ function NodeInspector({
   found,
   health,
   onRemoved,
-  onRenamed,
+  onRefresh,
   onError,
 }: {
   node: Node;
@@ -1522,11 +1526,14 @@ function NodeInspector({
   found: DiscoveredNode | null;
   health: Health["nodes"][number] | null;
   onRemoved: () => void;
-  onRenamed: () => void;
+  /** Fetch the found nodes again. */
+  onRefresh: () => void;
   onError: (e: string | null) => void;
 }) {
   const [newName, setNewName] = useState("");
-  const [locating, setLocating] = useState(false);
+  /** What the flash button last asked for, until the node says it does it. */
+  const [locateAsked, setLocateAsked] = useState<boolean | null>(null);
+  const locating = locateAsked ?? found?.locating ?? false;
   const set = (c: Partial<Node>, key?: string) => setDraft((p) => updateNode(p, node.id, c), key);
   const volts = node.volts ?? 5;
   /** Supply in watts at a voltage; stored as amps. 0 W: no limit. */
@@ -1549,6 +1556,18 @@ function NodeInspector({
   const call = (p: Promise<unknown>) => p.then(() => onError(null)).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
   const fixtures = draft.fixtures.filter((f) => f.patch.node === node.id).length;
   const online = found?.online ?? health?.online ?? null;
+  useEffect(() => {
+    if (locateAsked === null) return;
+    if (found?.locating === locateAsked) {
+      setLocateAsked(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      setLocateAsked(null);
+      onError(`${node.name} (${node.ip}) did not confirm that its board LEDs ${locateAsked ? "flash" : "stopped flashing"}. Check that it is online.`);
+    }, 8000);
+    return () => clearTimeout(t);
+  }, [locateAsked, found?.locating, node.name, node.ip, onError]);
   const interfaces = usePoll<NetInterface[]>("/api/interfaces", 30000);
   const reachable = useMemo(() => !!cardFor(node.ip, interfaces.data ?? []), [interfaces.data, node.ip]);
 
@@ -1645,20 +1664,28 @@ function NodeInspector({
       <div className="section">
         <h3>Node tools</h3>
         <div className="row" style={{ flexWrap: "wrap", marginBottom: 8 }}>
-          <button onClick={() => identify({ node: node.id, seconds: 10 })} title="Light every fixture on this node white for 10 s">
+          <button onClick={() => identify({ node: node.id, seconds: 10 })} title="Light every strip on this node white for 10 s">
             Light its fixtures
           </button>
           <button
+            className={locating ? "on" : ""}
+            title="Flash the small status LEDs on the node's own board (not its strips), to find the box"
             onClick={() => {
-              call(
-                api.post(`/api/node-tools/${node.ip}/locate`, {
-                  on: !locating,
-                }),
-              );
-              setLocating(!locating);
+              const on = !locating;
+              setLocateAsked(on);
+              api
+                .post(`/api/node-tools/${node.ip}/locate`, { on })
+                .then(() => {
+                  onError(null);
+                  setTimeout(onRefresh, 300); // the node answers at once
+                })
+                .catch((e: unknown) => {
+                  setLocateAsked(null);
+                  onError(e instanceof Error ? e.message : String(e));
+                });
             }}
           >
-            {locating ? "Stop locate" : "Flash its LED"}
+            {locating ? "Stop flashing" : "Flash LEDs on its board"}
           </button>
           <a href={`http://${node.ip}/`} target="_blank" rel="noreferrer" style={{ color: "var(--accent-2)", alignSelf: "center" }}>
             Web page ↗
@@ -1674,7 +1701,7 @@ function NodeInspector({
                   .post(`/api/node-tools/${node.ip}/rename`, {
                     short_name: newName.trim(),
                   })
-                  .then(onRenamed),
+                  .then(onRefresh),
               );
               set({ name: newName.trim() });
               setNewName("");

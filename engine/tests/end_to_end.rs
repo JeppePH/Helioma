@@ -133,6 +133,38 @@ async fn sends_to_fake_nodes_with_sync_only_where_enabled() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn locate_reaches_the_node_and_discovery_says_so() {
+    use tower::ServiceExt;
+    let a = fake(Ipv4Addr::LOCALHOST);
+    let project = Project {
+        nodes: vec![node("a", Ipv4Addr::LOCALHOST, a.local.port(), false)],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for on in [true, false] {
+        let req = axum::http::Request::post("/api/node-tools/127.0.0.1/locate")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(format!("{{\"on\":{on}}}")))
+            .unwrap();
+        let res = helioma_engine::api::router(shared.clone())
+            .oneshot(req)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 204);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(a.stats().locating, on);
+        let found = shared
+            .discovery
+            .lock()
+            .unwrap()
+            .list(&project, std::time::Instant::now());
+        assert_eq!(found[0].locating, on);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn restores_saved_state_on_start() {
     let a = fake(Ipv4Addr::LOCALHOST);
     let project = Project {
