@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
@@ -254,6 +255,23 @@ fn open_folder(path: &Path) {
     let _ = Command::new("xdg-open").arg(path).spawn();
 }
 
+/// Open a web link (such as a node's own page) in the PC's default browser. Only http and https:
+/// anything else could start a program.
+fn open_link(url: &url::Url) {
+    if !matches!(url.scheme(), "http" | "https") {
+        return;
+    }
+    #[cfg(windows)]
+    let r = Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url.as_str()])
+        .spawn();
+    #[cfg(not(windows))]
+    let r = Command::new("xdg-open").arg(url.as_str()).spawn();
+    if let Err(e) = r {
+        eprintln!("could not open {url}: {e}");
+    }
+}
+
 fn main() {
     let opts = parse_args();
     let target_url: url::Url = opts.url.parse().expect("--url must be a full address");
@@ -298,6 +316,11 @@ fn main() {
                     .inner_size(1500.0, 950.0)
                     .min_inner_size(1000.0, 650.0)
                     .visible(!hidden)
+                    // Without this the window ignores links that open a new page.
+                    .on_new_window(|url, _| {
+                        open_link(&url);
+                        NewWindowResponse::Deny
+                    })
                     .build()?;
 
             // Tray.

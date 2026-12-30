@@ -158,6 +158,8 @@ pub struct PollReply {
     pub mac: [u8; 6],
     /// 1-based index when a node sends one reply per group of ports (LightNode: one per universe).
     pub bind_index: u8,
+    /// The node's status LEDs are flashing (Status1 bits 7-6 = 01, set by `AC_LED_LOCATE`).
+    pub locating: bool,
     /// Port-addresses of the output ports listed in this reply.
     pub output_universes: Vec<u16>,
 }
@@ -189,6 +191,7 @@ pub fn parse_poll_reply(packet: &[u8]) -> Option<PollReply> {
         node_report: read_str(&p[108..172]),
         mac,
         bind_index: p.get(211).copied().unwrap_or(1).max(1),
+        locating: p[23] >> 6 == 0b01,
         output_universes,
     })
 }
@@ -201,6 +204,7 @@ pub fn poll_reply(
     long_name: &str,
     universe: u16,
     bind_index: u8,
+    locating: bool,
 ) -> Vec<u8> {
     let mut buf = Vec::with_capacity(POLL_REPLY_LEN);
     buf.extend_from_slice(ID);
@@ -211,6 +215,7 @@ pub fn poll_reply(
     buf[16..18].copy_from_slice(&1u16.to_be_bytes()); // firmware version
     buf[18] = ((universe >> 8) & 0x7f) as u8;
     buf[19] = ((universe >> 4) & 0x0f) as u8;
+    buf[23] = if locating { 0b01 << 6 } else { 0b11 << 6 }; // Status1: indicator state
     let short = short_name.as_bytes();
     buf[26..26 + short.len().min(17)].copy_from_slice(&short[..short.len().min(17)]);
     let long = long_name.as_bytes();
@@ -275,13 +280,14 @@ mod tests {
     #[test]
     fn poll_reply_round_trip() {
         let ip = Ipv4Addr::new(2, 0, 0, 101);
-        let p = poll_reply(ip, "SkyLED 1", "SkyLight LightNode ETH", 0x0213, 4);
+        let p = poll_reply(ip, "SkyLED 1", "SkyLight LightNode ETH", 0x0213, 4, true);
         assert_eq!(p.len(), POLL_REPLY_LEN);
         let r = parse_poll_reply(&p).unwrap();
         assert_eq!(r.ip, ip);
         assert_eq!(r.short_name, "SkyLED 1");
         assert_eq!(r.long_name, "SkyLight LightNode ETH");
         assert_eq!(r.bind_index, 4);
+        assert!(r.locating);
         assert_eq!(r.output_universes, vec![0x0213]);
     }
 
@@ -299,7 +305,7 @@ mod tests {
 
     #[test]
     fn short_poll_reply_is_rejected() {
-        let p = poll_reply(Ipv4Addr::LOCALHOST, "a", "b", 0, 1);
+        let p = poll_reply(Ipv4Addr::LOCALHOST, "a", "b", 0, 1, false);
         assert!(parse_poll_reply(&p[..200]).is_none());
         assert!(parse_poll_reply(&p[..207]).is_some());
     }
