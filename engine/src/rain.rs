@@ -167,7 +167,7 @@ impl Rain {
         // Runners and streaks in lengths of the area per second, splashes in turns per second.
         // The intensity is not in here: it changes how many drops there are, not their pace.
         let s = self.speed.max(0.0);
-        [0.07 * s, 1.1 * s, 2.2 * s]
+        [0.07 * s, 1.1 * s, 1.7 * s]
     }
 
     /// How hard it rains right now, 0..1, with the showers.
@@ -216,12 +216,18 @@ impl Rain {
         let mut v = runners.light(a, across, p.strip) * (1.0 - 0.4 * hard);
         v = v.max(streaks(23, 1.0, hard * 0.8).light(a, across, p.strip) * 0.9);
         v = v.max(streaks(37, 1.35, smooth(0.5, 1.0, level) * 0.7).light(a, across, p.strip) * 0.7);
-        v = v.max(self.splashes(a, across, p.strip, phase[2], r, level));
-        let v = v.min(1.0);
-        std::array::from_fn(|i| self.background[i] + (self.color[i] - self.background[i]) * v)
+        let (flash, ring) = self.splashes(a, across, p.strip, phase[2], r, level);
+        let v = v.max(flash).max(ring).min(1.0);
+        // The hit itself is whiter than the drops, so it stands out among the streaks.
+        let white = flash * 0.6;
+        std::array::from_fn(|i| {
+            let c = self.color[i] + (self.color[i].max(1.0) - self.color[i]) * white;
+            self.background[i] + (c - self.background[i]) * v
+        })
     }
 
-    /// Drops that hit the glass: a bright dot that spreads and is gone.
+    /// Drops that hit the glass: a short bright flash, and a ring that spreads from it (on a strip:
+    /// two dots running apart). Returns the light of each.
     fn splashes(
         &self,
         a: f32,
@@ -230,12 +236,12 @@ impl Rain {
         phase: f64,
         r: f32,
         level: f32,
-    ) -> f32 {
-        let density = self.splash.clamp(0.0, 1.0) * (0.03 + 0.6 * level * level);
+    ) -> (f32, f32) {
+        let density = self.splash.clamp(0.0, 1.0) * (0.06 + 0.6 * level * level);
         if density <= 0.0 {
-            return 0.0;
+            return (0.0, 0.0);
         }
-        let cell = r * 5.0;
+        let cell = r * 10.0;
         let ca = (a / cell).floor();
         let (cb, b) = match across {
             Some(x) => {
@@ -251,15 +257,17 @@ impl Rain {
         let hit = mix_seed(seed, turn as i64 as u32);
         let there = present(density, hash01(hit, 2));
         if there <= 0.0 {
-            return 0.0;
+            return (0.0, 0.0);
         }
-        // Stays inside its cell at its widest (1.6 r).
-        let place = |salt| r * 1.6 + hash01(hit, salt) * (cell - r * 3.2);
+        // The ring stays inside its cell at its widest (4.2 r).
+        let place = |salt| r * 4.2 + hash01(hit, salt) * (cell - r * 8.4);
         let da = a - ca * cell - place(3);
         let db = if across.is_some() { b - place(4) } else { 0.0 };
-        let wide = r * (0.6 + age);
-        let d2 = (da * da + db * db) / (wide * wide);
-        there * (1.0 - d2).max(0.0) * (1.0 - age).powi(3)
+        let d = da.hypot(db) / r;
+        let flash = (1.0 - (d / 1.5).powi(2)).max(0.0) * (1.0 - age * 4.0).max(0.0);
+        let off = (d - 0.8 - 2.6 * age.sqrt()) / 0.8;
+        let ring = (1.0 - off * off).max(0.0) * (1.0 - age).powi(2) * 0.9;
+        (there * flash, there * ring)
     }
 }
 
@@ -359,6 +367,41 @@ mod tests {
                 ..down
             }) < 0.0
         );
+    }
+
+    #[test]
+    fn splashes_stand_out_in_hard_rain() {
+        // The brightest spot of a frame, averaged over many: near white with splashes.
+        let peak = |splash| {
+            let g = Rain {
+                splash,
+                color: [0.5; 3],
+                ..bw(1.0)
+            };
+            let frame = |t: f64| {
+                (0..3600)
+                    .map(|i| g.sample(&px((i % 60) as f32 / 60.0, (i / 60) as f32 / 60.0), t)[0])
+                    .fold(0.0, f32::max)
+            };
+            (0..40).map(|i| frame(i as f64 * 0.31)).sum::<f32>() / 40.0
+        };
+        let (with, without) = (peak(1.0), peak(0.0));
+        assert!(with > without * 1.3, "{with} {without}");
+    }
+
+    #[test]
+    fn on_strips_only_the_place_along_the_strip_counts() {
+        let g = Rain {
+            space: Space::Strip,
+            ..bw(1.0)
+        };
+        for i in 0..100 {
+            let at = |x, y| PixelCtx {
+                u: i as f32 / 99.0,
+                ..px(x, y)
+            };
+            assert_eq!(g.sample(&at(0.1, 0.9), 3.0), g.sample(&at(0.8, 0.2), 3.0));
+        }
     }
 
     #[test]
