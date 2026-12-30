@@ -339,7 +339,7 @@ mod tests {
                     sum += v;
                     at += v * u;
                 }
-                (sum > 1.0).then(|| at / sum)
+                (sum > 1.0).then_some(at / sum)
             };
             (0..200)
                 .filter_map(|i| Some(mid(i as f64 + 0.1)? - mid(i as f64)?))
