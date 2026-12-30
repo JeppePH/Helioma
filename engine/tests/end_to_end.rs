@@ -802,3 +802,87 @@ async fn editors_borrow_the_lights_and_live_decides_what_plays() {
     app::schedule_tick(&shared, noon, &mut applied);
     assert!(shared.editor.borrow().is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_update_speed_is_read_and_set_on_the_node() {
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let start_fake = |last: u8, safe_mode: bool| {
+        FakeNode::start(Config {
+            ip: Ipv4Addr::new(127, 0, 0, last),
+            port: 0,
+            sync_mode: true,
+            safe_mode,
+            ..Config::default()
+        })
+        .unwrap()
+    };
+    let a = start_fake(1, false);
+    let safe = start_fake(2, true);
+    let gone_port = start_fake(3, false).local.port(); // stopped again at once
+    let project = Project {
+        nodes: vec![
+            node("a", Ipv4Addr::new(127, 0, 0, 1), a.local.port(), true),
+            node("safe", Ipv4Addr::new(127, 0, 0, 2), safe.local.port(), true),
+            node("gone", Ipv4Addr::new(127, 0, 0, 3), gone_port, true),
+        ],
+        ..Project::empty()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shared = start(dir.path(), &project).await;
+    let call = |ip: &'static str, hz: Option<u32>| {
+        let app = helioma_engine::api::router(shared.clone());
+        async move {
+            let req = Request::builder().uri(format!("/api/node-tools/{ip}/speed"));
+            let req = match hz {
+                None => req.body(Body::empty()),
+                Some(hz) => req
+                    .method("PUT")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!("{{\"hz\":{hz}}}"))),
+            };
+            let r = app.oneshot(req.unwrap()).await.unwrap();
+            let status = r.status();
+            let body = to_bytes(r.into_body(), 10_000).await.unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            (status, v)
+        }
+    };
+
+    // Reading changes nothing.
+    let (code, v) = call("127.0.0.1", None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(
+        v,
+        serde_json::json!({ "hz": 60, "max_hz": 95, "sync_mode": true })
+    );
+    assert_eq!(a.stats().config_saves, 0);
+
+    let (code, v) = call("127.0.0.1", Some(30)).await;
+    assert_eq!((code, &v["hz"]), (StatusCode::OK, &serde_json::json!(30)));
+    assert_eq!((a.stats().update_speed, a.stats().config_saves), (30, 1));
+
+    // Out of range never reaches the node.
+    assert_eq!(
+        call("127.0.0.1", Some(251)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(a.stats().config_saves, 1);
+
+    // In Safe mode a save would replace the node's stored settings with defaults.
+    let (code, v) = call("127.0.0.2", Some(30)).await;
+    assert_eq!(code, StatusCode::BAD_GATEWAY);
+    assert!(v["error"].as_str().unwrap().contains("Safe mode"), "{v}");
+    assert_eq!(safe.stats().config_saves, 0);
+
+    let (code, v) = call("127.0.0.3", None).await;
+    assert_eq!(code, StatusCode::BAD_GATEWAY);
+    assert!(
+        v["error"].as_str().unwrap().contains("does not answer"),
+        "{v}"
+    );
+    // Not in the project.
+    assert_eq!(call("127.0.0.9", None).await.0, StatusCode::NOT_FOUND);
+}

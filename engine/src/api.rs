@@ -42,6 +42,10 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/signals/{name}", axum::routing::put(put_signal))
         .route("/api/node-tools/{ip}/locate", post(node_locate))
         .route("/api/node-tools/{ip}/rename", post(node_rename))
+        .route(
+            "/api/node-tools/{ip}/speed",
+            get(node_speed).put(put_node_speed),
+        )
         .route("/api/state", get(get_state).put(put_state))
         .route(
             "/api/editor",
@@ -1012,6 +1016,57 @@ async fn node_rename(State(s): S, Path(ip): Path<Ipv4Addr>, Json(r): Json<Rename
         ip,
         &artnet::art_address(short, r.long_name.trim(), artnet::AC_NONE),
     )
+}
+
+/// Only nodes in the project: Helioma does not make web requests to other addresses.
+fn project_node(s: &Shared, ip: Ipv4Addr) -> Result<crate::model::Node, Box<Response>> {
+    let project = s.project.borrow();
+    let node = project.nodes.iter().find(|n| n.ip == IpAddr::V4(ip));
+    node.cloned().ok_or_else(|| {
+        Box::new(err(
+            StatusCode::NOT_FOUND,
+            format!("no node at {ip} in the project"),
+        ))
+    })
+}
+
+/// The node's own LED refresh speed, read from the node.
+async fn node_speed(State(s): S, Path(ip): Path<Ipv4Addr>) -> Response {
+    let node = match project_node(&s, ip) {
+        Ok(n) => n,
+        Err(r) => return *r,
+    };
+    match crate::node_web::speed(&node).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct SetNodeSpeed {
+    hz: u16,
+}
+
+/// Change the node's own LED refresh speed. It is stored on the node, not in the project.
+async fn put_node_speed(
+    State(s): S,
+    Path(ip): Path<Ipv4Addr>,
+    Json(b): Json<SetNodeSpeed>,
+) -> Response {
+    if !crate::node_web::SPEED_RANGE.contains(&b.hz) {
+        return err(StatusCode::BAD_REQUEST, "update speed must be 1 to 250 Hz");
+    }
+    let node = match project_node(&s, ip) {
+        Ok(n) => n,
+        Err(r) => return *r,
+    };
+    match crate::node_web::set_speed(&node, b.hz).await {
+        Ok(v) => {
+            tracing::info!("node {ip}: update speed set to {} Hz", v.hz);
+            Json(v).into_response()
+        }
+        Err(e) => err(StatusCode::BAD_GATEWAY, e),
+    }
 }
 
 #[cfg(test)]

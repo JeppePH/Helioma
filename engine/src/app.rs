@@ -18,8 +18,8 @@ use tokio::net::UdpSocket;
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
-/// Copy the output to the preview every this many frames (10 fps at 40 fps).
-const PREVIEW_EVERY: u32 = 4;
+/// How often the output is copied to the preview, in updates a second.
+const PREVIEW_RATE: u32 = 10;
 /// How often eased signals are stepped and the shown scene rebuilt while they move.
 const GLIDE_STEP: Duration = Duration::from_millis(100);
 /// How long the lights take to go into and out of the day simulator.
@@ -1047,7 +1047,7 @@ pub async fn run_output(shared: Arc<Shared>) {
             }
         }
         frame_no = frame_no.wrapping_add(1);
-        if frame_no.is_multiple_of(PREVIEW_EVERY) {
+        if frame_no.is_multiple_of((project.fps / PREVIEW_RATE).max(1)) {
             shared.preview.lock().unwrap().update(&frame);
         }
         let report = frame.send(&socket);

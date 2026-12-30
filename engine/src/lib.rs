@@ -15,6 +15,7 @@ pub mod logfile;
 pub mod model;
 pub mod mqtt;
 pub mod net;
+pub mod node_web;
 pub mod output;
 pub mod render;
 pub mod schedule;

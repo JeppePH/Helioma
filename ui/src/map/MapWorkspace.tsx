@@ -32,6 +32,7 @@ import { pixelPositions } from "../geometry";
 import { MapCanvas, type NewFixture, type Tool, type ToolOptions } from "./MapCanvas";
 import { addSpace, boxFrom, fixturesIn, homeZone, moveSpace, removeSpace, spaceBounds, spaceById, spacesOf, updateSpace, zoneSpace, zonesIn } from "../spaces";
 import { cardFor, NetworkPanel } from "./NetworkPanel";
+import { NodeSpeedSection } from "./NodeSpeed";
 
 interface Props {
   draft: Project;
@@ -1659,6 +1660,7 @@ function NodeInspector({
             : ""}
         </div>
       </div>
+      {IPV4.test(node.ip) && <NodeSpeedSection key={node.ip} ip={node.ip} fps={draft.fps} />}
       <div className="section">
         <h3>Node tools</h3>
         <div className="row" style={{ flexWrap: "wrap", marginBottom: 8 }}>

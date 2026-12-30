@@ -19,6 +19,7 @@ import type {
   SourceStatus,
 } from "../types";
 import { BalanceInput, Dot, NumberInput } from "../ui";
+import { FPS_MAX, FPS_MIN, nodeMaxHz, tooSlowFor } from "../map/speedAdvice";
 import { LocationSection } from "../schedule/SiteSettings";
 
 type SetProject = (p: Project | ((p: Project) => Project), mergeKey?: string) => void;
@@ -327,10 +328,26 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
   const set = (c: Partial<typeof power>, key?: string) => setProject((p) => ({ ...p, power: { ...power, ...c } }), key);
   const total = (health?.nodes ?? []).reduce((a, n) => a + n.amps, 0);
   const watts = (health?.nodes ?? []).reduce((a, n) => a + n.watts, 0);
+  const slow = tooSlowFor(project.nodes, project.fps);
   return (
     <section>
       <h3>Power and output</h3>
       <div className="grid2" style={{ maxWidth: 520 }}>
+        <label title="How many pictures a second Helioma makes and sends to all nodes. 40 suits most homes.">Frame rate</label>
+        <div className="row">
+          <NumberInput
+            value={project.fps}
+            min={FPS_MIN}
+            max={FPS_MAX}
+            step={5}
+            width={64}
+            onChange={(v) => setProject((p) => ({ ...p, fps: Math.round(v) }), "fps")}
+          />{" "}
+          fps
+          {health && health.fps_target === project.fps && health.fps < health.fps_target * 0.95 && (
+            <span className="small warn">this PC reaches {health.fps.toFixed(0)}</span>
+          )}
+        </div>
         <label title="Current of one colour channel of one LED at full. WS2812B: about 20 mA (60 mA for full white).">LED current per colour</label>
         <div className="row">
           <NumberInput value={power.ma_per_channel} min={1} max={100} step={1} width={64} onChange={(v) => set({ ma_per_channel: v }, "ma")} /> mA
@@ -360,6 +377,15 @@ function OutputSection({ project, setProject, health }: { project: Project; setP
         <label title="Lower a colour that is too strong until white looks white. Strips can set their own in Mapping.">White balance</label>
         <BalanceInput value={power.white_balance ?? [1, 1, 1]} onChange={(v) => set({ white_balance: v }, "balance")} />
       </div>
+      <div className="small muted" style={{ marginTop: 6 }}>
+        The frame rate is Helioma's own, for all nodes. Each node also has its own update speed: Mapping, on the node.
+      </div>
+      {slow.length > 0 && (
+        <div className="small warn" style={{ marginTop: 4 }}>
+          {slow.map((n) => `${n.name} can show at most ${nodeMaxHz(n.universes_per_output)} fps`).join(", ")} with{" "}
+          {slow.length > 1 ? "their" : "its"} universes per output, so some frames are skipped there.
+        </div>
+      )}
       <div className="small muted" style={{ marginTop: 6 }}>
         Set each node's power supply (watts and volts) in Mapping, on the node. Helioma dims a node's frame when its strips would draw more. Drawing
         now: about {total.toFixed(1)} A ({watts.toFixed(0)} W) in all.

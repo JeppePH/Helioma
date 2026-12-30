@@ -541,6 +541,15 @@ export interface NodeHealth {
   power_limited: boolean;
 }
 
+/** The LED refresh speed set on a node itself (its "Update speed"), not Helioma's frame rate. */
+export interface NodeSpeed {
+  hz: number;
+  /** The most the node can do with its strip length. */
+  max_hz: number;
+  /** The node's DIP switches say Sync mode. */
+  sync_mode: boolean;
+}
+
 export interface Health {
   version: string;
   uptime_s: number;

@@ -208,6 +208,7 @@ fn run(o: Opts) -> Result<(), String> {
                 outputs: 8,
                 universes_per_output: UPO,
                 first_universe: 0,
+                ..Default::default()
             })
             .map_err(|e| format!("fake node on {}:{FAKE_PORT}: {e}", node_ip(n)))
         })

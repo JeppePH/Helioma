@@ -60,6 +60,9 @@ The left side is the wiring, in two tabs:
 - **Nodes**: the nodes in the project. Each lists its 8 outputs with how full they are; click an output to send new
   strips there. Clicking an output also lights it white on the real LEDs, so you can find where it hangs.
   **+ Node by IP** adds a node that doesn't answer.
+  A node's panel also shows its **Update speed**: how often the node itself refreshes its LEDs, which is not Helioma's
+  frame rate. **Set** changes it on the node at once, without a restart, and the node keeps it. In timed mode use
+  Helioma's frame rate (System > Power and output); in Sync mode set it lower, e.g. 30 Hz at 40 fps.
 
 Three toolbar buttons each open a panel on the right. Press the button again to close it:
 
@@ -190,6 +193,8 @@ sensor and **Problem reason** in an automation to get a notification when a node
 
 Under **System > Power and output**:
 
+- **Frame rate**: how many pictures a second Helioma makes and sends to all nodes, 10 to 60 (default 40). It is separate
+  from each node's own **Update speed** (Mapping, on the node). A node with 4 universes per output can show at most 48.
 - **LED current per colour**: about 20 mA for WS2812B. With a power supply set on a node (Mapping, on the node: watts
   at the strips' voltage, e.g. 100 W at 5 V), Helioma dims that node's frame when its strips would draw more. Health
   shows amps and watts per node.
@@ -225,7 +230,7 @@ passwords or PC settings.
 | A strip shows the wrong colours | Its colour order (Mapping, the strip, **More**). |
 | A strip starts in the wrong place or overlaps another | **Patch** (P) lists overlaps and strips past the end of an output. |
 | Lights dim on their own on one node | The node's power supply limit; health shows it as power limited. |
-| Frame rate below the target | The PC is too busy; health and the Home Assistant **Problem reason** say so. |
+| Frame rate below the target | The PC is too busy: lower **System > Power and output > Frame rate**; health and the Home Assistant **Problem reason** say so. |
 | Weather shows an error | The PC's internet connection. The error says why; MET Norway is tried when Open-Meteo fails. |
 | The window shows old screens after an update | Press Ctrl+F5 in the window. |
 
