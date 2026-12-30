@@ -8,6 +8,13 @@ const uptime = (s: number) => {
   return d > 0 ? `${d} d ${h} h` : h > 0 ? `${h} h ${m} min` : `${m} min ${s % 60} s`;
 };
 
+/** The same three levels as in Home Assistant. */
+const LEVELS = [
+  ["error", "Errors", "bad"],
+  ["warning", "Warnings", "warn"],
+  ["info", "Info", "muted"],
+] as const;
+
 /** Frame rate, timing, memory and per-node status, refreshed every second. */
 export function HealthPanel({ health }: { health: Health | null }) {
   if (!health) return <p style={hint}>Waiting for the engine's first health report…</p>;
@@ -30,6 +37,23 @@ export function HealthPanel({ health }: { health: Health | null }) {
       <p>
         <Dot ok={fpsOk} /> {fpsOk ? "Running at full rate" : "Below target frame rate"}
       </p>
+      {LEVELS.map(([level, title, cls]) => {
+        const list = health.issues.filter((i) => i.level === level);
+        return (
+          list.length > 0 && (
+            <div key={level}>
+              <h4 className={cls} style={{ margin: "12px 0 4px" }}>
+                {title}
+              </h4>
+              <ul style={{ margin: "0 0 12px", paddingLeft: 18, fontSize: 13 }}>
+                {list.map((i) => (
+                  <li key={i.text}>{i.text}</li>
+                ))}
+              </ul>
+            </div>
+          )
+        );
+      })}
       <table style={table}>
         <tbody>
           {rows.map(([k, v]) => (
@@ -59,16 +83,6 @@ export function HealthPanel({ health }: { health: Health | null }) {
           ))}
         </tbody>
       </table>
-      {health.warnings.length > 0 && (
-        <>
-          <h4 style={{ margin: "16px 0 6px" }}>Warnings</h4>
-          <ul style={{ paddingLeft: 18, fontSize: 13, color: "#fc6" }}>
-            {health.warnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        </>
-      )}
     </section>
   );
 }

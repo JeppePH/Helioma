@@ -298,7 +298,9 @@ export function App() {
   const h = health.data;
   const offline = health.error !== null && h === null;
   const nodesOnline = h?.nodes.filter((n) => n.online).length ?? 0;
-  const problems = (h?.warnings.length ?? 0) + (h && h.fps < h.fps_target * 0.95 ? 1 : 0);
+  const issues = h?.issues ?? [];
+  const healthDot =
+    issues.some((i) => i.level === "error") || nodesOnline < (h?.nodes.length ?? 0) ? false : issues.some((i) => i.level === "warning") ? "warn" : true;
 
   return (
     <div className="app">
@@ -360,7 +362,7 @@ export function App() {
         <button className={`chip health-chip ${showHealth ? "on" : ""}`} onClick={() => setShowHealth(!showHealth)} title="Health">
           {h ? (
             <>
-              <Dot ok={problems === 0 && nodesOnline === h.nodes.length} />
+              <Dot ok={healthDot} />
               {h.fps.toFixed(0)} fps · {nodesOnline}/{h.nodes.length} nodes
             </>
           ) : (

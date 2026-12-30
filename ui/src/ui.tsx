@@ -4,8 +4,8 @@ import { hhmm } from "./library";
 import type { ColorOrder, Corner, Rgb } from "./types";
 import { COLOR_ORDERS } from "./templates";
 
-export function Dot({ ok, title }: { ok: boolean | null; title?: string }) {
-  const color = ok === null ? "#6b7079" : ok ? "var(--ok)" : "var(--bad)";
+export function Dot({ ok, title }: { ok: boolean | null | "warn"; title?: string }) {
+  const color = ok === null ? "#6b7079" : ok === "warn" ? "var(--warn)" : ok ? "var(--ok)" : "var(--bad)";
   return <span className="dot" style={{ background: color }} title={title} />;
 }
 

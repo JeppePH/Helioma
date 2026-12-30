@@ -10,6 +10,7 @@
 //!   brightness)
 //! - sensor "Running": what runs now and why
 //! - binary sensor "Problem": a node is offline, the frame rate is low or a node is power limited
+//! - on/off sensors "Error", "Warning" and "Info", each with a "reason" text sensor
 //! - sensors "Nodes online", "Frame rate" and "Current": engine health
 //! - one light per zone: on/off, brightness, white (colour temperature) or effect = a scene,
 //!   transition. On, it lies over what its space shows; off, the space's scene is back
@@ -64,7 +65,7 @@ const DYNAMIC_CONFIG_PREFIXES: [&str; 3] = [
 /// Largest fade time offered in Home Assistant, in seconds.
 const FADE_MAX_HA: f32 = 300.0;
 
-const ENTITIES: [(&str, &str); 10] = [
+const ENTITIES: [(&str, &str); 14] = [
     ("light", "light"),
     ("select", "scene"),
     ("select", "mode"),
@@ -75,6 +76,10 @@ const ENTITIES: [(&str, &str); 10] = [
     ("sensor", "current"),
     ("number", "fade"),
     ("sensor", "problem_reason"),
+    ("binary_sensor", "warning"),
+    ("sensor", "warning_reason"),
+    ("binary_sensor", "info"),
+    ("sensor", "info_reason"),
 ];
 
 pub const HEALTH_STATE: &str = "helioma/health/state";
@@ -236,14 +241,66 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             extra,
         )
     };
-    let problem = health(
-        "problem",
-        json!({
-            "name": "Problem",
-            "device_class": "problem",
-            "value_template": "{{ value_json.problem }}",
-            "json_attributes_topic": HEALTH_STATE,
-        }),
+    // On while there is an issue of this level; `key` is its field in the health message.
+    let level = |object: &str, name: &str, key: &str, reason_key: &str, extra: Value| {
+        health(
+            object,
+            merge(
+                json!({
+                    "name": name,
+                    "value_template": format!("{{{{ value_json.{key} }}}}"),
+                    "json_attributes_topic": HEALTH_STATE,
+                    "json_attributes_template":
+                        format!("{{{{ {{'reason': value_json.{reason_key}}} | tojson }}}}"),
+                }),
+                extra,
+            ),
+        )
+    };
+    let level_reason = |object: &str, name: &str, key: &str, icon: &str| {
+        health(
+            object,
+            json!({
+                "name": name,
+                "value_template": format!("{{{{ value_json.{key} }}}}"),
+                "icon": icon,
+            }),
+        )
+    };
+    let is_problem = json!({ "device_class": "problem" });
+    // Errors keep the ids of the older Problem sensor, so automations made for it still work.
+    let error = level("problem", "Error", "problem", "reason", is_problem.clone());
+    let error_reason = level_reason(
+        "problem_reason",
+        "Error reason",
+        "reason",
+        "mdi:alert-circle-outline",
+    );
+    let warning = level(
+        "warning",
+        "Warning",
+        "warning",
+        "warning_reason",
+        is_problem,
+    );
+    let warning_reason = level_reason(
+        "warning_reason",
+        "Warning reason",
+        "warning_reason",
+        "mdi:alert-outline",
+    );
+    let info = level(
+        "info",
+        "Info",
+        "info",
+        "info_reason",
+        json!({ "icon": "mdi:information-outline" }),
+    );
+    let info_reason = level_reason(
+        "info_reason",
+        "Info reason",
+        "info_reason",
+        "mdi:information-outline",
     );
     let nodes_online = health(
         "nodes_online",
@@ -274,14 +331,6 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "state_class": "measurement",
         }),
     );
-    let reason = health(
-        "problem_reason",
-        json!({
-            "name": "Problem reason",
-            "value_template": "{{ value_json.reason }}",
-            "icon": "mdi:alert-circle-outline",
-        }),
-    );
     let fade = merge(
         common("fade"),
         json!({
@@ -303,12 +352,16 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
         scene,
         mode,
         running,
-        problem,
+        error,
         nodes_online,
         fps,
         current,
         fade,
-        reason,
+        error_reason,
+        warning,
+        warning_reason,
+        info,
+        info_reason,
     ]
     .into_iter()
     .zip(ENTITIES)
@@ -542,12 +595,10 @@ fn running_text(
     s.chars().take(250).collect()
 }
 
-/// Retained health message: problem ON/OFF and why, nodes online, frame rate, current and which
-/// nodes are offline. Rounded so it changes only when something real changes.
-pub fn health(
-    h: &crate::health::Health,
-    inputs: &crate::weather::InputsStatus,
-) -> (String, String) {
+/// Retained health message: errors, warnings and info ON/OFF and why, nodes online, frame rate,
+/// current and which nodes are offline. Rounded so it changes only when something real changes.
+pub fn health(h: &crate::health::Health) -> (String, String) {
+    use crate::issues::Level;
     let offline: Vec<&str> = h
         .nodes
         .iter()
@@ -557,10 +608,19 @@ pub fn health(
     let limited = h.nodes.iter().any(|n| n.power_limited);
     let fps = h.window.fps.round();
     let amps: f32 = h.nodes.iter().map(|n| n.amps).sum();
-    let problems = problems(h, inputs);
+    let of = |level: Level| -> Vec<&str> {
+        let same = h.issues.iter().filter(|i| i.level == level);
+        same.map(|i| i.text.as_str()).collect()
+    };
+    let (errors, warnings, info) = (of(Level::Error), of(Level::Warning), of(Level::Info));
+    let on = |list: &[&str]| if list.is_empty() { "OFF" } else { "ON" };
     let v = json!({
-        "problem": if problems.is_empty() { "OFF" } else { "ON" },
-        "reason": reason_text(&problems),
+        "problem": on(&errors),
+        "reason": reason_text(&errors),
+        "warning": on(&warnings),
+        "warning_reason": reason_text(&warnings),
+        "info": on(&info),
+        "info_reason": reason_text(&info),
         "nodes_online": h.nodes.len() - offline.len(),
         "nodes": h.nodes.len(),
         "offline": offline.join(", "),
@@ -571,51 +631,8 @@ pub fn health(
     (HEALTH_STATE.into(), v.to_string())
 }
 
-/// What is wrong, most serious first, in words for a Home Assistant notification.
-pub fn problems(h: &crate::health::Health, inputs: &crate::weather::InputsStatus) -> Vec<String> {
-    let mut out = vec![];
-    if let Some(e) = &h.project_error {
-        out.push(format!("Project file not loaded: {e}"));
-    }
-    for n in &h.nodes {
-        if n.online != Some(true) {
-            let why = match n.seconds_since_reply {
-                // Rounded to 10 s so the message doesn't change every few seconds.
-                Some(s) => format!("no answer for {}", age((s / 10.0).round() as u64 * 10)),
-                None => "never answered".into(),
-            };
-            out.push(format!("Node {} ({}) offline: {why}", n.name, n.ip));
-        }
-    }
-    let fps = h.window.fps.round();
-    if fps < h.fps_target as f64 * 0.9 {
-        out.push(format!(
-            "Frame rate {fps} of {} fps (PC too busy)",
-            h.fps_target
-        ));
-    }
-    for n in h.nodes.iter().filter(|n| n.power_limited) {
-        out.push(format!("Node {} dimmed to its power limit", n.name));
-    }
-    let w = &inputs.weather;
-    if w.enabled && !w.ok {
-        if let Some(e) = &w.error {
-            out.push(format!("Weather: {e}"));
-        }
-    }
-    out
-}
-
-fn age(s: u64) -> String {
-    match s {
-        0..=89 => format!("{s} s"),
-        90..=5399 => format!("{} min", (s + 30) / 60),
-        _ => format!("{} h", (s + 1800) / 3600),
-    }
-}
-
 /// "OK", or the problems joined, within Home Assistant's 255 characters for a state.
-fn reason_text(problems: &[String]) -> String {
+fn reason_text(problems: &[&str]) -> String {
     if problems.is_empty() {
         return "OK".into();
     }
@@ -797,9 +814,21 @@ mod tests {
     #[test]
     fn discovery_lists_scenes_and_modes() {
         let d = discovery(&project());
-        assert_eq!(d.len(), 10);
+        assert_eq!(d.len(), 14);
         assert_eq!(d[8].0, "homeassistant/number/helioma/fade/config");
         assert_eq!(d[9].0, "homeassistant/sensor/helioma/problem_reason/config");
+        assert_eq!(
+            d[10].0,
+            "homeassistant/binary_sensor/helioma/warning/config"
+        );
+        assert_eq!(d[13].0, "homeassistant/sensor/helioma/info_reason/config");
+        let error: Value = serde_json::from_str(&d[4].1).unwrap();
+        assert_eq!(error["unique_id"], "helioma_problem");
+        assert_eq!(error["value_template"], "{{ value_json.problem }}");
+        assert_eq!(
+            error["json_attributes_template"],
+            "{{ {'reason': value_json.reason} | tojson }}"
+        );
         let fade: Value = serde_json::from_str(&d[8].1).unwrap();
         assert_eq!(fade["command_topic"], FADE_SET);
         assert_eq!(fade["origin"]["name"], "Helioma");
@@ -839,18 +868,18 @@ mod tests {
     fn each_zone_is_a_light() {
         let p = with_zones();
         let d = discovery(&p);
-        assert_eq!(d.len(), 12);
+        assert_eq!(d.len(), 16);
         assert_eq!(
-            d[10].0,
+            d[14].0,
             "homeassistant/light/helioma/zone_living_room/config"
         );
-        let z: Value = serde_json::from_str(&d[10].1).unwrap();
+        let z: Value = serde_json::from_str(&d[14].1).unwrap();
         assert_eq!(z["name"], "Living room");
         assert_eq!(z["command_topic"], "helioma/zone/living_room/set");
         assert_eq!(z["state_topic"], "helioma/zone/living_room/state");
         assert_eq!(z["unique_id"], "helioma_zone_living_room");
         assert_eq!(z["device"]["identifiers"], json!(["helioma"]));
-        assert_eq!(removal(&p).len(), 13);
+        assert_eq!(removal(&p).len(), 17);
 
         let mut l = LightState::default();
         l.zones.insert(
@@ -974,7 +1003,7 @@ mod tests {
         );
         let mode = find("homeassistant/select/helioma/space_garage_mode/config");
         assert_eq!(mode["options"], json!(["Manual", "Everyday"]));
-        assert_eq!(removal(&p).len(), 14);
+        assert_eq!(removal(&p).len(), 18);
 
         // Commands.
         assert!(is_command("helioma/space/garage/mode/set"));
@@ -1135,39 +1164,20 @@ mod tests {
         assert_eq!(state(&l, &p, &ScheduleStatus::default())[3].1, "Off");
     }
 
-    fn node(name: &str, online: Option<bool>, since: Option<f32>) -> crate::health::NodeHealth {
-        crate::health::NodeHealth {
-            id: name.to_lowercase(),
-            name: name.into(),
-            ip: "192.168.1.201".parse().unwrap(),
-            sync: false,
-            universes: 4,
-            packets: 0,
-            errors: 0,
-            last_error: None,
-            online,
-            seconds_since_reply: since,
-            amps: 1.0,
-            watts: 5.0,
-            power_limited: false,
-        }
-    }
-
-    fn health_with(nodes: Vec<crate::health::NodeHealth>, fps: f64) -> crate::health::Health {
-        crate::health::Health {
+    #[test]
+    fn each_level_has_its_own_state_and_reason() {
+        use crate::issues::{Issue, Level};
+        let mut h = crate::health::Health {
             version: "test",
             uptime_s: 100,
             fps_target: 40,
-            window: crate::health::WindowSummary {
-                fps,
-                ..Default::default()
-            },
+            window: Default::default(),
             late_frames_total: 0,
             send_errors_total: 0,
             memory_mb: None,
             pixels: 0,
             universes: 0,
-            nodes,
+            nodes: vec![],
             project_error: None,
             project_path: String::new(),
             network: crate::health::NetworkHealth {
@@ -1176,45 +1186,42 @@ mod tests {
                 poll_broadcast: std::net::Ipv4Addr::BROADCAST,
                 warning: None,
             },
-            warnings: vec![],
+            issues: vec![],
+        };
+        let get =
+            |h: &crate::health::Health| -> Value { serde_json::from_str(&health(h).1).unwrap() };
+        let v = get(&h);
+        for k in ["problem", "warning", "info"] {
+            assert_eq!(v[k], "OFF");
         }
-    }
-
-    #[test]
-    fn health_says_why_there_is_a_problem() {
-        let mut inputs = crate::weather::InputsStatus::default();
-        let ok = health_with(vec![node("Kitchen", Some(true), Some(1.0))], 40.0);
-        let (_, v) = health(&ok, &inputs);
-        let v: Value = serde_json::from_str(&v).unwrap();
-        assert_eq!(v["problem"], "OFF");
         assert_eq!(v["reason"], "OK");
-
-        let mut bad = health_with(
-            vec![
-                node("Kitchen", Some(false), Some(124.0)),
-                node("Hall", None, None),
-            ],
-            30.0,
-        );
-        bad.nodes[0].power_limited = true;
-        inputs.weather.enabled = true;
-        inputs.weather.error = Some("no source reachable".into());
-        let (_, v) = health(&bad, &inputs);
-        let v: Value = serde_json::from_str(&v).unwrap();
-        assert_eq!(v["problem"], "ON");
+        // Only the power limit: no error, so automations on it stay quiet.
+        h.issues = vec![Issue {
+            level: Level::Info,
+            text: "Node C1 dimmed to its power limit".into(),
+        }];
+        let v = get(&h);
         assert_eq!(
-            v["reason"],
-            "Node Kitchen (192.168.1.201) offline: no answer for 2 min; \
-             Node Hall (192.168.1.201) offline: never answered; \
-             Frame rate 30 of 40 fps (PC too busy); \
-             Node Kitchen dimmed to its power limit; \
-             Weather: no source reachable"
+            (&v["problem"], &v["warning"]),
+            (&json!("OFF"), &json!("OFF"))
         );
+        assert_eq!(v["info"], "ON");
+        assert_eq!(v["info_reason"], "Node C1 dimmed to its power limit");
+        for text in ["Node A offline", "Node B offline"] {
+            h.issues.push(Issue {
+                level: Level::Error,
+                text: text.into(),
+            });
+        }
+        let v = get(&h);
+        assert_eq!(v["problem"], "ON");
+        assert_eq!(v["reason"], "Node A offline; Node B offline");
+        assert_eq!(v["warning_reason"], "OK");
     }
 
     #[test]
     fn reason_fits_in_a_home_assistant_state() {
-        let long = vec!["x".repeat(300)];
-        assert_eq!(reason_text(&long).chars().count(), 250);
+        let long = "x".repeat(300);
+        assert_eq!(reason_text(&[&long]).chars().count(), 250);
     }
 }

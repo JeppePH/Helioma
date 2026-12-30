@@ -570,7 +570,8 @@ export interface Health {
   project_error: string | null;
   project_path: string;
   network: { interface: string | null; local: string; poll_broadcast: string; warning: string | null };
-  warnings: string[];
+  /** What is wrong now, most serious first. */
+  issues: { level: "error" | "warning" | "info"; text: string }[];
 }
 
 export interface NetInterface {
