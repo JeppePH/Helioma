@@ -71,6 +71,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/session/forget", post(forget_session))
         .route("/api/session/new", post(new_session))
         .route("/api/backups/{name}", get(get_backup))
+        .merge(crate::media_api::router())
         .with_state(shared)
 }
 

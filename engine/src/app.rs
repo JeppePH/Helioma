@@ -182,6 +182,7 @@ impl Shared {
             light.brightness
         );
 
+        crate::clips::load(&opts.data_dir);
         let net = bind_net(settings.interface, opts.artnet_port)?;
         let project = Arc::new(project);
         Ok(Arc::new(Self {
@@ -1455,7 +1456,18 @@ fn publish_health(
         issues: vec![],
     };
     let inputs = shared.inputs.lock().unwrap().clone();
-    health.issues = issues.update(&health, &inputs, &frame.warnings, now);
+    // Clips that are missing or can't be read, in what the lights show now.
+    let mut warnings = frame.warnings.clone();
+    let house = shared.shown.lock().unwrap().clone();
+    let own = shared.shown_spaces.lock().unwrap().clone();
+    for scene in std::iter::once(&house).chain(own.iter().map(|(_, s)| s)) {
+        for p in crate::media::problems(scene) {
+            if !warnings.contains(&p) {
+                warnings.push(p);
+            }
+        }
+    }
+    health.issues = issues.update(&health, &inputs, &warnings, now);
     *shared.health.lock().unwrap() = Some(health);
 }
 
@@ -1527,8 +1539,10 @@ fn look_scene(
     for l in &mut out.layers {
         l.generator
             .follow_colors(|name| crate::signals::fresh(signals, name, now));
-        if let crate::generators::Generator::Noise(n) = &mut l.generator {
-            n.north = north;
+        match &mut l.generator {
+            crate::generators::Generator::Noise(n) => n.north = north,
+            crate::generators::Generator::Media(m) => m.attach(),
+            _ => {}
         }
     }
     out

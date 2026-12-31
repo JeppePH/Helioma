@@ -631,3 +631,21 @@ input.value-edit.big-value, .big-value input.value-edit { font-size: 26px; }
 .space-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
 .space-list button { width: 100%; gap: 8px; }
 .space-list .name { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Image or video: the clip of a layer, the clip list, adding one */
+.clip-now { display: flex; align-items: center; gap: 10px; }
+.clip-now .clip-thumb { width: 84px; flex: none; }
+.clip-thumb { aspect-ratio: 16 / 9; border-radius: 8px; border: 1px solid var(--line); padding: 0; min-height: 0; }
+.clip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-drop { display: grid; gap: 3px; justify-items: center; padding: 16px 12px; height: auto; border: 1.5px dashed var(--line-2); border-radius: 10px; background: transparent; white-space: normal; text-align: center; }
+.clip-drop.over { border-color: var(--accent-2); background: var(--accent-2-soft); }
+.clip-drop.over * { pointer-events: none; }
+.clip-bar { height: 4px; border-radius: 2px; background: var(--panel-3); overflow: hidden; }
+.clip-bar > div { height: 100%; background: var(--accent-2); transition: width 0.2s; }
+.clip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.clip-card { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.clip-card input { width: 100%; background: transparent; border-color: transparent; padding: 0 2px; min-height: 24px; }
+.clip-card input:hover, .clip-card input:focus { border-color: var(--line-2); }
+.clip-card .clip-thumb { width: 100%; cursor: pointer; }
+.clip-card .clip-thumb:hover { border-color: var(--line-2); }
+.clip-card.on .clip-thumb { outline: 2px solid var(--accent-2); outline-offset: 1px; }

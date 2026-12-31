@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod app;
+pub mod clips;
 pub mod discovery;
 pub mod draft;
 pub mod editor;
@@ -13,6 +14,8 @@ pub mod health;
 pub mod http;
 pub mod issues;
 pub mod logfile;
+pub mod media;
+pub mod media_api;
 pub mod model;
 pub mod mqtt;
 pub mod net;

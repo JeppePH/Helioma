@@ -4,6 +4,7 @@ import type {
   ChaseParams,
   Generator,
   GradientParams,
+  MediaParams,
   NoiseParams,
   RainParams,
   Rgb,
@@ -100,6 +101,31 @@ export const RAIN: RainParams = {
   reverse: false,
 };
 
+export const MEDIA: MediaParams = {
+  clip: "",
+  name: "",
+  fit: "fill",
+  zoom: 1,
+  x: 0,
+  y: 0,
+  angle: 0,
+  mirror: false,
+  tile: false,
+  speed: 1,
+  loop: "repeat",
+  blend: 0,
+  start: 0,
+  end: 1,
+  smooth: true,
+  drift: 0,
+  drift_angle: 0,
+  softness: 0.1,
+  brightness: 1,
+  contrast: 1,
+  saturation: 1.2,
+  black: 0.03,
+};
+
 export const GENERATORS: {
   kind: Generator["kind"];
   label: string;
@@ -153,6 +179,12 @@ export const GENERATORS: {
     label: "Rain",
     help: "From drops trickling down a window to hard rain",
     make: () => ({ kind: "rain", ...RAIN }),
+  },
+  {
+    kind: "media",
+    label: "Image or video",
+    help: "Your own picture or clip across the ceiling",
+    make: () => ({ kind: "media", ...MEDIA }),
   },
 ];
 
@@ -499,6 +531,22 @@ export const PRESETS: {
     group: "Rain",
     label: "Showers",
     make: () => ({ kind: "rain", ...RAIN, intensity: 1, showers: 1 }),
+  },
+  {
+    group: "Image or video",
+    label: "Your clip",
+    make: () => ({ kind: "media", ...MEDIA }),
+  },
+  {
+    // Turns nearly any clip into calm light: soft shapes, half speed, no visible loop.
+    group: "Image or video",
+    label: "Soft and slow",
+    make: () => ({ kind: "media", ...MEDIA, softness: 0.45, speed: 0.5, blend: 3, contrast: 1.2, saturation: 1.4 }),
+  },
+  {
+    group: "Image or video",
+    label: "Sliding picture",
+    make: () => ({ kind: "media", ...MEDIA, softness: 0.2, zoom: 1.5, drift: 0.5 }),
   },
 ];
 
