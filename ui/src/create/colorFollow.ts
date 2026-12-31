@@ -34,7 +34,7 @@ export function stopsNow(stops: Stop[], signals: SignalsView | null): Stop[] {
 
 /** The colour stops of a generator with a palette. */
 export function paletteOf(g: Generator): Stop[] {
-  return g.kind === "gradient" ? g.stops : g.kind === "noise" ? g.palette : [];
+  return g.kind === "gradient" ? g.stops : g.kind === "noise" || g.kind === "flames" ? g.palette : [];
 }
 
 /** The values to start with for a signal; a sensor's from zero to about twice its value now. */

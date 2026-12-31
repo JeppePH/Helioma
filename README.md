@@ -330,7 +330,7 @@ fixtures**. LEDs outside a layer's box don't see that layer. Effects that run al
 noise set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max, subtract) and an
-opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are nine generators, each with many settings; **+ Layer** offers each with ready presets.
+opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are ten generators, each with many settings; **+ Layer** offers each with ready presets.
 
 - **Solid** colour, and **White** by colour temperature (Kelvin).
 - **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
@@ -338,8 +338,8 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   (clamp / repeat / mirror), speed, and across the area or along each strip. Rainbow is a gradient preset.
 - **Noise** (was Clouds): colour palette, style (smooth / turbulent / ridged), size, detail (octaves), roughness,
   detail step, stretch, contrast, balance, variation (seed), evolve speed, drift direction and speed, and a fade
-  towards one side. Fire, aurora, water, lava and candle flicker are noise presets.
-- Any colour in a gradient or noise palette can **follow a signal** (time, sun, weather, a sensor): a list of colours
+  towards one side. Fire (a simple one; see **Fire** below), aurora, water, lava and candle flicker are noise presets.
+- Any colour in a gradient, noise or fire palette can **follow a signal** (time, sun, weather, a sensor): a list of colours
   at values of the signal, with fades between them. Without a value the colour's own setting shows.
 - **Chase**: colour, background, speed, width, count, softness, direction.
 - **Sparkle**: colour, background, density, speed, decay.
@@ -356,6 +356,10 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   builds up in step with a Rain layer's showers. A lightning layer never flashes more than three times in a second, the limit
   in WCAG 2.3.1 for people with photosensitive epilepsy; lower **Sky flash** to keep the flashing off most of the room.
   The premade scene **Thunderstorm** has rain and lightning together.
+- **Fire**: flames that rise from one side of the area (or from one end of each strip), speed up on the way, tear
+  loose at the tips, cool and burn out. **Height**, flame width, **Wildness** (calm to whipping), sparks, embers,
+  speed, colours, the way it rises, how much of the side burns (a campfire in the middle) and **Wind**, which leans
+  the flames. The settings and the colours can follow signals. In project files it is called `flames`.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
   the side of the house facing the sun is brighter and warmer. Settings: sun side,
   night side (brightness of the side facing away from the sun; at night every side),
