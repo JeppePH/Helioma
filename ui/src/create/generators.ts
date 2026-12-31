@@ -1,10 +1,12 @@
 // The basic generators, their defaults, colour palettes and ready-made presets.
 // Defaults mirror engine/src/generators.rs.
 import type {
+  Blend,
   ChaseParams,
   FlamesParams,
   Generator,
   GradientParams,
+  LightningParams,
   MediaParams,
   NoiseParams,
   ParticleEffect,
@@ -103,6 +105,28 @@ export const RAIN: RainParams = {
   space: "stage",
   reverse: false,
 };
+
+export const LIGHTNING: LightningParams = {
+  color: [0.9, 0.95, 1],
+  sky: [0.3, 0.36, 1],
+  rate: 6,
+  showers: 0,
+  cycle: 5,
+  bolts: 0.7,
+  glow: 0.4,
+  flicker: 0.7,
+  afterglow: 1.2,
+  leader: 0.35,
+  size: 0.045,
+  branches: 0.6,
+  jagged: 0.5,
+  angle: 90,
+  spread: 1,
+  space: "strip",
+};
+
+/** How a new layer goes over the ones below: lightning is dark between strikes, so it adds light. */
+export const blendFor = (g: Generator): Blend => (g.kind === "lightning" ? "add" : "normal");
 
 /** The palette is PALETTES' "Flames". */
 export const FLAMES: Omit<FlamesParams, "palette"> = {
@@ -257,6 +281,12 @@ export const GENERATORS: {
     label: "Rain",
     help: "From drops trickling down a window to hard rain",
     make: () => ({ kind: "rain", ...RAIN }),
+  },
+  {
+    kind: "lightning",
+    label: "Lightning",
+    help: "Strikes that flicker and glow out; put it over other layers",
+    make: () => ({ kind: "lightning", ...LIGHTNING }),
   },
   {
     kind: "particles",
@@ -648,6 +678,31 @@ export const PRESETS: {
     group: "Rain",
     label: "Showers",
     make: () => ({ kind: "rain", ...RAIN, intensity: 1, showers: 1 }),
+  },
+  {
+    group: "Lightning",
+    label: "Thunderstorm",
+    make: () => ({ kind: "lightning", ...LIGHTNING }),
+  },
+  {
+    group: "Lightning",
+    label: "Storm comes and goes",
+    make: () => ({ kind: "lightning", ...LIGHTNING, rate: 10, showers: 1 }),
+  },
+  {
+    group: "Lightning",
+    label: "Crawling lightning",
+    make: () => ({ kind: "lightning", ...LIGHTNING, rate: 5, bolts: 1, glow: 0.2, flicker: 0.4, leader: 1, afterglow: 2.5, branches: 0.9, jagged: 0.7 }),
+  },
+  {
+    group: "Lightning",
+    label: "Lightning in the clouds",
+    make: () => ({ kind: "lightning", ...LIGHTNING, bolts: 0, glow: 0.3, afterglow: 1.6 }),
+  },
+  {
+    group: "Lightning",
+    label: "Drawn bolt",
+    make: () => ({ kind: "lightning", ...LIGHTNING, bolts: 1, glow: 0.3, space: "stage" }),
   },
   { group: "Fire", label: "Fireplace", make: () => flames() },
   {

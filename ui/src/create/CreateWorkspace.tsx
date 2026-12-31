@@ -11,7 +11,7 @@ import { signalLabel, signalNames, windFromForPlan, wrapOf } from "../signals";
 import { LayerLinksProvider, orphanFollows, ParamRow } from "./SignalLink";
 import { paletteOf } from "./colorFollow";
 import { GeneratorEditor, swatch } from "./GeneratorEditor";
-import { GENERATORS, labelOf, PRESETS } from "./generators";
+import { blendFor, GENERATORS, labelOf, PRESETS } from "./generators";
 import { LOOKS } from "./looks";
 import { SimStage } from "../sim/SimulateBar";
 import { shownSignals } from "../sim/simulate";
@@ -292,7 +292,7 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
       name: label,
       enabled: true,
       generator,
-      blend: "normal",
+      blend: blendFor(generator),
       opacity: 1,
     };
     setScene((s) => ({ layers: [...s.layers, layer] }));

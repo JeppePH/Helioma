@@ -350,6 +350,14 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   ease off and build up again on its own, every so many minutes. Also drop size, trail, splashes, speed, colours of
   the drops and the glass, and the way it falls: across the area, or along each strip. The premade scene **Rain** goes from
   drops to hard rain and back every 5 minutes.
+- **Lightning**: strikes at random moments, dark in between, so it goes over other layers (a new one is set to add).
+  A bolt creeps across the room, strikes, flickers and glows out, and lights the sky around it; some strikes stay in
+  the clouds. It runs from strip to strip, lighting the strips along its path whole, or across the area as a thin
+  drawn bolt for strips that hang close together. Settings: strikes per minute (can follow a signal), share of bolts, sky
+  flash, flicker, afterglow, build-up, colours, width, branches, jagged, direction, and a storm that eases off and
+  builds up in step with a Rain layer's showers. A lightning layer never flashes more than three times in a second, the limit
+  in WCAG 2.3.1 for people with photosensitive epilepsy; lower **Sky flash** to keep the flashing off most of the room.
+  The premade scene **Thunderstorm** has rain and lightning together.
 - **Fire**: flames that rise from one side of the area (or from one end of each strip), speed up on the way, tear
   loose at the tips, cool and burn out. **Height**, flame width, **Wildness** (calm to whipping), sparks, embers,
   speed, colours, the way it rises, how much of the side burns (a campfire in the middle) and **Wind**, which leans

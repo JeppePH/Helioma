@@ -14,6 +14,7 @@ pub mod ha;
 pub mod health;
 pub mod http;
 pub mod issues;
+pub mod lightning;
 pub mod logfile;
 pub mod media;
 pub mod media_api;

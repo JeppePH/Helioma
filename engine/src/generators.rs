@@ -1,11 +1,13 @@
 //! The basic generators, each with a full set of parameters: solid colour, white (Kelvin),
 //! gradient, noise, chase and sparkle, plus the sky, rain (`crate::rain`),
-//! fire (`crate::flames`), particles (`crate::particles`) and image or video (`crate::media`). Every generator returns linear RGB for one pixel.
+//! lightning (`crate::lightning`), fire (`crate::flames`), particles (`crate::particles`) and image
+//! or video (`crate::media`). Every generator returns linear RGB for one pixel.
 //!
 //! Older projects used rainbow, fire, breathe and a two-colour noise; they load as gradient,
 //! noise and solid with the same look (see `Legacy`).
 
 use crate::flames::Flames;
+use crate::lightning::Lightning;
 use crate::media::Media;
 use crate::particles::Particles;
 use crate::rain::Rain;
@@ -553,6 +555,8 @@ pub enum Generator {
     Sky(Sky),
     /// Rain on a window, from trickling drops to hard rain.
     Rain(Rain),
+    /// Branching strikes that flicker and glow out.
+    Lightning(Lightning),
     /// Fire: flames rising from one edge, with sparks and embers. (`fire` in a project file is
     /// the retired generator that loads as noise.)
     Flames(Flames),
@@ -584,6 +588,7 @@ enum Legacy {
     Sparkle(Sparkle),
     Sky(Sky),
     Rain(Rain),
+    Lightning(Lightning),
     Flames(Flames),
     Media(Media),
     Particles(Particles),
@@ -653,6 +658,7 @@ impl From<Legacy> for Generator {
             Legacy::Sparkle(s) => Generator::Sparkle(s),
             Legacy::Sky(s) => Generator::Sky(s),
             Legacy::Rain(r) => Generator::Rain(r),
+            Legacy::Lightning(l) => Generator::Lightning(l),
             Legacy::Flames(f) => Generator::Flames(f),
             Legacy::Media(m) => Generator::Media(m),
             Legacy::Particles(p) => Generator::Particles(p),
@@ -792,6 +798,7 @@ impl Generator {
             Generator::Sparkle(s) => s.sample(p, t),
             Generator::Sky(s) => s.sample(p),
             Generator::Rain(r) => r.sample(p, t),
+            Generator::Lightning(l) => l.sample(p, t),
             Generator::Flames(f) => f.sample(p, t),
             Generator::Media(m) => m.sample(p, t),
             Generator::Particles(g) => g.sample(p, t),

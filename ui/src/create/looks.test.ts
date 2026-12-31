@@ -3,8 +3,8 @@ import { KNOWN_SIGNALS } from "../signals";
 import { LOOKS } from "./looks";
 
 describe("premade scenes", () => {
-  it("offers at most seven, simple and layered", () => {
-    expect(LOOKS.length).toBeLessThanOrEqual(7);
+  it("offers at most eight, simple and layered", () => {
+    expect(LOOKS.length).toBeLessThanOrEqual(8);
     expect(LOOKS.some((l) => l.kind === "simple")).toBe(true);
     expect(LOOKS.some((l) => l.kind === "layered")).toBe(true);
     expect(new Set(LOOKS.map((l) => l.name)).size).toBe(LOOKS.length);

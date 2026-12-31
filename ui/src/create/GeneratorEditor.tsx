@@ -31,6 +31,7 @@ export function swatch(g: Generator): string {
     case "chase":
     case "sparkle":
     case "rain":
+    case "lightning":
       return rgbCss(g.color);
     case "kelvin":
       return g.kelvin < 3500
@@ -790,6 +791,76 @@ export function GeneratorEditor({
                   ]}
                   onChange={(v) => set({ reverse: v === "r" }, "rev")}
                 />
+              </Row>
+            )}
+          </Group>
+        </div>
+      );
+    case "lightning":
+      return (
+        <div className="grid2">
+          <Group title="Storm">
+            <Row param="rate" label="Strikes" hint="Per minute on average; they come at random moments">
+              <Slider defaultValue={dv("rate")} value={g.rate} min={0} max={24} step={0.5} onChange={(v) => set({ rate: v }, "r")} format={(v) => `${v}/min`} />
+            </Row>
+            <Row param="bolts" label="Bolts" hint="Share of the strikes that show a bolt. The others stay in the clouds and only light the sky">
+              <Slider defaultValue={dv("bolts")} value={g.bolts} min={0} max={1} onChange={(v) => set({ bolts: v }, "bo")} format={pct} />
+            </Row>
+            <Row param="showers" label="Eases off" hint="The storm eases off and builds up again. 0%: steady. With the same time as Showers in a Rain layer, the two stay in step">
+              <Slider defaultValue={dv("showers")} value={g.showers} min={0} max={1} onChange={(v) => set({ showers: v }, "sh")} format={pct} />
+            </Row>
+            <Row label="Storm every" hint="Minutes from one storm to the next. Has no effect while Eases off is 0%">
+              <Slider defaultValue={dv("cycle")} value={g.cycle} min={0.5} max={60} step={0.5} onChange={(v) => set({ cycle: v }, "cy")} format={(v) => `${v} min`} />
+            </Row>
+          </Group>
+          <Group title="Flash">
+            <Row param="glow" label="Sky flash" hint="How strongly a strike lights the rest of the room. 0%: only the bolt">
+              <Slider defaultValue={dv("glow")} value={g.glow} min={0} max={1} onChange={(v) => set({ glow: v }, "gl")} format={pct} />
+            </Row>
+            <Row param="flicker" label="Flicker" hint="How strongly a strike flickers after the first flash. Never more than three flashes in a second, the limit for people sensitive to flashing light">
+              <Slider defaultValue={dv("flicker")} value={g.flicker} min={0} max={1} onChange={(v) => set({ flicker: v }, "fl")} format={pct} />
+            </Row>
+            <Row param="afterglow" label="Afterglow" hint="How long a strike takes to glow out">
+              <Slider defaultValue={dv("afterglow")} value={g.afterglow} min={0} max={4} step={0.1} onChange={(v) => set({ afterglow: v }, "ag")} format={(v) => `${v.toFixed(1)} s`} />
+            </Row>
+            <Row label="Build-up" hint="How long the bolt creeps across the room before it strikes">
+              <Slider defaultValue={dv("leader")} value={g.leader} min={0} max={1} step={0.05} onChange={(v) => set({ leader: v }, "le")} format={(v) => `${v.toFixed(2)} s`} />
+            </Row>
+          </Group>
+          <Group title="Colours">
+            <Row label="Bolt">
+              <ColorInput value={g.color} onChange={(c) => set({ color: c }, "c")} />
+            </Row>
+            <Row label="Sky" hint="The light around the bolt, and the afterglow">
+              <ColorInput value={g.sky} onChange={(c) => set({ sky: c }, "sk")} />
+            </Row>
+          </Group>
+          <Group title="Bolt">
+            <Row label="Runs" hint="Strip to strip: the strips along the bolt light up whole. Across the area: a thin drawn bolt, best where strips hang close together">
+              <Choice<Space>
+                value={g.space}
+                options={[
+                  ["strip", "strip to strip"],
+                  ["stage", "across the area"],
+                ]}
+                onChange={(s) => set({ space: s }, "space")}
+              />
+            </Row>
+            <Row param="size" label="Width" hint={g.space === "strip" ? "How far from the bolt's path strips are struck" : "Width of the bolt, as a share of the area's longest side"}>
+              <Slider defaultValue={dv("size")} value={g.size} min={0.01} max={0.15} step={0.005} onChange={(v) => set({ size: v }, "sz")} format={(v) => `${(v * 100).toFixed(1)}%`} />
+            </Row>
+            <Row param="branches" label="Branches" hint={g.space === "strip" ? "How many of the strips along the path are struck" : "How many side branches, and how long"}>
+              <Slider defaultValue={dv("branches")} value={g.branches} min={0} max={1} onChange={(v) => set({ branches: v }, "br")} format={pct} />
+            </Row>
+            <Row label="Jagged" hint={g.space === "strip" ? "How crooked the path is, and how uneven the light along each strip" : "How crooked the bolt is"}>
+              <Slider defaultValue={dv("jagged")} value={g.jagged} min={0} max={1} onChange={(v) => set({ jagged: v }, "j")} format={pct} />
+            </Row>
+            <Row label="Stray" hint="How far strikes stray from the direction. 100%: any way across the room">
+              <Slider defaultValue={dv("spread")} value={g.spread} min={0} max={1} onChange={(v) => set({ spread: v }, "sp")} format={pct} />
+            </Row>
+            {g.spread < 1 && (
+              <Row param="angle" label="Strikes toward" hint="↓ is down on the map">
+                <DirectionInput value={g.angle} onChange={(v) => set({ angle: v }, "a")} />
               </Row>
             )}
           </Group>
