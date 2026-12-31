@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod draft;
 pub mod editor;
 pub mod fade;
+pub mod flames;
 pub mod generators;
 pub mod geo;
 pub mod ha;

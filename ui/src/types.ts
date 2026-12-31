@@ -371,7 +371,32 @@ export type Generator =
   | ({ kind: "sparkle" } & SparkleParams)
   | ({ kind: "sky" } & SkyParams)
   | ({ kind: "rain" } & RainParams)
+  | ({ kind: "flames" } & FlamesParams)
   | ({ kind: "media" } & MediaParams);
+
+/** Fire (kind `flames`; `fire` is the retired noise fire); see engine/src/flames.rs. */
+export interface FlamesParams {
+  /** From burnt out (0) to the hottest core (1). */
+  palette: Stop[];
+  /** How far the flames reach, as a fraction of the way across; 0: embers only. */
+  height: number;
+  /** Width of one flame, as a fraction of the longest side of the area. */
+  size: number;
+  speed: number;
+  /** 0: calm ..1: wild. */
+  turbulence: number;
+  sparks: number;
+  embers: number;
+  /** Leans the flames, -1..1. */
+  wind: number;
+  /** How much of the edge burns, 0.1..1. */
+  width: number;
+  /** The way the flames rise across the area (270 = up). */
+  angle: number;
+  space: Space;
+  /** Along each strip: from the last pixel to the first. */
+  reverse: boolean;
+}
 
 /** A picture or video of your own; see engine/src/media.rs. */
 export interface MediaParams {

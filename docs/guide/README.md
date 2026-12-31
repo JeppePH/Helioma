@@ -100,7 +100,7 @@ off** keeps everything else dark meanwhile (untick it to let the scene play on).
 ## Scenes
 
 A scene is a stack of layers. Each layer is a generator (solid colour, colour temperature, gradient, noise,
-chase, sparkle, sky, rain, image or video) with a blend mode and opacity, and can cover only some zones. The scene open in **Scenes**
+chase, sparkle, sky, rain, fire, image or video) with a blend mode and opacity, and can cover only some zones. The scene open in **Scenes**
 is always on the lights, so you see the real result as you edit. **+ Scene** starts empty, from what the lights
 show now, or from a ready look.
 

@@ -340,8 +340,8 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   (clamp / repeat / mirror), speed, and across the area or along each strip. Rainbow is a gradient preset.
 - **Noise** (was Clouds): colour palette, style (smooth / turbulent / ridged), size, detail (octaves), roughness,
   detail step, stretch, contrast, balance, variation (seed), evolve speed, drift direction and speed, and a fade
-  towards one side. Fire, aurora, water, lava and candle flicker are noise presets.
-- Any colour in a gradient or noise palette can **follow a signal** (time, sun, weather, a sensor): a list of colours
+  towards one side. Fire (a simple one; see **Fire** below), aurora, water, lava and candle flicker are noise presets.
+- Any colour in a gradient, noise or fire palette can **follow a signal** (time, sun, weather, a sensor): a list of colours
   at values of the signal, with fades between them. Without a value the colour's own setting shows.
 - **Chase**: colour, background, speed, width, count, softness, direction.
 - **Sparkle**: colour, background, density, speed, decay.
@@ -350,6 +350,10 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   ease off and build up again on its own, every so many minutes. Also drop size, trail, splashes, speed, colours of
   the drops and the glass, and the way it falls: across the area, or along each strip. The premade scene **Rain** goes from
   drops to hard rain and back every 5 minutes.
+- **Fire**: flames that rise from one side of the area (or from one end of each strip), speed up on the way, tear
+  loose at the tips, cool and burn out. **Height**, flame width, **Wildness** (calm to whipping), sparks, embers,
+  speed, colours, the way it rises, how much of the side burns (a campfire in the middle) and **Wind**, which leans
+  the flames. The settings and the colours can follow signals. In project files it is called `flames`.
 - **Image or video**: your own picture or clip. Drop a file on the layer (MP4, MOV, WebM, MKV, GIF, JPEG, PNG, SVG);
   Helioma converts it once and keeps it with the other clips on this PC, up to 640 pixels wide, 30 frames a second and
   20 minutes for a video. **Look**: softness (strips show soft shapes better than fine detail), brightness, contrast,

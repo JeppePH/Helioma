@@ -1,10 +1,11 @@
 //! The basic generators, each with a full set of parameters: solid colour, white (Kelvin),
-//! gradient, noise, chase and sparkle, plus the sky, rain (`crate::rain`), and image or
-//! video (`crate::media`). Every generator returns linear RGB for one pixel.
+//! gradient, noise, chase and sparkle, plus the sky, rain (`crate::rain`),
+//! fire (`crate::flames`) and image or video (`crate::media`). Every generator returns linear RGB for one pixel.
 //!
 //! Older projects used rainbow, fire, breathe and a two-colour noise; they load as gradient,
 //! noise and solid with the same look (see `Legacy`).
 
+use crate::flames::Flames;
 use crate::media::Media;
 use crate::rain::Rain;
 use crate::render::{kelvin_to_rgb, PixelCtx, Rgb};
@@ -78,6 +79,7 @@ impl Generator {
         match self {
             Generator::Gradient(g) => &mut g.stops,
             Generator::Noise(n) => &mut n.palette,
+            Generator::Flames(f) => &mut f.palette,
             _ => &mut [],
         }
     }
@@ -549,6 +551,9 @@ pub enum Generator {
     Sky(Sky),
     /// Rain on a window, from trickling drops to hard rain.
     Rain(Rain),
+    /// Fire: flames rising from one edge, with sparks and embers. (`fire` in a project file is
+    /// the retired generator that loads as noise.)
+    Flames(Flames),
     /// A picture or video of your own.
     Media(Media),
 }
@@ -575,6 +580,7 @@ enum Legacy {
     Sparkle(Sparkle),
     Sky(Sky),
     Rain(Rain),
+    Flames(Flames),
     Media(Media),
     Rainbow {
         #[serde(default)]
@@ -642,6 +648,7 @@ impl From<Legacy> for Generator {
             Legacy::Sparkle(s) => Generator::Sparkle(s),
             Legacy::Sky(s) => Generator::Sky(s),
             Legacy::Rain(r) => Generator::Rain(r),
+            Legacy::Flames(f) => Generator::Flames(f),
             Legacy::Media(m) => Generator::Media(m),
             Legacy::Rainbow {
                 speed,
@@ -726,6 +733,7 @@ impl Generator {
             Generator::Gradient(g) => g.space == Space::Stage,
             Generator::Noise(n) => n.space == Space::Stage,
             Generator::Rain(r) => r.space == Space::Stage,
+            Generator::Flames(f) => f.space == Space::Stage,
             _ => true,
         }
     }
@@ -739,6 +747,7 @@ impl Generator {
             Generator::Chase(c) => Some((c.motion, c.rates())),
             Generator::Sparkle(s) => Some((s.motion, s.rates())),
             Generator::Rain(r) => Some((r.motion, r.rates())),
+            Generator::Flames(f) => Some((f.motion, f.rates())),
             Generator::Media(m) => Some((m.motion, m.rates())),
             _ => None,
         }
@@ -757,6 +766,7 @@ impl Generator {
             Generator::Chase(c) => Some(&mut c.motion),
             Generator::Sparkle(s) => Some(&mut s.motion),
             Generator::Rain(r) => Some(&mut r.motion),
+            Generator::Flames(f) => Some(&mut f.motion),
             Generator::Media(m) => Some(&mut m.motion),
             _ => None,
         }
@@ -773,6 +783,7 @@ impl Generator {
             Generator::Sparkle(s) => s.sample(p, t),
             Generator::Sky(s) => s.sample(p),
             Generator::Rain(r) => r.sample(p, t),
+            Generator::Flames(f) => f.sample(p, t),
             Generator::Media(m) => m.sample(p, t),
         }
     }
@@ -1075,7 +1086,7 @@ fn grad(xi: i32, yi: i32, zi: i32, x: f32, y: f32, z: f32) -> f32 {
 /// 3D gradient (Perlin) noise mapped to 0..1. Gradient noise has no blocky grid look.
 /// Takes f64 so a far-drifted pattern keeps its detail: only the lattice cell needs the range,
 /// the place inside it is small and done in f32.
-fn value_noise(x: f64, y: f64, z: f64) -> f32 {
+pub(crate) fn value_noise(x: f64, y: f64, z: f64) -> f32 {
     let (xf, yf, zf) = (x.floor(), y.floor(), z.floor());
     let (xi, yi, zi) = (xf as i64 as i32, yf as i64 as i32, zf as i64 as i32);
     let (fx, fy, fz) = ((x - xf) as f32, (y - yf) as f32, (z - zf) as f32);
