@@ -56,6 +56,8 @@ pub struct Tracker {
     tracked: HashMap<String, Tracked>,
     /// Send errors per node at the last update.
     errors: HashMap<String, u64>,
+    /// Since when each offline node has been away, as shown.
+    offline: HashMap<String, String>,
     /// When the engine was started again after a crash or hang, as shown (24-hour clock).
     restarted: Option<(Instant, String)>,
 }
@@ -123,13 +125,21 @@ impl Tracker {
             let text = format!("Project file not loaded: {e}");
             add("project".into(), Level::Error, text, 0, 0);
         }
+        self.offline.retain(|id, _| {
+            h.nodes
+                .iter()
+                .any(|n| n.id == *id && n.online != Some(true))
+        });
         for n in h.nodes.iter().filter(|n| n.online != Some(true)) {
-            let why = match n.seconds_since_reply {
-                // Rounded to 10 s so the message doesn't change every few seconds.
-                Some(s) => format!("no answer for {}", age((s / 10.0).round() as u64 * 10)),
-                None => "never answered".into(),
-            };
-            let text = format!("Node {} ({}) offline: {why}", n.name, n.ip);
+            // Worked out once, so the text stays the same while the node is away.
+            let why = self.offline.entry(n.id.clone()).or_insert_with(|| {
+                n.seconds_since_reply
+                    .map_or(": never answered".into(), |s| {
+                        let last = chrono::Local::now() - Duration::from_secs_f32(s.max(0.0));
+                        format!(" since {}", last.format("%-d %b %H:%M"))
+                    })
+            });
+            let text = format!("Node {} ({}) offline{why}", n.name, n.ip);
             // On top of the 10 s without an answer that makes it offline.
             add(format!("offline {}", n.id), Level::Error, text, 20, 0);
         }
@@ -154,9 +164,9 @@ impl Tracker {
             }
         }
 
-        let fps = h.window.fps.round();
-        if fps < h.fps_target as f64 * 0.9 {
-            let text = format!("Frame rate {fps} of {} fps (PC too busy)", h.fps_target);
+        if h.window.fps.round() < h.fps_target as f64 * 0.9 {
+            // Without the measured rate, which would change the text all the time.
+            let text = format!("Frame rate below {} fps (PC too busy)", h.fps_target);
             add("fps".into(), Level::Warning, text, 30, 30);
         }
         let w = &inputs.weather;
@@ -182,14 +192,6 @@ impl Tracker {
             add(format!("power {}", n.id), Level::Info, text, 10, 60);
         }
         out
-    }
-}
-
-fn age(s: u64) -> String {
-    match s {
-        0..=89 => format!("{s} s"),
-        90..=5399 => format!("{} min", (s + 30) / 60),
-        _ => format!("{} h", (s + 1800) / 3600),
     }
 }
 
@@ -288,17 +290,25 @@ mod tests {
         h.network.warning = Some("port 6454 is in use".into());
         h.project_error = Some("bad JSON".into());
         use Level::*;
+        let since = |secs: i64| {
+            let t = chrono::Local::now() - chrono::Duration::seconds(secs);
+            format!(
+                "Node Kitchen (192.168.1.201) offline since {}",
+                t.format("%-d %b %H:%M")
+            )
+        };
+        let before = since(124);
+        let got = r.secs(310, &h);
+        // The minute may turn while the test runs.
+        assert!([before, since(124)].contains(&got[1].1), "{}", got[1].1);
         assert_eq!(
-            r.secs(310, &h),
+            got,
             [
                 (Error, "Project file not loaded: bad JSON"),
-                (
-                    Error,
-                    "Node Kitchen (192.168.1.201) offline: no answer for 2 min"
-                ),
+                (Error, got[1].1.as_str()),
                 (Error, "Node Hall (192.168.1.201) offline: never answered"),
                 (Error, "Network: port 6454 is in use"),
-                (Warning, "Frame rate 30 of 40 fps (PC too busy)"),
+                (Warning, "Frame rate below 40 fps (PC too busy)"),
                 (Warning, "Weather: no source reachable"),
                 (Warning, "Shelf: output 9 is not 1 to 8"),
                 (Info, "Node Kitchen dimmed to its power limit"),
@@ -329,7 +339,11 @@ mod tests {
         let ok = healthy(vec![node("Hall")]);
         let mut gone = ok.clone();
         gone.nodes[0].online = Some(false);
-        assert_eq!(r.secs(21, &gone).len(), 1);
+        let first = r.secs(21, &gone);
+        assert_eq!(first.len(), 1);
+        // The text does not change while it is away.
+        gone.nodes[0].seconds_since_reply = Some(500.0);
+        assert_eq!(r.secs(100, &gone), first);
         assert!(r.secs(1, &ok).is_empty());
     }
 
