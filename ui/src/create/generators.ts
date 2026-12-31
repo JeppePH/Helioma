@@ -1,6 +1,7 @@
 // The basic generators, their defaults, colour palettes and ready-made presets.
 // Defaults mirror engine/src/generators.rs.
 import type {
+  AuroraParams,
   ChaseParams,
   Generator,
   GradientParams,
@@ -100,6 +101,32 @@ export const RAIN: RainParams = {
   reverse: false,
 };
 
+export const AURORA: AuroraParams = {
+  palette: [
+    { pos: 0, color: [1, 0.06, 0.42] },
+    { pos: 0.09, color: [0.16, 1, 0.1] },
+    { pos: 0.32, color: [0, 0.95, 0.38] },
+    { pos: 0.52, color: [0.05, 0.45, 0.9] },
+    { pos: 0.72, color: [0.5, 0.08, 1] },
+    { pos: 1, color: [1, 0.02, 0.35] },
+  ],
+  background: [0, 0.002, 0.012],
+  activity: 0.6,
+  storms: 0,
+  cycle: 8,
+  curtains: 3,
+  height: 0.55,
+  folds: 0.6,
+  rays: 0.7,
+  glow: 0.3,
+  size: 1,
+  speed: 1,
+  angle: 270,
+  view: "side",
+  center: [0.5, 0.5],
+  seed: 0,
+};
+
 export const GENERATORS: {
   kind: Generator["kind"];
   label: string;
@@ -127,7 +154,7 @@ export const GENERATORS: {
   {
     kind: "noise",
     label: "Noise",
-    help: "Organic patterns: clouds, fire, water, aurora",
+    help: "Organic patterns: clouds, fire, water",
     make: () => ({ kind: "noise", ...structuredClone(NOISE) }),
   },
   {
@@ -153,6 +180,12 @@ export const GENERATORS: {
     label: "Rain",
     help: "From drops trickling down a window to hard rain",
     make: () => ({ kind: "rain", ...RAIN }),
+  },
+  {
+    kind: "aurora",
+    label: "Aurora",
+    help: "Northern lights: curtains that fold and wave, with rays",
+    make: () => ({ kind: "aurora", ...structuredClone(AURORA) }),
   },
 ];
 
@@ -371,7 +404,7 @@ export const PRESETS: {
   },
   {
     group: "Noise",
-    label: "Aurora",
+    label: "Aurora mist",
     make: () => ({
       kind: "noise",
       ...structuredClone(NOISE),
@@ -499,6 +532,43 @@ export const PRESETS: {
     group: "Rain",
     label: "Showers",
     make: () => ({ kind: "rain", ...RAIN, intensity: 1, showers: 1 }),
+  },
+  {
+    group: "Aurora",
+    label: "Northern lights",
+    make: () => ({ kind: "aurora", ...structuredClone(AURORA), activity: 0.9, storms: 0.7 }),
+  },
+  {
+    group: "Aurora",
+    label: "Quiet arc",
+    make: () => ({ kind: "aurora", ...structuredClone(AURORA), activity: 0.1, curtains: 2, height: 0.7, speed: 0.7 }),
+  },
+  {
+    group: "Aurora",
+    label: "Aurora storm",
+    make: () => ({ kind: "aurora", ...structuredClone(AURORA), activity: 1, folds: 0.8, rays: 0.9 }),
+  },
+  {
+    group: "Aurora",
+    label: "Aurora overhead",
+    make: () => ({ kind: "aurora", ...structuredClone(AURORA), activity: 0.8, view: "overhead" }),
+  },
+  {
+    group: "Aurora",
+    label: "Red aurora",
+    make: () => ({
+      kind: "aurora",
+      ...structuredClone(AURORA),
+      palette: st(
+        [0, [0.1, 0.9, 0.12]],
+        [0.12, [0.7, 0.4, 0.05]],
+        [0.3, [1, 0.04, 0.03]],
+        [0.7, [0.9, 0, 0.12]],
+        [1, [0.45, 0, 0.5]],
+      ),
+      height: 0.8,
+      activity: 0.45,
+    }),
   },
 ];
 

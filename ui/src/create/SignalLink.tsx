@@ -113,6 +113,20 @@ export function followableParams(g: Generator): Param[] {
         { key: "splash", label: "Splashes", min: 0, max: 1, ...PCT },
         ...(g.space === "stage" ? [{ key: "angle", label: "Falls toward", min: 0, max: 360, unit: "°" }] : []),
       ];
+    case "aurora":
+      return [
+        OPACITY,
+        { key: "activity", label: "Activity", min: 0, max: 1, ...PCT },
+        { key: "storms", label: "Outbreaks", min: 0, max: 1, ...PCT },
+        { key: "curtains", label: "Curtains", min: 1, max: 6 },
+        { key: "height", label: "Height", min: 0.1, max: 1.5, ...PCT },
+        { key: "folds", label: "Folds", min: 0, max: 1, ...PCT },
+        { key: "rays", label: "Rays", min: 0, max: 1, ...PCT },
+        { key: "glow", label: "Sky glow", min: 0, max: 1, ...PCT },
+        { key: "size", label: "Size", min: 0.3, max: 3, unit: "×" },
+        { key: "speed", label: "Speed", min: 0, max: 3, unit: "×" },
+        ...(g.view === "side" ? [{ key: "angle", label: "Rays point", min: 0, max: 360, unit: "°" }] : []),
+      ];
   }
 }
 
