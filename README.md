@@ -330,7 +330,7 @@ fixtures**. LEDs outside a layer's box don't see that layer. Effects that run al
 noise set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max, subtract) and an
-opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are eight generators, each with many settings; **+ Layer** offers each with ready presets.
+opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are nine generators, each with many settings; **+ Layer** offers each with ready presets.
 
 - **Solid** colour, and **White** by colour temperature (Kelvin).
 - **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
@@ -348,6 +348,14 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   ease off and build up again on its own, every so many minutes. Also drop size, trail, splashes, speed, colours of
   the drops and the glass, and the way it falls: across the area, or along each strip. The premade scene **Rain** goes from
   drops to hard rain and back every 5 minutes.
+- **Lightning**: strikes at random moments, dark in between, so it goes over other layers (a new one is set to add).
+  A bolt creeps across the room, strikes, flickers and glows out, and lights the sky around it; some strikes stay in
+  the clouds. It runs from strip to strip, lighting the strips along its path whole, or across the area as a thin
+  drawn bolt for strips that hang close together. Settings: strikes per minute (can follow a signal), share of bolts, sky
+  flash, flicker, afterglow, build-up, colours, width, branches, jagged, direction, and a storm that eases off and
+  builds up in step with a Rain layer's showers. A lightning layer never flashes more than three times in a second, the limit
+  in WCAG 2.3.1 for people with photosensitive epilepsy; lower **Sky flash** to keep the flashing off most of the room.
+  The premade scene **Thunderstorm** has rain and lightning together.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
   the side of the house facing the sun is brighter and warmer. Settings: sun side,
   night side (brightness of the side facing away from the sun; at night every side),

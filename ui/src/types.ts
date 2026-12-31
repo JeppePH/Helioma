@@ -370,7 +370,33 @@ export type Generator =
   | ({ kind: "chase" } & ChaseParams)
   | ({ kind: "sparkle" } & SparkleParams)
   | ({ kind: "sky" } & SkyParams)
-  | ({ kind: "rain" } & RainParams);
+  | ({ kind: "rain" } & RainParams)
+  | ({ kind: "lightning" } & LightningParams);
+
+/** Branching strikes; see engine/src/lightning.rs. */
+export interface LightningParams {
+  color: Rgb;
+  sky: Rgb;
+  /** Strikes per minute, 0..24. */
+  rate: number;
+  showers: number;
+  cycle: number;
+  /** Share of the strikes that show a bolt. */
+  bolts: number;
+  /** How strongly the sky lights up. */
+  glow: number;
+  flicker: number;
+  /** Seconds. */
+  afterglow: number;
+  /** Seconds the channel grows before it strikes. */
+  leader: number;
+  size: number;
+  branches: number;
+  jagged: number;
+  angle: number;
+  spread: number;
+  space: Space;
+}
 
 /** Rain on a window; see engine/src/rain.rs. */
 export interface RainParams {

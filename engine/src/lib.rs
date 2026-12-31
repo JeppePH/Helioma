@@ -12,6 +12,7 @@ pub mod ha;
 pub mod health;
 pub mod http;
 pub mod issues;
+pub mod lightning;
 pub mod logfile;
 pub mod model;
 pub mod mqtt;

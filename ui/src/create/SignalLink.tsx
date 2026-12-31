@@ -113,6 +113,19 @@ export function followableParams(g: Generator): Param[] {
         { key: "splash", label: "Splashes", min: 0, max: 1, ...PCT },
         ...(g.space === "stage" ? [{ key: "angle", label: "Falls toward", min: 0, max: 360, unit: "°" }] : []),
       ];
+    case "lightning":
+      return [
+        OPACITY,
+        { key: "rate", label: "Strikes per minute", min: 0, max: 24 },
+        { key: "showers", label: "Storm eases off", min: 0, max: 1, ...PCT },
+        { key: "bolts", label: "Bolts", min: 0, max: 1, ...PCT },
+        { key: "glow", label: "Sky flash", min: 0, max: 1, ...PCT },
+        { key: "flicker", label: "Flicker", min: 0, max: 1, ...PCT },
+        { key: "afterglow", label: "Afterglow", min: 0, max: 4, unit: "s" },
+        { key: "size", label: "Bolt width", min: 0.01, max: 0.15, ...PCT },
+        { key: "branches", label: "Branches", min: 0, max: 1, ...PCT },
+        { key: "angle", label: "Strikes toward", min: 0, max: 360, unit: "°" },
+      ];
   }
 }
 
