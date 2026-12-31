@@ -100,9 +100,14 @@ off** keeps everything else dark meanwhile (untick it to let the scene play on).
 ## Scenes
 
 A scene is a stack of layers. Each layer is a generator (solid colour, colour temperature, gradient, noise,
-chase, sparkle, sky, rain, fire, aurora) with a blend mode and opacity, and can cover only some zones. The scene open in **Scenes**
+chase, sparkle, sky, rain, lightning, fire, aurora, particles such as fireworks and snow, image or video) with a blend mode and opacity, and can cover only some zones. The scene open in **Scenes**
 is always on the lights, so you see the real result as you edit. **+ Scene** starts empty, from what the lights
 show now, or from a ready look.
+
+**Image or video** plays your own picture or clip across the strips: add the layer, then drop a file on it. Strips see
+only thin lines of the picture, so clips with large, slow shapes and strong colours work best (ink in water, clouds,
+light leaks, slow abstract loops); faces and text get lost. **Soft and slow** turns nearly any clip into calm light.
+Turn on **Mirror** if something must read the right way round from the floor.
 
 To cut something out of the layers below, set a layer's blend to **subtract**: where the layer is bright, the light
 below goes away, and where it is dark, the light below stays. Its colour doesn't matter. A chase set to subtract, for

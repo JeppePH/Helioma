@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState, type PointerEve
 import { CurveEditor } from "../CurveEditor";
 import { Icon } from "../icons";
 import { compass, defaultInRange, formatSignal, KNOWN_SIGNALS, lightsValue, fresh, mapBinding, signalGroup, signalLabel, signalUnit, startCurve, wrapOf } from "../signals";
+import { particleLabels } from "./generators";
 import type { Follow, Generator, Layer, LinkShape, SignalsView } from "../types";
 import { NumberInput, SignalValueInput } from "../ui";
 
@@ -113,6 +114,19 @@ export function followableParams(g: Generator): Param[] {
         { key: "splash", label: "Splashes", min: 0, max: 1, ...PCT },
         ...(g.space === "stage" ? [{ key: "angle", label: "Falls toward", min: 0, max: 360, unit: "°" }] : []),
       ];
+    case "lightning":
+      return [
+        OPACITY,
+        { key: "rate", label: "Strikes per minute", min: 0, max: 24 },
+        { key: "showers", label: "Storm eases off", min: 0, max: 1, ...PCT },
+        { key: "bolts", label: "Bolts", min: 0, max: 1, ...PCT },
+        { key: "glow", label: "Sky flash", min: 0, max: 1, ...PCT },
+        { key: "flicker", label: "Flicker", min: 0, max: 1, ...PCT },
+        { key: "afterglow", label: "Afterglow", min: 0, max: 4, unit: "s" },
+        { key: "size", label: "Bolt width", min: 0.01, max: 0.15, ...PCT },
+        { key: "branches", label: "Branches", min: 0, max: 1, ...PCT },
+        { key: "angle", label: "Strikes toward", min: 0, max: 360, unit: "°" },
+      ];
     case "flames":
       return [
         OPACITY,
@@ -130,6 +144,39 @@ export function followableParams(g: Generator): Param[] {
             ]
           : []),
       ];
+    case "media":
+      return [
+        OPACITY,
+        { key: "softness", label: "Softness", min: 0, max: 1, ...PCT },
+        { key: "brightness", label: "Brightness", min: 0, max: 3, ...PCT },
+        { key: "contrast", label: "Contrast", min: 0.5, max: 3, unit: "×" },
+        { key: "saturation", label: "Colour", min: 0, max: 2, ...PCT },
+        { key: "black", label: "Black level", min: 0, max: 0.5, ...PCT },
+        { key: "zoom", label: "Size", min: 0.1, max: 5, ...PCT },
+        { key: "x", label: "Left / right", min: -1, max: 1, ...PCT },
+        { key: "y", label: "Up / down", min: -1, max: 1, ...PCT },
+        { key: "angle", label: "Turn", min: 0, max: 360, unit: "°" },
+        { key: "speed", label: "Speed", min: -2, max: 4, unit: "×" },
+        { key: "drift", label: "Slide", min: 0, max: 10, unit: "/min" },
+        { key: "drift_angle", label: "Slide toward", min: 0, max: 360, unit: "°" },
+      ];
+    case "particles": {
+      const fw = g.effect === "fireworks";
+      const snow = g.effect === "snow";
+      return [
+        OPACITY,
+        { key: "amount", label: "Amount", min: 0, max: 1, ...PCT },
+        { key: "speed", label: "Speed", min: 0, max: 3, unit: "×" },
+        { key: "size", label: "Size", min: 0.005, max: 0.15, ...PCT },
+        ...(snow ? [] : [{ key: "spread", label: particleLabels[g.effect].spread, min: 0, max: 2, ...PCT }]),
+        ...(snow ? [] : [{ key: "trail", label: "Trail", min: 0, max: 1, ...PCT }]),
+        ...(snow ? [] : [{ key: "flash", label: "Glow", min: 0, max: 1, ...PCT }]),
+        { key: "twinkle", label: particleLabels[g.effect].twinkle, min: 0, max: 1, ...PCT },
+        ...(fw ? [{ key: "gravity", label: "Gravity", min: 0, max: 2, ...PCT }] : []),
+        ...(g.space === "stage" && g.effect !== "shooting_stars" ? [{ key: "wind", label: "Wind", min: -1, max: 1, ...PCT }] : []),
+        ...(g.space === "stage" ? [{ key: "angle", label: particleLabels[g.effect].angle, min: 0, max: 360, unit: "°" }] : []),
+      ];
+    }
     case "aurora":
       return [
         OPACITY,

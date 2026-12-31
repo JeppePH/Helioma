@@ -2,11 +2,16 @@
 // Defaults mirror engine/src/generators.rs.
 import type {
   AuroraParams,
+  Blend,
   ChaseParams,
   FlamesParams,
   Generator,
   GradientParams,
+  LightningParams,
+  MediaParams,
   NoiseParams,
+  ParticleEffect,
+  ParticlesParams,
   RainParams,
   Rgb,
   SkyParams,
@@ -102,6 +107,28 @@ export const RAIN: RainParams = {
   reverse: false,
 };
 
+export const LIGHTNING: LightningParams = {
+  color: [0.9, 0.95, 1],
+  sky: [0.3, 0.36, 1],
+  rate: 6,
+  showers: 0,
+  cycle: 5,
+  bolts: 0.7,
+  glow: 0.4,
+  flicker: 0.7,
+  afterglow: 1.2,
+  leader: 0.35,
+  size: 0.045,
+  branches: 0.6,
+  jagged: 0.5,
+  angle: 90,
+  spread: 1,
+  space: "strip",
+};
+
+/** How a new layer goes over the ones below: lightning is dark between strikes, so it adds light. */
+export const blendFor = (g: Generator): Blend => (g.kind === "lightning" ? "add" : "normal");
+
 /** The palette is PALETTES' "Flames". */
 export const FLAMES: Omit<FlamesParams, "palette"> = {
   height: 0.6,
@@ -141,6 +168,91 @@ export const AURORA: AuroraParams = {
   view: "side",
   center: [0.5, 0.5],
   seed: 0,
+};
+
+export const MEDIA: MediaParams = {
+  clip: "",
+  name: "",
+  fit: "fill",
+  zoom: 1,
+  x: 0,
+  y: 0,
+  angle: 0,
+  mirror: false,
+  tile: false,
+  speed: 1,
+  loop: "repeat",
+  blend: 0,
+  start: 0,
+  end: 1,
+  smooth: true,
+  drift: 0,
+  drift_angle: 0,
+  softness: 0.1,
+  brightness: 1,
+  contrast: 1,
+  saturation: 1.2,
+  black: 0.03,
+};
+
+/** Evenly spaced colour stops. */
+const evenly = (...colors: Rgb[]): Stop[] => colors.map((color, i) => ({ pos: colors.length > 1 ? i / (colors.length - 1) : 0, color }));
+
+export const PARTICLES: ParticlesParams = {
+  effect: "fireworks",
+  palette: evenly([1, 0.03, 0.02], [1, 0.42, 0.06], [0.05, 1, 0.12], [0.05, 0.22, 1], [0.75, 0.05, 1], [1, 0.8, 0.6]),
+  background: [0, 0, 0],
+  amount: 0.4,
+  speed: 1,
+  size: 0.035,
+  spread: 1,
+  trail: 0.5,
+  gravity: 1,
+  twinkle: 0.3,
+  flash: 0.5,
+  wind: 0,
+  burst: "mixed",
+  rockets: true,
+  angle: 90,
+  space: "stage",
+  reverse: false,
+  seed: 0,
+};
+
+/** Where each effect starts: what differs from the fireworks above. */
+export const PARTICLE_EFFECTS: Record<ParticleEffect, ParticlesParams> = {
+  fireworks: PARTICLES,
+  shooting_stars: {
+    ...PARTICLES,
+    effect: "shooting_stars",
+    palette: evenly([0.6, 0.8, 1], [1, 0.95, 0.85], [1, 0.7, 0.35]),
+    background: [0.002, 0.005, 0.02],
+    amount: 0.3,
+    angle: 30,
+  },
+  snow: {
+    ...PARTICLES,
+    effect: "snow",
+    palette: evenly([0.75, 0.87, 1], [1, 1, 1]),
+    background: [0.006, 0.014, 0.04],
+    amount: 0.5,
+  },
+  embers: {
+    ...PARTICLES,
+    effect: "embers",
+    palette: evenly([1, 0.55, 0.12], [1, 0.2, 0.01], [0.5, 0.02, 0]),
+    amount: 0.5,
+    twinkle: 0.4,
+    angle: 270,
+  },
+};
+
+/** What the shared settings are called for each effect. */
+export const particleLabels: Record<ParticleEffect, { name: string; spread: string; twinkle: string; angle: string }> = {
+  fireworks: { name: "fireworks", spread: "Burst size", twinkle: "Crackle", angle: "Falls toward" },
+  shooting_stars: { name: "shooting stars", spread: "Spread", twinkle: "Twinkle", angle: "Flies toward" },
+  snow: { name: "snow", spread: "", twinkle: "Glitter", angle: "Falls toward" },
+  embers: { name: "embers", spread: "Reach", twinkle: "Flicker", angle: "Rises toward" },
 };
 
 export const GENERATORS: {
@@ -198,10 +310,28 @@ export const GENERATORS: {
     make: () => ({ kind: "rain", ...RAIN }),
   },
   {
+    kind: "lightning",
+    label: "Lightning",
+    help: "Strikes that flicker and glow out; put it over other layers",
+    make: () => ({ kind: "lightning", ...LIGHTNING }),
+  },
+  {
+    kind: "particles",
+    label: "Particles",
+    help: "Sparks that shoot out, fall and fade: fireworks, shooting stars, snow, embers",
+    make: () => ({ kind: "particles", ...PARTICLES }),
+  },
+  {
     kind: "flames",
     label: "Fire",
     help: "Flames that rise from one side, with sparks and embers",
     make: () => flames(),
+  },
+  {
+    kind: "media",
+    label: "Image or video",
+    help: "Your own picture or clip across the ceiling",
+    make: () => ({ kind: "media", ...MEDIA }),
   },
   {
     kind: "aurora",
@@ -582,6 +712,31 @@ export const PRESETS: {
     label: "Showers",
     make: () => ({ kind: "rain", ...RAIN, intensity: 1, showers: 1 }),
   },
+  {
+    group: "Lightning",
+    label: "Thunderstorm",
+    make: () => ({ kind: "lightning", ...LIGHTNING }),
+  },
+  {
+    group: "Lightning",
+    label: "Storm comes and goes",
+    make: () => ({ kind: "lightning", ...LIGHTNING, rate: 10, showers: 1 }),
+  },
+  {
+    group: "Lightning",
+    label: "Crawling lightning",
+    make: () => ({ kind: "lightning", ...LIGHTNING, rate: 5, bolts: 1, glow: 0.2, flicker: 0.4, leader: 1, afterglow: 2.5, branches: 0.9, jagged: 0.7 }),
+  },
+  {
+    group: "Lightning",
+    label: "Lightning in the clouds",
+    make: () => ({ kind: "lightning", ...LIGHTNING, bolts: 0, glow: 0.3, afterglow: 1.6 }),
+  },
+  {
+    group: "Lightning",
+    label: "Drawn bolt",
+    make: () => ({ kind: "lightning", ...LIGHTNING, bolts: 1, glow: 0.3, space: "stage" }),
+  },
   { group: "Fire", label: "Fireplace", make: () => flames() },
   {
     group: "Fire",
@@ -607,6 +762,57 @@ export const PRESETS: {
     group: "Fire",
     label: "Gas flame",
     make: () => flames({ palette: pal("Gas flame"), height: 0.4, size: 0.08, turbulence: 0.15, sparks: 0, embers: 0 }),
+  },
+  {
+    group: "Image or video",
+    label: "Your clip",
+    make: () => ({ kind: "media", ...MEDIA }),
+  },
+  {
+    // Turns nearly any clip into calm light: soft shapes, half speed, no visible loop.
+    group: "Image or video",
+    label: "Soft and slow",
+    make: () => ({ kind: "media", ...MEDIA, softness: 0.45, speed: 0.5, blend: 3, contrast: 1.2, saturation: 1.4 }),
+  },
+  {
+    group: "Image or video",
+    label: "Sliding picture",
+    make: () => ({ kind: "media", ...MEDIA, softness: 0.2, zoom: 1.5, drift: 0.5 }),
+  },
+  {
+    group: "Particles",
+    label: "Fireworks",
+    make: () => ({ kind: "particles", ...PARTICLES }),
+  },
+  {
+    group: "Particles",
+    label: "Grand finale",
+    make: () => ({ kind: "particles", ...PARTICLES, amount: 1, spread: 1.15, twinkle: 0.5 }),
+  },
+  {
+    group: "Particles",
+    label: "Golden willows",
+    make: () => ({ kind: "particles", ...PARTICLES, burst: "willow", trail: 0.7, spread: 1.2 }),
+  },
+  {
+    group: "Particles",
+    label: "Fireworks on each strip",
+    make: () => ({ kind: "particles", ...PARTICLES, space: "strip" }),
+  },
+  {
+    group: "Particles",
+    label: "Shooting stars",
+    make: () => ({ kind: "particles", ...PARTICLE_EFFECTS.shooting_stars }),
+  },
+  {
+    group: "Particles",
+    label: "Snow",
+    make: () => ({ kind: "particles", ...PARTICLE_EFFECTS.snow }),
+  },
+  {
+    group: "Particles",
+    label: "Embers",
+    make: () => ({ kind: "particles", ...PARTICLE_EFFECTS.embers }),
   },
   {
     group: "Aurora",

@@ -292,6 +292,8 @@ moved to another PC.
   opens too. Helioma asks first when the session has changes not in its file, or the map has unsaved changes.
 - **Save session** writes to the open session's file; **Save session as…** picks a new one (native Save dialog).
 - The dot after the session name in the top bar (and the window title) means it changed since it was saved to its file.
+- Clips for Image or video layers are too large for the session file. They stay in `%APPDATA%\Helioma\media`; on another
+  PC, copy that folder along or add the files again. A layer whose clip is missing stays dark, and Health says which.
 - Helioma always runs from its working copy in `%APPDATA%\Helioma`, saved on every change; the session file is only
   written on Save. So after a restart Helioma is exactly where it left off, with the same session name, even if the
   session file sits on a USB stick that is gone.
@@ -330,7 +332,7 @@ fixtures**. LEDs outside a layer's box don't see that layer. Effects that run al
 noise set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max, subtract) and an
-opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are ten generators, each with many settings; **+ Layer** offers each with ready presets.
+opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. The generators are below, each with many settings; **+ Layer** offers each with ready presets.
 
 - **Solid** colour, and **White** by colour temperature (Kelvin).
 - **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
@@ -348,10 +350,33 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   ease off and build up again on its own, every so many minutes. Also drop size, trail, splashes, speed, colours of
   the drops and the glass, and the way it falls: across the area, or along each strip. The premade scene **Rain** goes from
   drops to hard rain and back every 5 minutes.
+- **Lightning**: strikes at random moments, dark in between, so it goes over other layers (a new one is set to add).
+  A bolt creeps across the room, strikes, flickers and glows out, and lights the sky around it; some strikes stay in
+  the clouds. It runs from strip to strip, lighting the strips along its path whole, or across the area as a thin
+  drawn bolt for strips that hang close together. Settings: strikes per minute (can follow a signal), share of bolts, sky
+  flash, flicker, afterglow, build-up, colours, width, branches, jagged, direction, and a storm that eases off and
+  builds up in step with a Rain layer's showers. A lightning layer never flashes more than three times in a second, the limit
+  in WCAG 2.3.1 for people with photosensitive epilepsy; lower **Sky flash** to keep the flashing off most of the room.
+  The premade scene **Thunderstorm** has rain and lightning together.
 - **Fire**: flames that rise from one side of the area (or from one end of each strip), speed up on the way, tear
   loose at the tips, cool and burn out. **Height**, flame width, **Wildness** (calm to whipping), sparks, embers,
   speed, colours, the way it rises, how much of the side burns (a campfire in the middle) and **Wind**, which leans
   the flames. The settings and the colours can follow signals. In project files it is called `flames`.
+- **Image or video**: your own picture or clip. Drop a file on the layer (MP4, MOV, WebM, MKV, GIF, JPEG, PNG, SVG);
+  Helioma converts it once and keeps it with the other clips on this PC, up to 640 pixels wide, 30 frames a second and
+  20 minutes for a video. **Look**: softness (strips show soft shapes better than fine detail), brightness, contrast,
+  colour, black level. **Placement**: fill / whole / stretch, size, position, turn, mirror (a ceiling is seen from
+  below), and dark or mirrored past the edges. **Playback**: speed (also backwards), start over or play back and forth,
+  **Hide the loop** (the end fades into the start), which part plays, and fading between frames. **Slide** moves a
+  picture over the ceiling without an end. Most settings can follow a signal.
+- **Particles**: sparks that shoot out, fall and fade, as one of four effects. **Fireworks**: rockets rise and burst as
+  balls, balls with trails, golden willows, palms, rings or crackling stars (or mixed). **Shooting stars**: meteors with
+  a train that glows on. **Snow**: near and far flakes that sink and sway. **Embers**: glowing sparks that rise from one
+  side, flicker and cool. **Amount** goes from none to a grand finale and can follow a signal, such as the time. **Glow**
+  lights up the strips around a burst, so it shows where strips hang far apart. **Gravity** at 0 % shows bursts as
+  seen from right below, which suits a ceiling. Also colours, background, size, trail, crackle, speed, direction and
+  wind, across the area or with a show of its own on each strip. The premade scene **New Year's Eve** plays fireworks
+  with a grand finale from midnight to 00:20.
 - **Aurora**: northern lights. Curtains of light hang across the area, wave and fold over themselves, with rays running
   up through them. **Activity** goes from a calm, even arc to a dancing storm; it can follow a signal. **Outbreaks**
   lets it calm down and break out again on its own, every so many minutes. The colours run from the lower edge of a
@@ -404,6 +429,8 @@ On/off, brightness, what runs now and why, the mode, the saved scenes and the en
 | `GET /api/session` | The session: file path, name, `changed` since saved to the file, recent files |
 | `POST /api/session/save` | `{}` saves to the session's file; `{"path": "…"}` saves as (this PC only) |
 | `POST /api/session/open` | `{"path": "…"}`: open a session or project file (this PC only) |
+| `GET /api/media`, `POST /api/media`, `POST /api/media/{id}/frames?at=N`, `POST /api/media/{id}/done` | The clips for Image or video; add one (see `engine/src/media_api.rs`) |
+| `PUT /api/media/{id}`, `DELETE /api/media/{id}`, `GET /api/media/{id}/poster` | Rename or delete a clip; a picture of it |
 | `GET /api/session/file`, `POST /api/session/load` | Download the session file; upload one (the body is the file) |
 | `POST /api/session/forget` | `{"path": "…"}`: take a file off the recent list |
 
