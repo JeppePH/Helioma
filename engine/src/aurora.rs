@@ -404,7 +404,7 @@ impl Aurora {
             };
             &raw[c as usize * ROWS..][..ROWS]
         };
-        for (c, out) in cells.chunks_exact_mut(ROWS).enumerate() {
+        for (c, out) in cells.as_chunks_mut::<ROWS>().0.iter_mut().enumerate() {
             let c = c as i64;
             let (a, b, m, d, e) = (
                 column(c - 2),
@@ -464,7 +464,7 @@ impl Aurora {
         // Fold sizes, in lengths of the area.
         let wave = 0.19 * size * folds * mix(0.4, 1.0, level);
         let curl = 0.07 * size * folds * smooth(0.15, 0.9, level);
-        let spin = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let spin = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
         let sway = 0.75 * step.min(height) * folds.max(0.15);
         let slope = 0.6 * step.min(height) * noise(clock * 0.009, 0.5, 0, salt(10)) * folds;
 
@@ -594,7 +594,7 @@ impl Aurora {
             }
             hazes.reverse();
         }
-        for ((h, sum), column) in hazes.iter().zip(cells.chunks_exact_mut(ROWS)) {
+        for ((h, sum), column) in hazes.iter().zip(cells.as_chunks_mut::<ROWS>().0) {
             if *h <= 0.0 {
                 continue;
             }
