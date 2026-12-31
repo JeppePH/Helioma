@@ -1,11 +1,12 @@
 //! The basic generators, each with a full set of parameters: solid colour, white (Kelvin),
 //! gradient, noise, chase and sparkle, plus the sky, rain (`crate::rain`),
-//! lightning (`crate::lightning`), fire (`crate::flames`), particles (`crate::particles`) and image
-//! or video (`crate::media`). Every generator returns linear RGB for one pixel.
+//! lightning (`crate::lightning`), fire (`crate::flames`), aurora (`crate::aurora`),
+//! particles (`crate::particles`) and image or video (`crate::media`). Every generator returns linear RGB for one pixel.
 //!
 //! Older projects used rainbow, fire, breathe and a two-colour noise; they load as gradient,
 //! noise and solid with the same look (see `Legacy`).
 
+use crate::aurora::Aurora;
 use crate::flames::Flames;
 use crate::lightning::Lightning;
 use crate::media::Media;
@@ -84,6 +85,7 @@ impl Generator {
             Generator::Noise(n) => &mut n.palette,
             Generator::Flames(f) => &mut f.palette,
             Generator::Particles(p) => &mut p.palette,
+            Generator::Aurora(a) => &mut a.palette,
             _ => &mut [],
         }
     }
@@ -564,6 +566,8 @@ pub enum Generator {
     Media(Media),
     /// Sparks: fireworks, shooting stars, snow, embers.
     Particles(Particles),
+    /// Northern lights: folding curtains with rays.
+    Aurora(Aurora),
 }
 
 impl Default for Generator {
@@ -592,6 +596,7 @@ enum Legacy {
     Flames(Flames),
     Media(Media),
     Particles(Particles),
+    Aurora(Aurora),
     Rainbow {
         #[serde(default)]
         speed: f32,
@@ -662,6 +667,7 @@ impl From<Legacy> for Generator {
             Legacy::Flames(f) => Generator::Flames(f),
             Legacy::Media(m) => Generator::Media(m),
             Legacy::Particles(p) => Generator::Particles(p),
+            Legacy::Aurora(a) => Generator::Aurora(a),
             Legacy::Rainbow {
                 speed,
                 scale,
@@ -763,6 +769,7 @@ impl Generator {
             Generator::Flames(f) => Some((f.motion, f.rates())),
             Generator::Media(m) => Some((m.motion, m.rates())),
             Generator::Particles(p) => Some((p.motion, p.rates())),
+            Generator::Aurora(a) => Some((a.motion, a.rates())),
             _ => None,
         }
     }
@@ -783,6 +790,7 @@ impl Generator {
             Generator::Flames(f) => Some(&mut f.motion),
             Generator::Media(m) => Some(&mut m.motion),
             Generator::Particles(p) => Some(&mut p.motion),
+            Generator::Aurora(a) => Some(&mut a.motion),
             _ => None,
         }
     }
@@ -802,6 +810,7 @@ impl Generator {
             Generator::Flames(f) => f.sample(p, t),
             Generator::Media(m) => m.sample(p, t),
             Generator::Particles(g) => g.sample(p, t),
+            Generator::Aurora(a) => a.sample(p, t),
         }
     }
 }

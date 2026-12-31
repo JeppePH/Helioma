@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod app;
+pub mod aurora;
 pub mod clips;
 pub mod discovery;
 pub mod draft;

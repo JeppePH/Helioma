@@ -43,6 +43,7 @@ export function swatch(g: Generator): string {
       return stopsCss(g.stops, g.hard, rgbCss);
     case "noise":
     case "flames":
+    case "aurora":
       return stopsCss(g.palette, false, rgbCss);
     case "particles":
       return stopsCss(g.palette, g.effect !== "embers", rgbCss);
@@ -1041,6 +1042,87 @@ export function GeneratorEditor({
         </div>
       );
     }
+    case "aurora":
+      return (
+        <div className="grid2">
+          <Group title="Aurora">
+            <Row param="activity" label="Activity" hint="0%: a calm, even arc; 100%: a dancing storm of rays and folds">
+              <Slider defaultValue={dv("activity")} value={g.activity} min={0} max={1} onChange={(v) => set({ activity: v }, "ac")} format={pct} />
+            </Row>
+            <Row param="storms" label="Outbreaks" hint="The aurora calms down and breaks out again on its own. 0%: always as active, 100%: nearly still in between">
+              <Slider defaultValue={dv("storms")} value={g.storms} min={0} max={1} onChange={(v) => set({ storms: v }, "st")} format={pct} />
+            </Row>
+            <Row label="Outbreak every" hint="Minutes from one outbreak to the next. Has no effect while Outbreaks is 0%">
+              <Slider defaultValue={dv("cycle")} value={g.cycle} min={1} max={60} step={0.5} onChange={(v) => set({ cycle: v }, "cy")} format={(v) => `${v} min`} />
+            </Row>
+          </Group>
+          <Group title="Colours, lower edge to ray tips">
+            <div style={{ gridColumn: "1 / -1" }}>
+              <PaletteEditor stops={g.palette} onChange={(palette, key) => set({ palette }, key)} />
+            </div>
+            <Row label="Sky" hint="The colour behind the curtains">
+              <ColorInput value={g.background} onChange={(c) => set({ background: c }, "bg")} />
+            </Row>
+            <Row param="glow" label="Sky glow" hint="Faint light in the sky around the curtains">
+              <Slider defaultValue={dv("glow")} value={g.glow} min={0} max={1} onChange={(v) => set({ glow: v }, "gl")} format={pct} />
+            </Row>
+          </Group>
+          <Group title="Curtains">
+            <Row param="curtains" label="Curtains" hint="How many hang behind each other">
+              <Slider defaultValue={dv("curtains")} value={g.curtains} min={1} max={6} step={1} onChange={(v) => set({ curtains: v }, "n")} format={(v) => `${+v.toFixed(1)}`} />
+            </Row>
+            <Row param="height" label="Height" hint="How tall the curtains are, as a share of the area">
+              <Slider defaultValue={dv("height")} value={g.height} min={0.1} max={1.5} step={0.05} onChange={(v) => set({ height: v }, "h")} format={pct} />
+            </Row>
+            <Row param="folds" label="Folds" hint="How deeply they wave and fold over themselves">
+              <Slider defaultValue={dv("folds")} value={g.folds} min={0} max={1} onChange={(v) => set({ folds: v }, "fo")} format={pct} />
+            </Row>
+            <Row param="rays" label="Rays" hint="How clearly the rays stand out. 0%: smooth curtains">
+              <Slider defaultValue={dv("rays")} value={g.rays} min={0} max={1} onChange={(v) => set({ rays: v }, "ry")} format={pct} />
+            </Row>
+            <Row param="size" label="Size" hint="Size of the folds and rays">
+              <Slider defaultValue={dv("size")} value={g.size} min={0.3} max={3} step={0.05} onChange={(v) => set({ size: v }, "sz")} format={(v) => `${v.toFixed(2)}×`} />
+            </Row>
+            <Row label="Seed" hint="Another number gives another aurora">
+              <div className="row">
+                <NumberInput value={g.seed} min={0} step={1} width={64} onChange={(v) => set({ seed: Math.round(v) }, "seed")} />
+                <button className="ghost small" onClick={() => set({ seed: Math.floor(Math.random() * 10000) }, "seed-r")}>
+                  New
+                </button>
+              </div>
+            </Row>
+          </Group>
+          <Group title="View and motion">
+            <Row label="Seen" hint="From underneath the rays meet in one point, as when an aurora is right overhead">
+              <Choice<"side" | "overhead">
+                value={g.view}
+                options={[
+                  ["side", "from the side"],
+                  ["overhead", "from underneath"],
+                ]}
+                onChange={(v) => set({ view: v }, "view")}
+              />
+            </Row>
+            {g.view === "side" ? (
+              <Row param="angle" label="Rays point" hint="↑ is up on the map">
+                <DirectionInput value={g.angle} onChange={(v) => set({ angle: v }, "a")} />
+              </Row>
+            ) : (
+              <>
+                <Row label="Centre X">
+                  <Slider defaultValue={dv("center", 0)} value={g.center[0]} min={0} max={1} onChange={(v) => set({ center: [v, g.center[1]] }, "cx")} format={pct} />
+                </Row>
+                <Row label="Centre Y">
+                  <Slider defaultValue={dv("center", 1)} value={g.center[1]} min={0} max={1} onChange={(v) => set({ center: [g.center[0], v] }, "cy")} format={pct} />
+                </Row>
+              </>
+            )}
+            <Row param="speed" label="Speed" hint="0 stands still">
+              <Slider defaultValue={dv("speed")} value={g.speed} min={0} max={3} step={0.05} onChange={(v) => set({ speed: v }, "v")} format={(v) => `${v.toFixed(2)}×`} />
+            </Row>
+          </Group>
+        </div>
+      );
     case "sparkle":
       return (
         <div className="grid2">

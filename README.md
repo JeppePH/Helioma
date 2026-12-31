@@ -340,8 +340,8 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   (clamp / repeat / mirror), speed, and across the area or along each strip. Rainbow is a gradient preset.
 - **Noise** (was Clouds): colour palette, style (smooth / turbulent / ridged), size, detail (octaves), roughness,
   detail step, stretch, contrast, balance, variation (seed), evolve speed, drift direction and speed, and a fade
-  towards one side. Fire (a simple one; see **Fire** below), aurora, water, lava and candle flicker are noise presets.
-- Any colour in a gradient, noise or fire palette can **follow a signal** (time, sun, weather, a sensor): a list of colours
+  towards one side. Fire (a simple one; see **Fire** below), aurora mist, water, lava and candle flicker are noise presets.
+- Any colour in a gradient, noise, fire or aurora palette can **follow a signal** (time, sun, weather, a sensor): a list of colours
   at values of the signal, with fades between them. Without a value the colour's own setting shows.
 - **Chase**: colour, background, speed, width, count, softness, direction.
 - **Sparkle**: colour, background, density, speed, decay.
@@ -377,6 +377,12 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   seen from right below, which suits a ceiling. Also colours, background, size, trail, crackle, speed, direction and
   wind, across the area or with a show of its own on each strip. The premade scene **New Year's Eve** plays fireworks
   with a grand finale from midnight to 00:20.
+- **Aurora**: northern lights. Curtains of light hang across the area, wave and fold over themselves, with rays running
+  up through them. **Activity** goes from a calm, even arc to a dancing storm; it can follow a signal. **Outbreaks**
+  lets it calm down and break out again on its own, every so many minutes. The colours run from the lower edge of a
+  curtain to the tips of its rays. Also number of curtains, height, folds, rays, size, speed, sky colour and glow, and
+  where it is seen from: from the side, with the way the rays point, or from right underneath, with the rays meeting
+  in one point. The premade scene **Northern lights** has an outbreak every 8 minutes.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
   the side of the house facing the sun is brighter and warmer. Settings: sun side,
   night side (brightness of the side facing away from the sun; at night every side),

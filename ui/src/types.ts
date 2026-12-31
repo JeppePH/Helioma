@@ -373,6 +373,7 @@ export type Generator =
   | ({ kind: "rain" } & RainParams)
   | ({ kind: "lightning" } & LightningParams)
   | ({ kind: "flames" } & FlamesParams)
+  | ({ kind: "aurora" } & AuroraParams)
   | ({ kind: "media" } & MediaParams)
   | ({ kind: "particles" } & ParticlesParams);
 
@@ -503,6 +504,33 @@ export interface ClipInfo {
   frames: number;
   bytes: number;
   added: number;
+}
+
+/** Northern lights; see engine/src/aurora.rs. */
+export interface AuroraParams {
+  /** From the lower edge of a curtain (0) to the tips of its rays (1). */
+  palette: Stop[];
+  background: Rgb;
+  /** 0: a calm, even arc ..1: a dancing storm. */
+  activity: number;
+  /** 0: always as active ..1: calms right down between outbreaks. */
+  storms: number;
+  /** Minutes from one outbreak to the next. */
+  cycle: number;
+  curtains: number;
+  /** Share of the area. */
+  height: number;
+  folds: number;
+  rays: number;
+  glow: number;
+  size: number;
+  speed: number;
+  /** From the side: the way the rays point (270 = up). */
+  angle: number;
+  view: "side" | "overhead";
+  /** Overhead: where the rays meet. */
+  center: [number, number];
+  seed: number;
 }
 
 /** Rain on a window; see engine/src/rain.rs. */
