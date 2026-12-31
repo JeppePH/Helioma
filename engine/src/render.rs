@@ -328,11 +328,15 @@ pub enum Blend {
     Multiply,
     Screen,
     Max,
+    /// Takes away the light underneath where this layer is bright, whatever its colour: full
+    /// brightness leaves it dark, black leaves it as it is. The colour underneath keeps its tint.
+    Subtract,
 }
 
 impl Blend {
     pub fn apply(self, base: Rgb, c: Rgb, opacity: f32) -> Rgb {
         let mut out = [0.0; 3];
+        let keep = 1.0 - c[0].max(c[1]).max(c[2]).clamp(0.0, 1.0);
         for i in 0..3 {
             let (b, c) = (base[i], c[i]);
             let mixed = match self {
@@ -341,6 +345,7 @@ impl Blend {
                 Blend::Multiply => b * c,
                 Blend::Screen => 1.0 - (1.0 - b.min(1.0)) * (1.0 - c.min(1.0)),
                 Blend::Max => b.max(c),
+                Blend::Subtract => b * keep,
             };
             out[i] = b + (mixed - b) * opacity;
         }
@@ -546,6 +551,23 @@ mod tests {
         assert_eq!(Blend::Add.apply(base, c, 1.0), [1.5, 0.5, 1.0]);
         assert_eq!(Blend::Multiply.apply(base, c, 1.0), [0.5, 0.0, 0.25]);
         assert_eq!(Blend::Max.apply(base, c, 1.0), [1.0, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn subtract_removes_light_and_keeps_the_tint() {
+        let base = [1.0, 0.5, 0.25];
+        let sub = |c, opacity| Blend::Subtract.apply(base, c, opacity);
+        assert_eq!(sub([0.0; 3], 1.0), base);
+        assert_eq!(sub([0.5; 3], 1.0), [0.5, 0.25, 0.125]);
+        // The layer's own colour doesn't matter, only how bright it is.
+        assert_eq!(sub([1.0, 0.0, 0.0], 1.0), [0.0; 3]);
+        assert_eq!(sub([1.0; 3], 0.5), [0.5, 0.25, 0.125]);
+        // Layers that add up past full never turn the light negative.
+        assert_eq!(sub([2.0; 3], 1.0), [0.0; 3]);
+        assert_eq!(
+            serde_json::from_str::<Blend>("\"subtract\"").unwrap(),
+            Blend::Subtract
+        );
     }
 
     #[test]

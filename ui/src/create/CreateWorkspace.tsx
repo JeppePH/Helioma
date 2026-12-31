@@ -224,7 +224,15 @@ interface EditorProps {
   setSpace: (id: string | null) => void;
 }
 
-const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max"];
+const BLENDS: Blend[] = ["normal", "add", "screen", "multiply", "max", "subtract"];
+const BLEND_HELP: Record<Blend, string> = {
+  normal: "Covers the layers below",
+  add: "Adds its light to the layers below",
+  screen: "Brightens the layers below without going past full",
+  multiply: "Tints and dims the layers below. Dark parts make them dark",
+  max: "Whichever is brighter, for each of red, green and blue",
+  subtract: "Removes the layers below where this layer is bright. Its colour doesn't matter, and dark parts leave them as they are",
+};
 
 /** Layer stack: generators blended on top of each other. Top of the list is drawn last. */
 function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene, signals, stage, draft, space, setSpace }: EditorProps) {
@@ -393,9 +401,9 @@ function SceneEditor({ header, project, mapProject, lightsScene, scene, setScene
                     <label>Name</label>
                     <input value={l.name} onChange={(e) => update(l.id, { name: e.target.value }, `name-${l.id}`)} />
                     <label>Blend</label>
-                    <select value={l.blend} onChange={(e) => update(l.id, { blend: e.target.value as Blend })}>
+                    <select value={l.blend} title={BLEND_HELP[l.blend]} onChange={(e) => update(l.id, { blend: e.target.value as Blend })}>
                       {BLENDS.map((b) => (
-                        <option key={b}>{b}</option>
+                        <option key={b} title={BLEND_HELP[b]}>{b}</option>
                       ))}
                     </select>
                     <ParamRow label="Opacity" param="opacity">

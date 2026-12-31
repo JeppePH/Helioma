@@ -268,7 +268,7 @@ export interface SimTimeline {
 
 export type Rgb = [number, number, number];
 export type Space = "stage" | "strip";
-export type Blend = "normal" | "add" | "multiply" | "screen" | "max";
+export type Blend = "normal" | "add" | "multiply" | "screen" | "max" | "subtract";
 
 export interface Stop {
   pos: number;

@@ -104,6 +104,10 @@ chase, sparkle, sky, rain) with a blend mode and opacity, and can cover only som
 is always on the lights, so you see the real result as you edit. **+ Scene** starts empty, from what the lights
 show now, or from a ready look.
 
+To cut something out of the layers below, set a layer's blend to **subtract**: where the layer is bright, the light
+below goes away, and where it is dark, the light below stays. Its colour doesn't matter. A chase set to subtract, for
+example, is a dark gap running through the scene. Opacity sets how much is removed.
+
 **Strips** (under the layers) gives each strip its own opacity in this scene, plus **M** (mute: dark in this scene)
 and **S** (solo: when any strip is solo, only solo strips light). They are saved with the scene, so one scene can
 darken a strip that another uses fully.
