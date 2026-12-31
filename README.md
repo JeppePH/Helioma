@@ -329,8 +329,8 @@ pull a corner to resize (Shift keeps its shape), turn it with the round handle, 
 fixtures**. LEDs outside a layer's box don't see that layer. Effects that run along strips (chase, or a gradient or
 noise set to run along the strip) follow the wiring instead, limited to the box.
 
-A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max) and an
-opacity. There are eight generators, each with many settings; **+ Layer** offers each with ready presets.
+A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max, subtract) and an
+opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are eight generators, each with many settings; **+ Layer** offers each with ready presets.
 
 - **Solid** colour, and **White** by colour temperature (Kelvin).
 - **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
