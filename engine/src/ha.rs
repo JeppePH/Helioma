@@ -65,7 +65,7 @@ const DYNAMIC_CONFIG_PREFIXES: [&str; 3] = [
 /// Largest fade time offered in Home Assistant, in seconds.
 const FADE_MAX_HA: f32 = 300.0;
 
-const ENTITIES: [(&str, &str); 14] = [
+const ENTITIES: [(&str, &str); 15] = [
     ("light", "light"),
     ("select", "scene"),
     ("select", "mode"),
@@ -80,6 +80,7 @@ const ENTITIES: [(&str, &str); 14] = [
     ("sensor", "warning_reason"),
     ("binary_sensor", "info"),
     ("sensor", "info_reason"),
+    ("sensor", "status"),
 ];
 
 pub const HEALTH_STATE: &str = "helioma/health/state";
@@ -331,6 +332,14 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
             "state_class": "measurement",
         }),
     );
+    let status = health(
+        "status",
+        json!({
+            "name": "Status",
+            "value_template": "{{ value_json.status }}",
+            "icon": "mdi:message-alert-outline",
+        }),
+    );
     let fade = merge(
         common("fade"),
         json!({
@@ -362,6 +371,7 @@ pub fn discovery(p: &Project) -> Vec<(String, String)> {
         warning_reason,
         info,
         info_reason,
+        status,
     ]
     .into_iter()
     .zip(ENTITIES)
@@ -615,6 +625,7 @@ pub fn health(h: &crate::health::Health) -> (String, String) {
     let (errors, warnings, info) = (of(Level::Error), of(Level::Warning), of(Level::Info));
     let on = |list: &[&str]| if list.is_empty() { "OFF" } else { "ON" };
     let v = json!({
+        "status": status_line(&[("Error", &errors), ("Warning", &warnings), ("Info", &info)]),
         "problem": on(&errors),
         "reason": reason_text(&errors),
         "warning": on(&warnings),
@@ -629,6 +640,20 @@ pub fn health(h: &crate::health::Health) -> (String, String) {
         "power_limited": limited,
     });
     (HEALTH_STATE.into(), v.to_string())
+}
+
+/// Everything there is to tell in one line, most serious first, such as
+/// "Error: Node A offline; Node B offline | Warning: Weather: timeout". "OK" when there is nothing.
+fn status_line(levels: &[(&str, &[&str])]) -> String {
+    let parts: Vec<String> = levels
+        .iter()
+        .filter(|(_, issues)| !issues.is_empty())
+        .map(|(name, issues)| format!("{name}: {}", issues.join("; ")))
+        .collect();
+    if parts.is_empty() {
+        return reason_text(&[]);
+    }
+    reason_text(&[&parts.join(" | ")])
 }
 
 /// "OK", or the problems joined, within Home Assistant's 255 characters for a state.
@@ -814,7 +839,8 @@ mod tests {
     #[test]
     fn discovery_lists_scenes_and_modes() {
         let d = discovery(&project());
-        assert_eq!(d.len(), 14);
+        assert_eq!(d.len(), 15);
+        assert_eq!(d[14].0, "homeassistant/sensor/helioma/status/config");
         assert_eq!(d[8].0, "homeassistant/number/helioma/fade/config");
         assert_eq!(d[9].0, "homeassistant/sensor/helioma/problem_reason/config");
         assert_eq!(
@@ -868,18 +894,18 @@ mod tests {
     fn each_zone_is_a_light() {
         let p = with_zones();
         let d = discovery(&p);
-        assert_eq!(d.len(), 16);
+        assert_eq!(d.len(), 17);
         assert_eq!(
-            d[14].0,
+            d[15].0,
             "homeassistant/light/helioma/zone_living_room/config"
         );
-        let z: Value = serde_json::from_str(&d[14].1).unwrap();
+        let z: Value = serde_json::from_str(&d[15].1).unwrap();
         assert_eq!(z["name"], "Living room");
         assert_eq!(z["command_topic"], "helioma/zone/living_room/set");
         assert_eq!(z["state_topic"], "helioma/zone/living_room/state");
         assert_eq!(z["unique_id"], "helioma_zone_living_room");
         assert_eq!(z["device"]["identifiers"], json!(["helioma"]));
-        assert_eq!(removal(&p).len(), 17);
+        assert_eq!(removal(&p).len(), 18);
 
         let mut l = LightState::default();
         l.zones.insert(
@@ -1003,7 +1029,7 @@ mod tests {
         );
         let mode = find("homeassistant/select/helioma/space_garage_mode/config");
         assert_eq!(mode["options"], json!(["Manual", "Everyday"]));
-        assert_eq!(removal(&p).len(), 18);
+        assert_eq!(removal(&p).len(), 19);
 
         // Commands.
         assert!(is_command("helioma/space/garage/mode/set"));
@@ -1195,6 +1221,7 @@ mod tests {
             assert_eq!(v[k], "OFF");
         }
         assert_eq!(v["reason"], "OK");
+        assert_eq!(v["status"], "OK");
         // Only the power limit: no error, so automations on it stay quiet.
         h.issues = vec![Issue {
             level: Level::Info,
@@ -1217,6 +1244,10 @@ mod tests {
         assert_eq!(v["problem"], "ON");
         assert_eq!(v["reason"], "Node A offline; Node B offline");
         assert_eq!(v["warning_reason"], "OK");
+        assert_eq!(
+            v["status"],
+            "Error: Node A offline; Node B offline | Info: Node C1 dimmed to its power limit"
+        );
     }
 
     #[test]

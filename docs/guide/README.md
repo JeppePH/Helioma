@@ -184,6 +184,8 @@ Helioma does the lighting; Home Assistant only switches it: on/off, brightness, 
      **Set by the mode** while a mode runs;
    - a **Fade time** setting for changes that give no transition;
    - a **Running** sensor, and **Nodes online**, **Frame rate** and **Current**;
+   - **Status**: everything there is to tell in one line, such as `Error: Node C1 (192.168.6.101) offline since
+     31 Dec 08:48 | Info: Node C2 dimmed to its power limit`, or `OK`. The simplest one to show on a dashboard;
    - **Error**, **Warning** and **Info**, on while there is something to tell, each with a **reason** sensor that
      says what:
 
