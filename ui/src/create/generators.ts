@@ -2,6 +2,7 @@
 // Defaults mirror engine/src/generators.rs.
 import type {
   ChaseParams,
+  FlamesParams,
   Generator,
   GradientParams,
   NoiseParams,
@@ -98,6 +99,21 @@ export const RAIN: RainParams = {
   trail: 0.5,
   splash: 0.5,
   angle: 90,
+  space: "stage",
+  reverse: false,
+};
+
+/** The palette is PALETTES' "Flames". */
+export const FLAMES: Omit<FlamesParams, "palette"> = {
+  height: 0.6,
+  size: 0.14,
+  speed: 1,
+  turbulence: 0.5,
+  sparks: 0.4,
+  embers: 0.6,
+  wind: 0,
+  width: 1,
+  angle: 270,
   space: "stage",
   reverse: false,
 };
@@ -222,6 +238,12 @@ export const GENERATORS: {
     help: "Sparks that shoot out, fall and fade: fireworks, shooting stars, snow, embers",
     make: () => ({ kind: "particles", ...PARTICLES }),
   },
+  {
+    kind: "flames",
+    label: "Fire",
+    help: "Flames that rise from one side, with sparks and embers",
+    make: () => flames(),
+  },
 ];
 
 export const labelOf = (k: Generator["kind"]) =>
@@ -261,6 +283,27 @@ export const PALETTES: { name: string; stops: Stop[] }[] = [
       [0.65, [1, 0.25, 0]],
       [0.85, [1, 0.6, 0.05]],
       [1, [1, 0.9, 0.4]],
+    ),
+  },
+  {
+    name: "Flames",
+    stops: st(
+      [0, [0, 0, 0]],
+      [0.2, [0.12, 0.004, 0]],
+      [0.45, [0.75, 0.07, 0]],
+      [0.7, [1, 0.24, 0.008]],
+      [0.9, [1, 0.44, 0.05]],
+      [1, [1, 0.62, 0.18]],
+    ),
+  },
+  {
+    name: "Gas flame",
+    stops: st(
+      [0, [0, 0, 0]],
+      [0.2, [0.004, 0.004, 0.1]],
+      [0.5, [0.01, 0.06, 0.7]],
+      [0.8, [0.05, 0.35, 1]],
+      [1, [0.5, 0.8, 1]],
     ),
   },
   {
@@ -307,6 +350,12 @@ export const PALETTES: { name: string; stops: Stop[] }[] = [
 ];
 const pal = (name: string) =>
   structuredClone(PALETTES.find((p) => p.name === name)!.stops);
+const flames = (more: Partial<FlamesParams> = {}): Generator => ({
+  kind: "flames",
+  palette: pal("Flames"),
+  ...FLAMES,
+  ...more,
+});
 
 /** Ready-made starting points, grouped by generator. */
 export const PRESETS: {
@@ -567,6 +616,32 @@ export const PRESETS: {
     group: "Rain",
     label: "Showers",
     make: () => ({ kind: "rain", ...RAIN, intensity: 1, showers: 1 }),
+  },
+  { group: "Fire", label: "Fireplace", make: () => flames() },
+  {
+    group: "Fire",
+    label: "Low, calm fire",
+    make: () => flames({ height: 0.35, size: 0.1, turbulence: 0.15, sparks: 0.15, speed: 0.8, embers: 0.8 }),
+  },
+  {
+    group: "Fire",
+    label: "Campfire",
+    make: () => flames({ width: 0.4, height: 0.65, size: 0.1, turbulence: 0.6, sparks: 0.8, embers: 0.8 }),
+  },
+  {
+    group: "Fire",
+    label: "Blaze",
+    make: () => flames({ height: 0.85, size: 0.17, turbulence: 0.9, sparks: 1, speed: 1.2 }),
+  },
+  {
+    group: "Fire",
+    label: "Torches on strips",
+    make: () => flames({ space: "strip", height: 0.7, turbulence: 0.6 }),
+  },
+  {
+    group: "Fire",
+    label: "Gas flame",
+    make: () => flames({ palette: pal("Gas flame"), height: 0.4, size: 0.08, turbulence: 0.15, sparks: 0, embers: 0 }),
   },
   {
     group: "Particles",

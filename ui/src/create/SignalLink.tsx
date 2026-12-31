@@ -114,6 +114,23 @@ export function followableParams(g: Generator): Param[] {
         { key: "splash", label: "Splashes", min: 0, max: 1, ...PCT },
         ...(g.space === "stage" ? [{ key: "angle", label: "Falls toward", min: 0, max: 360, unit: "°" }] : []),
       ];
+    case "flames":
+      return [
+        OPACITY,
+        { key: "height", label: "Height", min: 0, max: 1.2, ...PCT },
+        { key: "turbulence", label: "Wildness", min: 0, max: 1, ...PCT },
+        { key: "speed", label: "Speed", min: 0, max: 3, unit: "×" },
+        { key: "size", label: "Flame width", min: 0.03, max: 0.5, ...PCT },
+        { key: "sparks", label: "Sparks", min: 0, max: 1, ...PCT },
+        { key: "embers", label: "Embers", min: 0, max: 1, ...PCT },
+        ...(g.space === "stage"
+          ? [
+              { key: "wind", label: "Wind", min: -1, max: 1, ...PCT },
+              { key: "width", label: "Burning part", min: 0.1, max: 1, ...PCT },
+              { key: "angle", label: "Rises toward", min: 0, max: 360, unit: "°" },
+            ]
+          : []),
+      ];
     case "particles": {
       const fw = g.effect === "fireworks";
       const snow = g.effect === "snow";

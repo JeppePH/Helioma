@@ -39,6 +39,7 @@ export function swatch(g: Generator): string {
     case "gradient":
       return stopsCss(g.stops, g.hard, rgbCss);
     case "noise":
+    case "flames":
       return stopsCss(g.palette, false, rgbCss);
     case "particles":
       return stopsCss(g.palette, g.effect !== "embers", rgbCss);
@@ -775,6 +776,63 @@ export function GeneratorEditor({
               <Row param="angle" label="Falls toward" hint="↓ is down on the map">
                 <DirectionInput value={g.angle} onChange={(v) => set({ angle: v }, "a")} />
               </Row>
+            ) : (
+              <Row label="Direction">
+                <Choice<"f" | "r">
+                  value={g.reverse ? "r" : "f"}
+                  options={[
+                    ["f", "from data in"],
+                    ["r", "toward data in"],
+                  ]}
+                  onChange={(v) => set({ reverse: v === "r" }, "rev")}
+                />
+              </Row>
+            )}
+          </Group>
+        </div>
+      );
+    case "flames":
+      return (
+        <div className="grid2">
+          <Group title="Flames">
+            <Row param="height" label="Height" hint="How far the flames reach. 0%: only the embers glow">
+              <Slider defaultValue={dv("height")} value={g.height} min={0} max={1.2} onChange={(v) => set({ height: v }, "height")} format={pct} />
+            </Row>
+            <Row param="size" label="Flame width" hint="Width of one flame, as a share of the area's longest side. Wider flames move slower">
+              <Slider defaultValue={dv("size")} value={g.size} min={0.03} max={0.5} onChange={(v) => set({ size: v }, "size")} format={pct} />
+            </Row>
+            <Row param="turbulence" label="Wildness" hint="0%: calm, steady flames, 100%: they whip about and tear apart">
+              <Slider defaultValue={dv("turbulence")} value={g.turbulence} min={0} max={1} onChange={(v) => set({ turbulence: v }, "turbulence")} format={pct} />
+            </Row>
+            <Row param="sparks" label="Sparks" hint="Sparks that fly up and burn out">
+              <Slider defaultValue={dv("sparks")} value={g.sparks} min={0} max={1} onChange={(v) => set({ sparks: v }, "sparks")} format={pct} />
+            </Row>
+            <Row param="embers" label="Embers" hint="Glow of the embers where the fire starts">
+              <Slider defaultValue={dv("embers")} value={g.embers} min={0} max={1} onChange={(v) => set({ embers: v }, "embers")} format={pct} />
+            </Row>
+          </Group>
+          <Group title="Colours">
+            <div style={{ gridColumn: "1 / -1" }}>
+              <PaletteEditor stops={g.palette} onChange={(palette, key) => set({ palette }, key)} />
+            </div>
+          </Group>
+          <Group title="Motion">
+            {space(g.space)}
+            <Row param="speed" label="Speed" hint="1× is the pace of a real fire">
+              <Slider defaultValue={dv("speed")} value={g.speed} min={0} max={3} step={0.05} onChange={(v) => set({ speed: v }, "speed")} format={(v) => `${v.toFixed(2)}×`} />
+            </Row>
+            {g.space === "stage" ? (
+              <>
+                <Row param="angle" label="Rises toward" hint="The flames start at the opposite side. ↑ is up on the map">
+                  <DirectionInput value={g.angle} onChange={(v) => set({ angle: v }, "angle")} />
+                </Row>
+                <Row param="width" label="Burning part" hint="How much of the side burns: less gives a campfire in the middle">
+                  <Slider defaultValue={dv("width")} value={g.width} min={0.1} max={1} onChange={(v) => set({ width: v }, "width")} format={pct} />
+                </Row>
+                <Row param="wind" label="Wind" hint="Leans the flames to one side">
+                  <Slider defaultValue={dv("wind")} value={g.wind} min={-1} max={1} onChange={(v) => set({ wind: v }, "wind")} format={signedPct} />
+                </Row>
+              </>
             ) : (
               <Row label="Direction">
                 <Choice<"f" | "r">
