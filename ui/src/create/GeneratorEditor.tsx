@@ -737,11 +737,9 @@ export function GeneratorEditor({
             <Row param="showers" label="Showers" hint="The rain eases off and builds up to the intensity again. 0%: steady rain, 100%: down to a few drops in between">
               <Slider defaultValue={dv("showers")} value={g.showers} min={0} max={1} onChange={(v) => set({ showers: v }, "sh")} format={pct} />
             </Row>
-            {(g.showers > 0 || followed("showers")) && (
-              <Row label="Shower every" hint="Minutes from one shower to the next">
-                <Slider defaultValue={dv("cycle")} value={g.cycle} min={0.5} max={60} step={0.5} onChange={(v) => set({ cycle: v }, "cy")} format={(v) => `${v} min`} />
-              </Row>
-            )}
+            <Row label="Shower every" hint="Minutes from one shower to the next. Has no effect while Showers is 0%">
+              <Slider defaultValue={dv("cycle")} value={g.cycle} min={0.5} max={60} step={0.5} onChange={(v) => set({ cycle: v }, "cy")} format={(v) => `${v} min`} />
+            </Row>
           </Group>
           <Group title="Colours">
             <Row label="Drops">
