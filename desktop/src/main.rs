@@ -321,6 +321,8 @@ fn main() {
                     .inner_size(1500.0, 950.0)
                     .min_inner_size(1000.0, 650.0)
                     .visible(!hidden)
+                    // Files dropped on the window go to the page (add a picture or video).
+                    .disable_drag_drop_handler()
                     // Without this the window ignores links that open a new page.
                     .on_new_window(|url, _| {
                         open_link(&url);
