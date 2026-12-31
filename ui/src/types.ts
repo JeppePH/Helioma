@@ -371,7 +371,8 @@ export type Generator =
   | ({ kind: "sparkle" } & SparkleParams)
   | ({ kind: "sky" } & SkyParams)
   | ({ kind: "rain" } & RainParams)
-  | ({ kind: "flames" } & FlamesParams);
+  | ({ kind: "flames" } & FlamesParams)
+  | ({ kind: "media" } & MediaParams);
 
 /** Fire (kind `flames`; `fire` is the retired noise fire); see engine/src/flames.rs. */
 export interface FlamesParams {
@@ -395,6 +396,55 @@ export interface FlamesParams {
   space: Space;
   /** Along each strip: from the last pixel to the first. */
   reverse: boolean;
+}
+
+/** A picture or video of your own; see engine/src/media.rs. */
+export interface MediaParams {
+  /** Id of the clip (see ClipInfo). Empty: none chosen. */
+  clip: string;
+  name: string;
+  /** Cover the area, show all of the picture, or pull it to the area's shape. */
+  fit: "fill" | "whole" | "stretch";
+  zoom: number;
+  /** Shift, in widths and heights of the area. */
+  x: number;
+  y: number;
+  angle: number;
+  mirror: boolean;
+  /** Past its edges the picture goes on mirrored instead of dark. */
+  tile: boolean;
+  /** 1: the clip's own; below 0 backwards. */
+  speed: number;
+  loop: "repeat" | "bounce";
+  /** Seconds over which the end fades into the start. */
+  blend: number;
+  /** The part that plays, 0..1. */
+  start: number;
+  end: number;
+  /** Fade from frame to frame. */
+  smooth: boolean;
+  /** Sliding over the area, longest sides per minute, toward drift_angle. */
+  drift: number;
+  drift_angle: number;
+  softness: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  black: number;
+}
+
+/** A clip on the PC the engine runs on (engine/src/clips.rs). */
+export interface ClipInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  aspect: number;
+  fps: number;
+  /** 1: a picture. */
+  frames: number;
+  bytes: number;
+  added: number;
 }
 
 /** Rain on a window; see engine/src/rain.rs. */

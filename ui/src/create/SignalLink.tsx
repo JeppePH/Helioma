@@ -130,6 +130,22 @@ export function followableParams(g: Generator): Param[] {
             ]
           : []),
       ];
+    case "media":
+      return [
+        OPACITY,
+        { key: "softness", label: "Softness", min: 0, max: 1, ...PCT },
+        { key: "brightness", label: "Brightness", min: 0, max: 3, ...PCT },
+        { key: "contrast", label: "Contrast", min: 0.5, max: 3, unit: "×" },
+        { key: "saturation", label: "Colour", min: 0, max: 2, ...PCT },
+        { key: "black", label: "Black level", min: 0, max: 0.5, ...PCT },
+        { key: "zoom", label: "Size", min: 0.1, max: 5, ...PCT },
+        { key: "x", label: "Left / right", min: -1, max: 1, ...PCT },
+        { key: "y", label: "Up / down", min: -1, max: 1, ...PCT },
+        { key: "angle", label: "Turn", min: 0, max: 360, unit: "°" },
+        { key: "speed", label: "Speed", min: -2, max: 4, unit: "×" },
+        { key: "drift", label: "Slide", min: 0, max: 10, unit: "/min" },
+        { key: "drift_angle", label: "Slide toward", min: 0, max: 360, unit: "°" },
+      ];
   }
 }
 

@@ -14,6 +14,8 @@ import type {
 import { ColorInput, NumberInput, TimeInput, Slider, rgbCss } from "../ui";
 import { hhmm } from "../library";
 import { addPoint, barRange, changeSignal, colorAtValue, newColorFollow, sortPoints, stopsNow } from "./colorFollow";
+import { clipCss } from "./ClipPicker";
+import { MediaEditor } from "./MediaEditor";
 import { colorAt, GENERATORS, PALETTES, stopsCss } from "./generators";
 import { compass, driftOnPlan, formatSignal, lightsValue, signalLabel, signalUnit, windFromForPlan, wrapOf } from "../signals";
 import { ParamRow, SignalButton, SignalPicker, useLayerLinks } from "./SignalLink";
@@ -41,16 +43,18 @@ export function swatch(g: Generator): string {
       return stopsCss(g.palette, false, rgbCss);
     case "sky":
       return "linear-gradient(90deg, #ffcf8a, #8fb6ff)";
+    case "media":
+      return clipCss(g.clip);
   }
 }
 
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const signedPct = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`;
+export const pct = (v: number) => `${Math.round(v * 100)}%`;
+export const signedPct = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`;
 const compassOf = (deg: number) => ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 const deg = (v: number) => `${Math.round(v)}°`;
 
 /** A setting: label and control. With `param` (the generator field) it gets a signal button. */
-function Row({
+export function Row({
   label,
   children,
   hint,
@@ -68,7 +72,7 @@ function Row({
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+export function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <>
       <div className="gen-group">{title}</div>
@@ -77,7 +81,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Choice<T extends string>({
+export function Choice<T extends string>({
   value,
   options,
   onChange,
@@ -842,6 +846,8 @@ export function GeneratorEditor({
           </Group>
         </div>
       );
+    case "media":
+      return <MediaEditor g={g} set={set} />;
     case "sparkle":
       return (
         <div className="grid2">
@@ -895,7 +901,7 @@ export function GeneratorEditor({
 }
 
 /** Angle with arrow buttons for the common directions. */
-function DirectionInput({
+export function DirectionInput({
   value,
   onChange,
 }: {
