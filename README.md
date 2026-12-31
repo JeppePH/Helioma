@@ -330,7 +330,7 @@ fixtures**. LEDs outside a layer's box don't see that layer. Effects that run al
 noise set to run along the strip) follow the wiring instead, limited to the box.
 
 A scene is a stack of layers. Each layer has a generator, a blend mode (normal, add, multiply, screen, max, subtract) and an
-opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are eight generators, each with many settings; **+ Layer** offers each with ready presets.
+opacity. **Subtract** removes the layers below where this layer is bright, whatever its colour. There are nine generators, each with many settings; **+ Layer** offers each with ready presets.
 
 - **Solid** colour, and **White** by colour temperature (Kelvin).
 - **Gradient**: any number of colour stops (click the bar to add one, drag to move, palette presets, reverse,
@@ -348,6 +348,14 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   ease off and build up again on its own, every so many minutes. Also drop size, trail, splashes, speed, colours of
   the drops and the glass, and the way it falls: across the area, or along each strip. The premade scene **Rain** goes from
   drops to hard rain and back every 5 minutes.
+- **Particles**: sparks that shoot out, fall and fade, as one of four effects. **Fireworks**: rockets rise and burst as
+  balls, balls with trails, golden willows, palms, rings or crackling stars (or mixed). **Shooting stars**: meteors with
+  a train that glows on. **Snow**: near and far flakes that sink and sway. **Embers**: glowing sparks that rise from one
+  side, flicker and cool. **Amount** goes from none to a grand finale and can follow a signal, such as the time. **Glow**
+  lights up the strips around a burst, so it shows where strips hang far apart. **Gravity** at 0 % shows bursts as
+  seen from right below, which suits a ceiling. Also colours, background, size, trail, crackle, speed, direction and
+  wind, across the area or with a show of its own on each strip. The premade scene **New Year's Eve** plays fireworks
+  with a grand finale from midnight to 00:20.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
   the side of the house facing the sun is brighter and warmer. Settings: sun side,
   night side (brightness of the side facing away from the sun; at night every side),

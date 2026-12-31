@@ -5,6 +5,8 @@ import type {
   Generator,
   GradientParams,
   NoiseParams,
+  ParticleEffect,
+  ParticlesParams,
   RainParams,
   Rgb,
   SkyParams,
@@ -100,6 +102,66 @@ export const RAIN: RainParams = {
   reverse: false,
 };
 
+/** Evenly spaced colour stops. */
+const evenly = (...colors: Rgb[]): Stop[] => colors.map((color, i) => ({ pos: colors.length > 1 ? i / (colors.length - 1) : 0, color }));
+
+export const PARTICLES: ParticlesParams = {
+  effect: "fireworks",
+  palette: evenly([1, 0.03, 0.02], [1, 0.42, 0.06], [0.05, 1, 0.12], [0.05, 0.22, 1], [0.75, 0.05, 1], [1, 0.8, 0.6]),
+  background: [0, 0, 0],
+  amount: 0.4,
+  speed: 1,
+  size: 0.035,
+  spread: 1,
+  trail: 0.5,
+  gravity: 1,
+  twinkle: 0.3,
+  flash: 0.5,
+  wind: 0,
+  burst: "mixed",
+  rockets: true,
+  angle: 90,
+  space: "stage",
+  reverse: false,
+  seed: 0,
+};
+
+/** Where each effect starts: what differs from the fireworks above. */
+export const PARTICLE_EFFECTS: Record<ParticleEffect, ParticlesParams> = {
+  fireworks: PARTICLES,
+  shooting_stars: {
+    ...PARTICLES,
+    effect: "shooting_stars",
+    palette: evenly([0.6, 0.8, 1], [1, 0.95, 0.85], [1, 0.7, 0.35]),
+    background: [0.002, 0.005, 0.02],
+    amount: 0.3,
+    angle: 30,
+  },
+  snow: {
+    ...PARTICLES,
+    effect: "snow",
+    palette: evenly([0.75, 0.87, 1], [1, 1, 1]),
+    background: [0.006, 0.014, 0.04],
+    amount: 0.5,
+  },
+  embers: {
+    ...PARTICLES,
+    effect: "embers",
+    palette: evenly([1, 0.55, 0.12], [1, 0.2, 0.01], [0.5, 0.02, 0]),
+    amount: 0.5,
+    twinkle: 0.4,
+    angle: 270,
+  },
+};
+
+/** What the shared settings are called for each effect. */
+export const particleLabels: Record<ParticleEffect, { name: string; spread: string; twinkle: string; angle: string }> = {
+  fireworks: { name: "fireworks", spread: "Burst size", twinkle: "Crackle", angle: "Falls toward" },
+  shooting_stars: { name: "shooting stars", spread: "Spread", twinkle: "Twinkle", angle: "Flies toward" },
+  snow: { name: "snow", spread: "", twinkle: "Glitter", angle: "Falls toward" },
+  embers: { name: "embers", spread: "Reach", twinkle: "Flicker", angle: "Rises toward" },
+};
+
 export const GENERATORS: {
   kind: Generator["kind"];
   label: string;
@@ -153,6 +215,12 @@ export const GENERATORS: {
     label: "Rain",
     help: "From drops trickling down a window to hard rain",
     make: () => ({ kind: "rain", ...RAIN }),
+  },
+  {
+    kind: "particles",
+    label: "Particles",
+    help: "Sparks that shoot out, fall and fade: fireworks, shooting stars, snow, embers",
+    make: () => ({ kind: "particles", ...PARTICLES }),
   },
 ];
 
@@ -499,6 +567,41 @@ export const PRESETS: {
     group: "Rain",
     label: "Showers",
     make: () => ({ kind: "rain", ...RAIN, intensity: 1, showers: 1 }),
+  },
+  {
+    group: "Particles",
+    label: "Fireworks",
+    make: () => ({ kind: "particles", ...PARTICLES }),
+  },
+  {
+    group: "Particles",
+    label: "Grand finale",
+    make: () => ({ kind: "particles", ...PARTICLES, amount: 1, spread: 1.15, twinkle: 0.5 }),
+  },
+  {
+    group: "Particles",
+    label: "Golden willows",
+    make: () => ({ kind: "particles", ...PARTICLES, burst: "willow", trail: 0.7, spread: 1.2 }),
+  },
+  {
+    group: "Particles",
+    label: "Fireworks on each strip",
+    make: () => ({ kind: "particles", ...PARTICLES, space: "strip" }),
+  },
+  {
+    group: "Particles",
+    label: "Shooting stars",
+    make: () => ({ kind: "particles", ...PARTICLE_EFFECTS.shooting_stars }),
+  },
+  {
+    group: "Particles",
+    label: "Snow",
+    make: () => ({ kind: "particles", ...PARTICLE_EFFECTS.snow }),
+  },
+  {
+    group: "Particles",
+    label: "Embers",
+    make: () => ({ kind: "particles", ...PARTICLE_EFFECTS.embers }),
   },
 ];
 

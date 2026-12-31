@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState, type PointerEve
 import { CurveEditor } from "../CurveEditor";
 import { Icon } from "../icons";
 import { compass, defaultInRange, formatSignal, KNOWN_SIGNALS, lightsValue, fresh, mapBinding, signalGroup, signalLabel, signalUnit, startCurve, wrapOf } from "../signals";
+import { particleLabels } from "./generators";
 import type { Follow, Generator, Layer, LinkShape, SignalsView } from "../types";
 import { NumberInput, SignalValueInput } from "../ui";
 
@@ -113,6 +114,23 @@ export function followableParams(g: Generator): Param[] {
         { key: "splash", label: "Splashes", min: 0, max: 1, ...PCT },
         ...(g.space === "stage" ? [{ key: "angle", label: "Falls toward", min: 0, max: 360, unit: "°" }] : []),
       ];
+    case "particles": {
+      const fw = g.effect === "fireworks";
+      const snow = g.effect === "snow";
+      return [
+        OPACITY,
+        { key: "amount", label: "Amount", min: 0, max: 1, ...PCT },
+        { key: "speed", label: "Speed", min: 0, max: 3, unit: "×" },
+        { key: "size", label: "Size", min: 0.005, max: 0.15, ...PCT },
+        ...(snow ? [] : [{ key: "spread", label: particleLabels[g.effect].spread, min: 0, max: 2, ...PCT }]),
+        ...(snow ? [] : [{ key: "trail", label: "Trail", min: 0, max: 1, ...PCT }]),
+        ...(snow ? [] : [{ key: "flash", label: "Glow", min: 0, max: 1, ...PCT }]),
+        { key: "twinkle", label: particleLabels[g.effect].twinkle, min: 0, max: 1, ...PCT },
+        ...(fw ? [{ key: "gravity", label: "Gravity", min: 0, max: 2, ...PCT }] : []),
+        ...(g.space === "stage" && g.effect !== "shooting_stars" ? [{ key: "wind", label: "Wind", min: -1, max: 1, ...PCT }] : []),
+        ...(g.space === "stage" ? [{ key: "angle", label: particleLabels[g.effect].angle, min: 0, max: 360, unit: "°" }] : []),
+      ];
+    }
   }
 }
 
