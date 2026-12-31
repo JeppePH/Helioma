@@ -372,7 +372,40 @@ export type Generator =
   | ({ kind: "sky" } & SkyParams)
   | ({ kind: "rain" } & RainParams)
   | ({ kind: "lightning" } & LightningParams)
-  | ({ kind: "flames" } & FlamesParams);
+  | ({ kind: "flames" } & FlamesParams)
+  | ({ kind: "media" } & MediaParams)
+  | ({ kind: "particles" } & ParticlesParams);
+
+export type ParticleEffect = "fireworks" | "shooting_stars" | "snow" | "embers";
+export type Burst = "mixed" | "peony" | "chrysanthemum" | "willow" | "palm" | "ring" | "crackle";
+
+/** Sparks that shoot out, fall and fade; see engine/src/particles.rs. */
+export interface ParticlesParams {
+  effect: ParticleEffect;
+  /** Each particle picks one of the colours; embers cool from the left one to the right one. */
+  palette: Stop[];
+  background: Rgb;
+  /** 0: none ..1: a grand finale, a blizzard. */
+  amount: number;
+  speed: number;
+  /** Width of a spark, as a fraction of the longest side of the area (or of the strip). */
+  size: number;
+  spread: number;
+  trail: number;
+  /** Fireworks: how strongly the stars fall, 0..2. */
+  gravity: number;
+  twinkle: number;
+  flash: number;
+  /** Sideways, -1..1. */
+  wind: number;
+  burst: Burst;
+  rockets: boolean;
+  /** The way they go (fireworks: fall) across the area (90 = down). */
+  angle: number;
+  space: Space;
+  reverse: boolean;
+  seed: number;
+}
 
 /** Branching strikes; see engine/src/lightning.rs. */
 export interface LightningParams {
@@ -421,6 +454,55 @@ export interface FlamesParams {
   space: Space;
   /** Along each strip: from the last pixel to the first. */
   reverse: boolean;
+}
+
+/** A picture or video of your own; see engine/src/media.rs. */
+export interface MediaParams {
+  /** Id of the clip (see ClipInfo). Empty: none chosen. */
+  clip: string;
+  name: string;
+  /** Cover the area, show all of the picture, or pull it to the area's shape. */
+  fit: "fill" | "whole" | "stretch";
+  zoom: number;
+  /** Shift, in widths and heights of the area. */
+  x: number;
+  y: number;
+  angle: number;
+  mirror: boolean;
+  /** Past its edges the picture goes on mirrored instead of dark. */
+  tile: boolean;
+  /** 1: the clip's own; below 0 backwards. */
+  speed: number;
+  loop: "repeat" | "bounce";
+  /** Seconds over which the end fades into the start. */
+  blend: number;
+  /** The part that plays, 0..1. */
+  start: number;
+  end: number;
+  /** Fade from frame to frame. */
+  smooth: boolean;
+  /** Sliding over the area, longest sides per minute, toward drift_angle. */
+  drift: number;
+  drift_angle: number;
+  softness: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  black: number;
+}
+
+/** A clip on the PC the engine runs on (engine/src/clips.rs). */
+export interface ClipInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  aspect: number;
+  fps: number;
+  /** 1: a picture. */
+  frames: number;
+  bytes: number;
+  added: number;
 }
 
 /** Rain on a window; see engine/src/rain.rs. */

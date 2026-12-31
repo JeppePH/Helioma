@@ -1,10 +1,12 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type {
+  Burst,
   ColorFollow,
   ColorPoint,
   Generator,
   GradientShape,
   NoiseStyle,
+  ParticleEffect,
   Repeat,
   Rgb,
   SignalsView,
@@ -14,7 +16,9 @@ import type {
 import { ColorInput, NumberInput, TimeInput, Slider, rgbCss } from "../ui";
 import { hhmm } from "../library";
 import { addPoint, barRange, changeSignal, colorAtValue, newColorFollow, sortPoints, stopsNow } from "./colorFollow";
-import { colorAt, GENERATORS, PALETTES, stopsCss } from "./generators";
+import { clipCss } from "./ClipPicker";
+import { MediaEditor } from "./MediaEditor";
+import { colorAt, GENERATORS, PALETTES, PARTICLE_EFFECTS, particleLabels, stopsCss } from "./generators";
 import { compass, driftOnPlan, formatSignal, lightsValue, signalLabel, signalUnit, windFromForPlan, wrapOf } from "../signals";
 import { ParamRow, SignalButton, SignalPicker, useLayerLinks } from "./SignalLink";
 
@@ -40,18 +44,22 @@ export function swatch(g: Generator): string {
     case "noise":
     case "flames":
       return stopsCss(g.palette, false, rgbCss);
+    case "particles":
+      return stopsCss(g.palette, g.effect !== "embers", rgbCss);
     case "sky":
       return "linear-gradient(90deg, #ffcf8a, #8fb6ff)";
+    case "media":
+      return clipCss(g.clip);
   }
 }
 
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const signedPct = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`;
+export const pct = (v: number) => `${Math.round(v * 100)}%`;
+export const signedPct = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`;
 const compassOf = (deg: number) => ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 const deg = (v: number) => `${Math.round(v)}°`;
 
 /** A setting: label and control. With `param` (the generator field) it gets a signal button. */
-function Row({
+export function Row({
   label,
   children,
   hint,
@@ -69,7 +77,7 @@ function Row({
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+export function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <>
       <div className="gen-group">{title}</div>
@@ -78,7 +86,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Choice<T extends string>({
+export function Choice<T extends string>({
   value,
   options,
   onChange,
@@ -117,7 +125,9 @@ export function GeneratorEditor({
   const followed = (param: string) => !!links?.follow.some((f) => f.param === param);
   const [more, setMore] = useState(false);
   // The new-layer value of each setting, for double-click reset on the sliders.
-  const defaults = GENERATORS.find((d) => d.kind === g.kind)?.make() as Record<string, unknown> | undefined;
+  const defaults = (g.kind === "particles" ? PARTICLE_EFFECTS[g.effect] : GENERATORS.find((d) => d.kind === g.kind)?.make()) as
+    | Record<string, unknown>
+    | undefined;
   const dv = (key: string, i?: number): number | undefined => {
     const x = defaults?.[key];
     const n = i === undefined ? x : Array.isArray(x) ? x[i] : undefined;
@@ -913,6 +923,124 @@ export function GeneratorEditor({
           </Group>
         </div>
       );
+    case "media":
+      return <MediaEditor g={g} set={set} />;
+    case "particles": {
+      const fw = g.effect === "fireworks";
+      const snow = g.effect === "snow";
+      const names = particleLabels[g.effect];
+      return (
+        <div className="grid2">
+          <Group title="Effect">
+            <Row label="Effect" hint="Picking another one starts from its own colours and settings">
+              <select
+                value={g.effect}
+                onChange={(e) => set({ ...PARTICLE_EFFECTS[e.target.value as ParticleEffect], space: g.space, reverse: g.reverse }, "effect")}
+              >
+                <option value="fireworks">Fireworks</option>
+                <option value="shooting_stars">Shooting stars</option>
+                <option value="snow">Snow</option>
+                <option value="embers">Embers</option>
+              </select>
+            </Row>
+            {fw && (
+              <Row label="Bursts">
+                <select value={g.burst} onChange={(e) => set({ burst: e.target.value as Burst }, "burst")}>
+                  <option value="mixed">Mixed</option>
+                  <option value="peony">Ball</option>
+                  <option value="chrysanthemum">Ball with trails</option>
+                  <option value="willow">Golden willow</option>
+                  <option value="palm">Palm</option>
+                  <option value="ring">Ring</option>
+                  <option value="crackle">Crackling</option>
+                </select>
+              </Row>
+            )}
+            <Row param="amount" label="Amount" hint="How many. 0%: none, 100%: a grand finale, a blizzard. Can follow a signal">
+              <Slider defaultValue={dv("amount")} value={g.amount} min={0} max={1} onChange={(v) => set({ amount: v }, "am")} format={pct} />
+            </Row>
+          </Group>
+          <Group title="Colours">
+            <div style={{ gridColumn: "1 / -1" }}>
+              <PaletteEditor stops={g.palette} onChange={(palette, key) => set({ palette }, key)} />
+              <div className="small muted" style={{ marginTop: 4 }}>
+                {g.effect === "embers" ? "Embers go through the colours from left to right as they cool." : "Each one picks one of these colours."}
+              </div>
+            </div>
+            <Row label="Background">
+              <ColorInput value={g.background} onChange={(c) => set({ background: c }, "bg")} />
+            </Row>
+          </Group>
+          <Group title="Look">
+            <Row param="size" label="Size" hint="Width of a spark, as a share of the area's longest side (or of the strip's length). Larger ones are easier to see on strips that hang far apart">
+              <Slider defaultValue={dv("size")} value={g.size} min={0.005} max={0.15} step={0.005} onChange={(v) => set({ size: v }, "sz")} format={(v) => `${(v * 100).toFixed(1)}%`} />
+            </Row>
+            {!snow && (
+              <>
+                <Row param="spread" label={names.spread}>
+                  <Slider defaultValue={dv("spread")} value={g.spread} min={0} max={2} onChange={(v) => set({ spread: v }, "sprd")} format={pct} />
+                </Row>
+                <Row param="trail" label="Trail">
+                  <Slider defaultValue={dv("trail")} value={g.trail} min={0} max={1} onChange={(v) => set({ trail: v }, "tr")} format={pct} />
+                </Row>
+                <Row param="flash" label="Glow" hint="How strongly they light up their surroundings, so the strips in between see them too">
+                  <Slider defaultValue={dv("flash")} value={g.flash} min={0} max={1} onChange={(v) => set({ flash: v }, "fl")} format={pct} />
+                </Row>
+              </>
+            )}
+            <Row param="twinkle" label={names.twinkle}>
+              <Slider defaultValue={dv("twinkle")} value={g.twinkle} min={0} max={1} onChange={(v) => set({ twinkle: v }, "tw")} format={pct} />
+            </Row>
+          </Group>
+          <Group title="Motion">
+            {space(g.space)}
+            <Row param="speed" label="Speed">
+              <Slider defaultValue={dv("speed")} value={g.speed} min={0} max={3} step={0.05} onChange={(v) => set({ speed: v }, "v")} format={(v) => `${v.toFixed(2)}×`} />
+            </Row>
+            {fw && (
+              <>
+                <Row param="gravity" label="Gravity" hint="How strongly the stars fall. 0%: they stay where they burst, as seen from right below">
+                  <Slider defaultValue={dv("gravity")} value={g.gravity} min={0} max={2} onChange={(v) => set({ gravity: v }, "gr")} format={pct} />
+                </Row>
+                <Row label="Rockets">
+                  <Choice<"y" | "n">
+                    value={g.rockets ? "y" : "n"}
+                    options={[
+                      ["y", "rise first"],
+                      ["n", "bursts only"],
+                    ]}
+                    onChange={(v) => set({ rockets: v === "y" }, "ro")}
+                  />
+                </Row>
+              </>
+            )}
+            {g.space === "stage" ? (
+              <>
+                <Row param="angle" label={names.angle} hint="↓ is down on the map">
+                  <DirectionInput value={g.angle} onChange={(v) => set({ angle: v }, "a")} />
+                </Row>
+                {g.effect !== "shooting_stars" && (
+                  <Row param="wind" label="Wind" hint="Blows them sideways">
+                    <Slider defaultValue={dv("wind")} value={g.wind} min={-1} max={1} onChange={(v) => set({ wind: v }, "wi")} format={signedPct} />
+                  </Row>
+                )}
+              </>
+            ) : (
+              <Row label="Direction">
+                <Choice<"f" | "r">
+                  value={g.reverse ? "r" : "f"}
+                  options={[
+                    ["f", "from data in"],
+                    ["r", "toward data in"],
+                  ]}
+                  onChange={(v) => set({ reverse: v === "r" }, "rev")}
+                />
+              </Row>
+            )}
+          </Group>
+        </div>
+      );
+    }
     case "sparkle":
       return (
         <div className="grid2">
@@ -966,7 +1094,7 @@ export function GeneratorEditor({
 }
 
 /** Angle with arrow buttons for the common directions. */
-function DirectionInput({
+export function DirectionInput({
   value,
   onChange,
 }: {

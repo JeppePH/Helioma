@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod app;
+pub mod clips;
 pub mod discovery;
 pub mod draft;
 pub mod editor;
@@ -15,11 +16,14 @@ pub mod http;
 pub mod issues;
 pub mod lightning;
 pub mod logfile;
+pub mod media;
+pub mod media_api;
 pub mod model;
 pub mod mqtt;
 pub mod net;
 pub mod node_web;
 pub mod output;
+pub mod particles;
 pub mod rain;
 pub mod render;
 pub mod schedule;

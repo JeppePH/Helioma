@@ -12,6 +12,7 @@
 mod report;
 
 use helioma_engine::generators::{fire, rainbow, Generator, Gradient, Sparkle};
+use helioma_engine::media::Media;
 use helioma_engine::model::{Fixture, Node, Patch, Project, Stage};
 use helioma_engine::render::{Blend, Layer, Scene};
 use helioma_engine::schedule::SavedScene;
@@ -110,8 +111,34 @@ fn node_ip(i: u8) -> Ipv4Addr {
     Ipv4Addr::new(127, 0, 0, 2 + i)
 }
 
-/// Five nodes, 40 strips of 175 pixels (two strips per output, four outputs per node), and two
-/// scenes that keep every pixel busy.
+/// Ten seconds of video (20 frames of 640 × 368) for the scene that plays a clip.
+const CLIP: &[u8] = include_bytes!("../clip.bin");
+const CLIP_ID: &str = "soak";
+
+/// Put the clip where the engine looks for its clips.
+fn write_clip(data: &Path) -> std::io::Result<()> {
+    let dir = data.join("media").join(CLIP_ID);
+    std::fs::create_dir_all(&dir)?;
+    let (mut frames, mut idx, mut n) = (vec![], 0u64.to_le_bytes().to_vec(), 0);
+    let mut rest = CLIP;
+    while let Some((len, more)) = rest.split_first_chunk::<4>() {
+        let (jpeg, more) = more.split_at(u32::from_le_bytes(*len) as usize);
+        frames.extend_from_slice(jpeg);
+        idx.extend((frames.len() as u64).to_le_bytes());
+        n += 1;
+        rest = more;
+    }
+    let info = serde_json::json!({
+        "id": CLIP_ID, "name": "Soak clip", "width": 640, "height": 368, "aspect": 1.78,
+        "fps": 25, "frames": n, "bytes": frames.len(),
+    });
+    std::fs::write(dir.join("frames.bin"), frames)?;
+    std::fs::write(dir.join("frames.idx"), idx)?;
+    std::fs::write(dir.join("clip.json"), info.to_string())
+}
+
+/// Five nodes, 40 strips of 175 pixels (two strips per output, four outputs per node), and three
+/// scenes: many layers, a video, and plain white.
 pub fn project() -> Project {
     let mut p = Project::empty();
     p.name = "Soak test: 5 fake nodes, 7,000 pixels".into();
@@ -185,6 +212,24 @@ pub fn project() -> Project {
             },
         },
         SavedScene {
+            id: "clip".into(),
+            name: "Clip".into(),
+            scene: Scene {
+                strips: vec![],
+                layers: vec![layer(
+                    "video",
+                    Generator::Media(Media {
+                        clip: CLIP_ID.into(),
+                        speed: 0.5,
+                        blend: 0.2,
+                        ..Media::default()
+                    }),
+                    Blend::Normal,
+                    1.0,
+                )],
+            },
+        },
+        SavedScene {
             id: "calm".into(),
             name: "Calm".into(),
             scene: Scene::warm_white(),
@@ -233,7 +278,7 @@ fn run(o: Opts) -> Result<(), String> {
     let mut samples: Vec<Sample> = vec![];
     let mut last_report = Instant::now();
     let mut last_scene = Instant::now();
-    let mut busy = true;
+    let mut scene = 0;
     let mut packets_before: u64 = nodes.iter().map(|n| n.stats().dmx).sum();
     let mut last_sample = Instant::now();
     // The first CPU reading of a process is always 0; take one now.
@@ -250,8 +295,8 @@ fn run(o: Opts) -> Result<(), String> {
             ));
         }
         if last_scene.elapsed() >= SCENE_EVERY {
-            busy = !busy;
-            let id = if busy { "busy" } else { "calm" };
+            scene = (scene + 1) % 3;
+            let id = ["busy", "clip", "calm"][scene];
             let _ = api.put_state(&format!(r#"{{"scene_id": "{id}", "fade": 5}}"#));
             last_scene = Instant::now();
         }
@@ -330,6 +375,7 @@ fn write_results(
 
 fn start_engine(o: &Opts, project: &Path) -> Result<Child, String> {
     let data = o.out.join("data");
+    write_clip(&data).map_err(|e| format!("write the clip: {e}"))?;
     let log = std::fs::File::create(o.out.join("engine.console.log")).map_err(|e| e.to_string())?;
     // Run a copy under its own name, so nothing that stops Helioma engines by name (an older
     // Helioma's update or restart) can end the run, and a rebuild can replace the original.
