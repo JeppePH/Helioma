@@ -1,12 +1,13 @@
 //! The basic generators, each with a full set of parameters: solid colour, white (Kelvin),
 //! gradient, noise, chase and sparkle, plus the sky, rain (`crate::rain`),
-//! fire (`crate::flames`) and image or video (`crate::media`). Every generator returns linear RGB for one pixel.
+//! fire (`crate::flames`), particles (`crate::particles`) and image or video (`crate::media`). Every generator returns linear RGB for one pixel.
 //!
 //! Older projects used rainbow, fire, breathe and a two-colour noise; they load as gradient,
 //! noise and solid with the same look (see `Legacy`).
 
 use crate::flames::Flames;
 use crate::media::Media;
+use crate::particles::Particles;
 use crate::rain::Rain;
 use crate::render::{kelvin_to_rgb, PixelCtx, Rgb};
 use serde::{Deserialize, Serialize};
@@ -80,6 +81,7 @@ impl Generator {
             Generator::Gradient(g) => &mut g.stops,
             Generator::Noise(n) => &mut n.palette,
             Generator::Flames(f) => &mut f.palette,
+            Generator::Particles(p) => &mut p.palette,
             _ => &mut [],
         }
     }
@@ -556,6 +558,8 @@ pub enum Generator {
     Flames(Flames),
     /// A picture or video of your own.
     Media(Media),
+    /// Sparks: fireworks, shooting stars, snow, embers.
+    Particles(Particles),
 }
 
 impl Default for Generator {
@@ -582,6 +586,7 @@ enum Legacy {
     Rain(Rain),
     Flames(Flames),
     Media(Media),
+    Particles(Particles),
     Rainbow {
         #[serde(default)]
         speed: f32,
@@ -650,6 +655,7 @@ impl From<Legacy> for Generator {
             Legacy::Rain(r) => Generator::Rain(r),
             Legacy::Flames(f) => Generator::Flames(f),
             Legacy::Media(m) => Generator::Media(m),
+            Legacy::Particles(p) => Generator::Particles(p),
             Legacy::Rainbow {
                 speed,
                 scale,
@@ -734,6 +740,7 @@ impl Generator {
             Generator::Noise(n) => n.space == Space::Stage,
             Generator::Rain(r) => r.space == Space::Stage,
             Generator::Flames(f) => f.space == Space::Stage,
+            Generator::Particles(p) => p.space == Space::Stage,
             _ => true,
         }
     }
@@ -749,6 +756,7 @@ impl Generator {
             Generator::Rain(r) => Some((r.motion, r.rates())),
             Generator::Flames(f) => Some((f.motion, f.rates())),
             Generator::Media(m) => Some((m.motion, m.rates())),
+            Generator::Particles(p) => Some((p.motion, p.rates())),
             _ => None,
         }
     }
@@ -768,6 +776,7 @@ impl Generator {
             Generator::Rain(r) => Some(&mut r.motion),
             Generator::Flames(f) => Some(&mut f.motion),
             Generator::Media(m) => Some(&mut m.motion),
+            Generator::Particles(p) => Some(&mut p.motion),
             _ => None,
         }
     }
@@ -785,6 +794,7 @@ impl Generator {
             Generator::Rain(r) => r.sample(p, t),
             Generator::Flames(f) => f.sample(p, t),
             Generator::Media(m) => m.sample(p, t),
+            Generator::Particles(g) => g.sample(p, t),
         }
     }
 }

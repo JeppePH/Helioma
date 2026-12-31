@@ -372,7 +372,39 @@ export type Generator =
   | ({ kind: "sky" } & SkyParams)
   | ({ kind: "rain" } & RainParams)
   | ({ kind: "flames" } & FlamesParams)
-  | ({ kind: "media" } & MediaParams);
+  | ({ kind: "media" } & MediaParams)
+  | ({ kind: "particles" } & ParticlesParams);
+
+export type ParticleEffect = "fireworks" | "shooting_stars" | "snow" | "embers";
+export type Burst = "mixed" | "peony" | "chrysanthemum" | "willow" | "palm" | "ring" | "crackle";
+
+/** Sparks that shoot out, fall and fade; see engine/src/particles.rs. */
+export interface ParticlesParams {
+  effect: ParticleEffect;
+  /** Each particle picks one of the colours; embers cool from the left one to the right one. */
+  palette: Stop[];
+  background: Rgb;
+  /** 0: none ..1: a grand finale, a blizzard. */
+  amount: number;
+  speed: number;
+  /** Width of a spark, as a fraction of the longest side of the area (or of the strip). */
+  size: number;
+  spread: number;
+  trail: number;
+  /** Fireworks: how strongly the stars fall, 0..2. */
+  gravity: number;
+  twinkle: number;
+  flash: number;
+  /** Sideways, -1..1. */
+  wind: number;
+  burst: Burst;
+  rockets: boolean;
+  /** The way they go (fireworks: fall) across the area (90 = down). */
+  angle: number;
+  space: Space;
+  reverse: boolean;
+  seed: number;
+}
 
 /** Fire (kind `flames`; `fire` is the retired noise fire); see engine/src/flames.rs. */
 export interface FlamesParams {

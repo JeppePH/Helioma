@@ -361,6 +361,14 @@ opacity. **Subtract** removes the layers below where this layer is bright, whate
   below), and dark or mirrored past the edges. **Playback**: speed (also backwards), start over or play back and forth,
   **Hide the loop** (the end fades into the start), which part plays, and fading between frames. **Slide** moves a
   picture over the ceiling without an end. Most settings can follow a signal.
+- **Particles**: sparks that shoot out, fall and fade, as one of four effects. **Fireworks**: rockets rise and burst as
+  balls, balls with trails, golden willows, palms, rings or crackling stars (or mixed). **Shooting stars**: meteors with
+  a train that glows on. **Snow**: near and far flakes that sink and sway. **Embers**: glowing sparks that rise from one
+  side, flicker and cool. **Amount** goes from none to a grand finale and can follow a signal, such as the time. **Glow**
+  lights up the strips around a burst, so it shows where strips hang far apart. **Gravity** at 0 % shows bursts as
+  seen from right below, which suits a ceiling. Also colours, background, size, trail, crackle, speed, direction and
+  wind, across the area or with a show of its own on each strip. The premade scene **New Year's Eve** plays fireworks
+  with a grand finale from midnight to 00:20.
 - **Sky**: the real sky outside. Its colours follow the sun's height (night blue, dawn and dusk glow, daylight);
   the side of the house facing the sun is brighter and warmer. Settings: sun side,
   night side (brightness of the side facing away from the sun; at night every side),
