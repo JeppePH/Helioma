@@ -241,7 +241,7 @@ impl Flames {
         if self.sparks <= 0.0 {
             return 0.0;
         }
-        let r = (self.width_of_flame() * 0.1).clamp(0.008, 0.03);
+        let r = (self.width_of_flame() * 0.08).clamp(0.008, 0.03);
         let lane_width = r * 9.0;
         // Two sets of lanes, half a lane apart, so sparks cross each other's paths.
         (0..2u32)
@@ -276,7 +276,7 @@ impl Flames {
                     (x - path * free) / r
                 };
                 // A short streak while it is fast, a dot when it hangs.
-                let long = r + pace * at.span * 0.05;
+                let long = r + pace * at.span * 0.03;
                 let along = (up - at.up) * at.span / long;
                 let near = 1.0 - across * across - along * along;
                 if near <= 0.0 {
