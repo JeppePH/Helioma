@@ -14,6 +14,11 @@ export function addNode(p: Project, n: Omit<Node, "id">): Project {
   return { ...p, nodes: [...p.nodes, { ...n, id }] };
 }
 
+/** Nodes in the order to show them: by name, with numbers in counting order (C2 before C10). */
+export function nodesByName<T extends Pick<Node, "id" | "name">>(nodes: T[]): T[] {
+  return [...nodes].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+}
+
 export function updateNode(p: Project, id: string, change: Partial<Omit<Node, "id">>): Project {
   return { ...p, nodes: p.nodes.map((n) => (n.id === id ? { ...n, ...change } : n)) };
 }

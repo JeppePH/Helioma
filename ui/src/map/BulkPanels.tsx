@@ -1,7 +1,7 @@
 // Panels for mapping at full scale: zones, the multi-selection inspector, bulk dialogs, the patch
 // overview and layout import/export.
 import { useMemo, useState } from "react";
-import { freeSpot, outputCapacity, repackOutput } from "../edit";
+import { freeSpot, nodesByName, outputCapacity, repackOutput } from "../edit";
 import { bounds } from "../transform";
 import { homeZone, spacesOf, zoneSpace, zonesIn } from "../spaces";
 import type { Fixture, Project, ProjectSpace, Zone } from "../types";
@@ -459,7 +459,7 @@ function PatchOptions({ draft, o, setO }: { draft: Project; o: AutoPatch; setO: 
     <div className="grid2">
       <label>Nodes</label>
       <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-        {draft.nodes.map((n) => (
+        {nodesByName(draft.nodes).map((n) => (
           <label key={n.id} className="row small" style={{ gap: 3 }}>
             <input
               type="checkbox"
@@ -468,7 +468,7 @@ function PatchOptions({ draft, o, setO }: { draft: Project; o: AutoPatch; setO: 
                 setO({
                   ...o,
                   nodes: e.target.checked
-                    ? draft.nodes.filter((x) => o.nodes.includes(x.id) || x.id === n.id).map((x) => x.id)
+                    ? nodesByName(draft.nodes).filter((x) => o.nodes.includes(x.id) || x.id === n.id).map((x) => x.id)
                     : o.nodes.filter((x) => x !== n.id),
                 })
               }
@@ -507,7 +507,7 @@ function PatchOptions({ draft, o, setO }: { draft: Project; o: AutoPatch; setO: 
 
 const usePatchOptions = (draft: Project) =>
   useState<AutoPatch>(() => ({
-    nodes: draft.nodes.map((n) => n.id),
+    nodes: nodesByName(draft.nodes).map((n) => n.id),
     startOutput: 1,
     mode: "fill",
     order: "top-bottom",
@@ -866,7 +866,7 @@ export function PatchView({
           ))}
         </div>
       )}
-      {draft.nodes.map((n) => {
+      {nodesByName(draft.nodes).map((n) => {
         const outs = rep.outputs.filter((o) => o.node.id === n.id);
         const used = outs.reduce((s, o) => s + Math.min(o.used, o.capacity), 0);
         return (
