@@ -4,6 +4,7 @@ import {
   addNode,
   freeRow,
   nextStartPixel,
+  nodesByName,
   outputUniverses,
   pixelsForLength,
   removeNode,
@@ -24,6 +25,12 @@ describe("edit", () => {
   it("gives new nodes unique ids", () => {
     const p = addNode(withNode, { ...withNode.nodes[0], ip: "192.168.1.202" });
     expect(p.nodes.map((n) => n.id)).toEqual(["node1", "node2"]);
+  });
+
+  it("shows nodes by name, counting numbers, without changing the project", () => {
+    const nodes = ["C10", "C5", "C4", "C1"].map((name, i) => ({ id: `node${i + 1}`, name }));
+    expect(nodesByName(nodes).map((n) => n.name)).toEqual(["C1", "C4", "C5", "C10"]);
+    expect(nodes[0].name).toBe("C10");
   });
 
   it("chains strips on one output", () => {

@@ -9,6 +9,7 @@ import {
   firstFreeOutput,
   moveFixture,
   nextStartPixel,
+  nodesByName,
   outputCapacity,
   outputUniverses,
   polylineLength,
@@ -886,7 +887,7 @@ function NodesTree({
         )}
         {draft.nodes.length === 0 && !adding && <div className="small muted">Add the nodes found in the Network tab, or by IP.</div>}
       </div>
-      {draft.nodes.map((n) => {
+      {nodesByName(draft.nodes).map((n) => {
         const h = health?.nodes.find((x) => x.id === n.id);
         const outs = Array.from({ length: 8 }, (_, i) => i + 1);
         const anyEmptyHidden = outs.some((o) => stripsOn(draft, n.id, o).length === 0);
@@ -1297,7 +1298,7 @@ function FixtureInspector({
               )
             }
           >
-            {draft.nodes.map((n) => (
+            {nodesByName(draft.nodes).map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name} ({n.ip})
               </option>

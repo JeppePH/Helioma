@@ -1,3 +1,4 @@
+import { nodesByName } from "./edit";
 import { Dot } from "./ui";
 import type { Health } from "./types";
 
@@ -67,7 +68,7 @@ export function HealthPanel({ health }: { health: Health | null }) {
       <h4 style={{ margin: "16px 0 6px" }}>Nodes</h4>
       <table style={table}>
         <tbody>
-          {health.nodes.map((n) => (
+          {nodesByName(health.nodes).map((n) => (
             <tr key={n.id}>
               <td>
                 <Dot ok={n.online} /> {n.name}
